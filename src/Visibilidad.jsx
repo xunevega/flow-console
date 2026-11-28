@@ -120,8 +120,9 @@ function Recomendaciones({lista,redes}) {
   return <div className="vis-lista">{lista.map(r=><article key={r.canal}><b>{redes[r.canal]||r.canal} · {PRIORIDAD[r.prioridad]}</b><p>{r.motivo}</p><small>{[r.formato,r.momento].filter(Boolean).join(" · ")}</small></article>)}</div>;
 }
 function Borrador({ b, fichas, redes, api, recargar, avisar }) {
-  const [abierto, setAbierto] = useState(b.estado !== "publicado");
+  const [abierto, setAbierto] = useState(false);
   const [titulo, setTitulo] = useState(b.titulo);
+  const [redActiva, setRedActiva] = useState("");
   const [descripcion, setDescripcion] = useState(b.descripcion);
   const [cuerpo, setCuerpo] = useState(b.cuerpo);
   const [imagen, setImagen] = useState(b.imagen || "");
@@ -285,7 +286,15 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
         <div className="vis-acciones">{Object.entries(redes).map(([red,nombre])=><label key={red}><input type="checkbox" checked={elegidos.includes(red)} onChange={e=>setElegidos(current=>e.target.checked?[...current,red]:current.filter(k=>k!==red))}/>{nombre}</label>)}</div>
         <button type="button" className="button" disabled={Boolean(ocupado)||!elegidos.length||!cuerpo.trim()} onClick={preparar}>{ocupado==="versiones"?"Preparando…":"Preparar todos los destinos seleccionados"}</button>
         {b.errorVersiones && <p className="vis-error">Versiones pendientes: {b.errorVersiones}</p>}
-        <div className="vis-versiones">{Object.entries(b.versiones||{}).map(([red,t])=><Version key={red} red={red} nombre={redes[red]||red} textoVersion={t} titulo={b.titulo} api={api} avisar={avisar} articulo={b} imagen={imagen}/>)}</div>
+        {Object.keys(b.versiones || {}).length > 0 && <details className="vis-text-generator">
+          <summary>Versiones de texto · {Object.keys(b.versiones).length} destinos</summary>
+          <label className="vis-destination-label">Versión que quieres editar
+            <select value={Object.hasOwn(b.versiones || {}, redActiva) ? redActiva : Object.keys(b.versiones || {})[0]} onChange={e => setRedActiva(e.target.value)}>
+              {Object.keys(b.versiones || {}).map(red => <option key={red} value={red}>{redes[red] || red}</option>)}
+            </select>
+          </label>
+          <div className="vis-versiones">{Object.entries(b.versiones || {}).map(([red,t]) => <div key={red} hidden={red !== (Object.hasOwn(b.versiones || {}, redActiva) ? redActiva : Object.keys(b.versiones || {})[0])}><Version red={red} nombre={redes[red]||red} textoVersion={t} titulo={b.titulo} api={api} avisar={avisar} articulo={b} imagen={imagen}/></div>)}</div>
+        </details>}
       </div>}
     </article>
   );
@@ -407,7 +416,7 @@ export default function Visibilidad({ api }) {
 
         {datos && (
           <>
-            <section className="panel est-panel">
+            <section className="panel est-panel vis-opportunities">
               <div className="est-panel-cab">
                 <h3>Oportunidades editoriales</h3>
                 <button type="button" className="button ghost" onClick={buscarIdeas} disabled={Boolean(ocupado)}>
@@ -422,7 +431,7 @@ export default function Visibilidad({ api }) {
                 </p>
               )}
               {!ideas.lista?.length && <p className="est-vacio">Todavía no hay ideas. Pulsa «Buscar ideas nuevas» (Flow también lo hace solo una vez por semana).</p>}
-              <div className="vis-ideas">
+              <div className="vis-ideas" role="region" aria-label="Oportunidades editoriales" tabIndex={0}>
                 {(ideas.lista || []).map((idea) => (
                   <article key={idea.id} className={idea.tipo === "libre" ? "libre" : ""}>
                     {idea.tipo === "libre" && <span className="vis-etiqueta">Tema libre</span>}
@@ -435,8 +444,10 @@ export default function Visibilidad({ api }) {
                   </article>
                 ))}
               </div>
-              <div className="vis-tema">
-                <input placeholder="O escribe tu propio tema…" value={tema} onChange={(e) => setTema(e.target.value)} />
+              <details className="vis-text-generator">
+                <summary>Generador de texto · tema propio</summary>
+                <div className="vis-tema">
+                <input aria-label="Tema del artículo" placeholder="Escribe tu propio tema…" value={tema} onChange={(e) => setTema(e.target.value)} />
                 <select value={producto} onChange={(e) => setProducto(e.target.value)}>
                   <option value="">Sin producto</option>
                   {fichas.map((f) => <option key={f.id} value={f.id}>{f.nombre}</option>)}
@@ -444,7 +455,8 @@ export default function Visibilidad({ api }) {
                 <button type="button" className="button ghost" disabled={!tema.trim() || Boolean(ocupado)} onClick={() => escribir({ titulo: tema.trim(), producto })}>
                   {ocupado === "tema" ? "Escribiendo…" : "Escribir"}
                 </button>
-              </div>
+                </div>
+              </details>
             </section>
 
             <section className="panel est-panel">
@@ -457,7 +469,10 @@ export default function Visibilidad({ api }) {
               </div>
             </section>
 
-            <Newsletter api={api} />
+            <details className="panel est-panel vis-newsletter-fold">
+              <summary>Newsletter · escribir y gestionar envíos</summary>
+              <Newsletter api={api} />
+            </details>
 
             <Fichas fichas={fichas} api={api} recargar={recargar} avisar={avisar} />
           </>

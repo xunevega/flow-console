@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
 import MiVoz from "./MiVoz.jsx";
-import AvisosFlow from "./AvisosFlow.jsx";
+import { Aviso, ETIQUETA } from "./AvisosFlow.jsx";
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
 const GENERATOR_OPTIONS = {
   intencion: ["Crear", "Analizar", "Publicar", "Planificar", "Aprender"],
@@ -576,6 +576,34 @@ function statusTone(status) {
 
 const MONTHS = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 const WEEKDAYS = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"];
+// Festivos nacionales y autonómicos de Asturias; sin fiestas municipales.
+// BOE-A-2025-21667 (2026) y BOE-A-2026-21254 (2027).
+const ASTURIAS_HOLIDAYS = {
+  "2026-01-01": "Año Nuevo",
+  "2026-01-06": "Epifanía del Señor",
+  "2026-04-02": "Jueves Santo",
+  "2026-04-03": "Viernes Santo",
+  "2026-05-01": "Fiesta del Trabajo",
+  "2026-08-15": "Asunción de la Virgen",
+  "2026-09-08": "Día de Asturias",
+  "2026-10-12": "Fiesta Nacional de España",
+  "2026-11-02": "Día siguiente a Todos los Santos",
+  "2026-12-07": "Lunes siguiente al Día de la Constitución Española",
+  "2026-12-08": "Inmaculada Concepción",
+  "2026-12-25": "Natividad del Señor",
+  "2027-01-01": "Año Nuevo",
+  "2027-01-06": "Epifanía del Señor",
+  "2027-03-25": "Jueves Santo",
+  "2027-03-26": "Viernes Santo",
+  "2027-05-01": "Fiesta del Trabajo",
+  "2027-08-16": "Lunes siguiente a asunción de la Virgen",
+  "2027-09-08": "Día de Asturias",
+  "2027-10-12": "Fiesta Nacional de España",
+  "2027-11-01": "Todos los Santos",
+  "2027-12-06": "Día de la Constitución Española",
+  "2027-12-08": "Inmaculada Concepción",
+  "2027-12-25": "Natividad del Señor"
+};
 const TASK_STATUSES = [
   ["pending", "Pendiente"],
   ["pending_confirmation", "Pendiente confirmación"],
@@ -2022,8 +2050,10 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
   );
 }
 
-function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "", initialPublicationMode = false }) {
+function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "", initialPublicationMode = false, ir }) {
   const [notices, setNotices] = useState([]);
+  const [flowNotices, setFlowNotices] = useState([]);
+  const [reviewing, setReviewing] = useState(false);
   const [workflows, setWorkflows] = useState([]);
   const [folder, setFolder] = useState("inbox");
   const [workflowId, setWorkflowId] = useState("all");
@@ -2041,9 +2071,14 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     setLoading(true);
     setError("");
     try {
-      const result = await api("/notices");
-      setNotices(result.notices || []);
-      setWorkflows(result.workflows || []);
+      const [n8n, flow] = await Promise.allSettled([api("/notices"), api("/avisos-flow")]);
+      if (n8n.status === "fulfilled") {
+        setNotices(n8n.value.notices || []);
+        setWorkflows(n8n.value.workflows || []);
+      }
+      if (flow.status === "fulfilled") setFlowNotices(flow.value.avisos || []);
+      const errors = [n8n, flow].filter((result) => result.status === "rejected");
+      if (errors.length) setError(errors.map((result) => result.reason.message).join(" · "));
     } catch (loadError) {
       setError(loadError.message);
     } finally {
@@ -2055,20 +2090,29 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     load();
   }, [load, refreshToken]);
 
-  const folderNotices = useMemo(() => notices.filter((notice) => {
+  const allNotices = useMemo(() => [...notices, ...flowNotices.map((a) => ({
+    id: `flow:${a.id}`, workflowId: `flow:${a.tipo}`, workflowName: `Flow · ${ETIQUETA[a.tipo] || a.tipo}`,
+    subject: a.titulo, preview: a.texto || "", body: a.texto || "", startedAt: a.fecha,
+    channel: "Flow", status: a.estado === "hecho" ? "managed" : "success",
+    trashed: a.estado === "descartado", archived: false, read: true, flow: a,
+  }))], [notices, flowNotices]);
+
+  const folderNotices = useMemo(() => allNotices.filter((notice) => {
     if (folder === "archive") return notice.archived && !notice.trashed;
     if (folder === "trash") return notice.trashed;
     if (folder === "executed") return notice.status === "managed" && !notice.archived && !notice.trashed;
     return !notice.archived && !notice.trashed && notice.status !== "managed";
-  }), [notices, folder]);
+  }), [allNotices, folder]);
 
   const visibleNotices = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return groupNoticeList(folderNotices.filter((notice) => {
+    const filtered = folderNotices.filter((notice) => {
       if (workflowId !== "all" && notice.workflowId !== workflowId) return false;
       if (!query) return true;
       return `${notice.subject} ${notice.preview} ${notice.workflowName}`.toLowerCase().includes(query);
-    }));
+    });
+    return [...groupNoticeList(filtered.filter((notice) => !notice.flow)), ...filtered.filter((notice) => notice.flow)]
+      .sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0));
   }, [folderNotices, search, workflowId]);
 
   useEffect(() => {
@@ -2195,10 +2239,10 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   }
 
   const folderCounts = {
-    inbox: notices.filter((notice) => !notice.archived && !notice.trashed && notice.status !== "managed").length,
-    executed: notices.filter((notice) => notice.status === "managed" && !notice.archived && !notice.trashed).length,
+    inbox: allNotices.filter((notice) => !notice.archived && !notice.trashed && notice.status !== "managed").length,
+    executed: allNotices.filter((notice) => notice.status === "managed" && !notice.archived && !notice.trashed).length,
     archive: notices.filter((notice) => notice.archived && !notice.trashed).length,
-    trash: notices.filter((notice) => notice.trashed).length,
+    trash: allNotices.filter((notice) => notice.trashed).length,
   };
   const inboxKarma = useMemo(() => editorialKarmaScore(notices.filter((notice) => !notice.archived && !notice.trashed)), [notices]);
   const selectedIsHnMonitor = selected?.workflowId === "hnDataImporterMonitor";
@@ -2241,15 +2285,19 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
             </button>
           ))}
         </nav>
+        <div className="mailbox-heading">ORÍGENES</div>
+        <nav className="mailbox-list" aria-label="Orígenes de avisos">
+          <button className={workflowId === "all" ? "active" : ""} onClick={() => setWorkflowId("all")}><span>Todos los avisos</span><b>{folderNotices.length}</b></button>
+          {Object.entries(ETIQUETA).filter(([tipo]) => flowNotices.some((a) => a.tipo === tipo)).map(([tipo, label]) => (
+            <button key={tipo} className={workflowId === `flow:${tipo}` ? "active" : ""} onClick={() => setWorkflowId(`flow:${tipo}`)}>
+              <span>Flow · {label}</span><b>{folderNotices.filter((n) => n.workflowId === `flow:${tipo}`).length}</b>
+            </button>
+          ))}
+        </nav>
         <div className="buzones-n8n-section">
           <div className="mailbox-heading">BUZONES N8N</div>
           <div className="n8n-workflows-scroll">
             <div className="mailbox-list">
-              <button className={workflowId === "all" ? "active" : ""} onClick={() => setWorkflowId("all")}>
-                <i style={{ background: "#4a7ab5" }} />
-                <span>Todos los flows</span>
-                <b>{folderNotices.filter((notice) => !notice.read).length}</b>
-              </button>
               {workflows.map((workflow, index) => {
                 const flowNotices = folderNotices.filter((notice) => notice.workflowId === workflow.id);
                 const unread = flowNotices.filter((notice) => !notice.read).length;
@@ -2277,7 +2325,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
       <section className="message-column">
         <header className="message-toolbar">
           <div>
-            <strong>{workflowId === "all" ? "Todos los avisos" : workflows.find((item) => item.id === workflowId)?.name}</strong>
+            <strong>{workflowId === "all" ? "Todos los avisos" : workflowId.startsWith("flow:") ? `Flow · ${ETIQUETA[workflowId.slice(5)] || workflowId.slice(5)}` : workflows.find((item) => item.id === workflowId)?.name}</strong>
             <span>{visibleNotices.length} mensajes</span>
           </div>
           <input
@@ -2288,12 +2336,19 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
             aria-label="Buscar avisos"
           />
           <Button onClick={load}>ACTUALIZAR</Button>
+          <Button disabled={reviewing} onClick={async () => {
+            setReviewing(true);
+            setError("");
+            try { await api("/avisos-flow/revisar", { method: "POST", body: JSON.stringify({ web: true }) }); await load(); }
+            catch (reviewError) { setError(reviewError.message); }
+            finally { setReviewing(false); }
+          }}>{reviewing ? "REVISANDO…" : "REVISAR FLOW"}</Button>
         </header>
         {error && <div className="notice error">{error}</div>}
         {message && <div className="notice success">{message}</div>}
         <div className="message-list-scroll">
           <div className="message-list">
-            {loading && <div className="mail-empty">Leyendo ejecuciones de n8n...</div>}
+            {loading && <div className="mail-empty">Leyendo avisos...</div>}
             {!loading && !visibleNotices.length && <div className="mail-empty">No hay avisos en esta carpeta.</div>}
             {visibleNotices.map((notice) => (
               <button
@@ -2319,6 +2374,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
       <section className="message-reader">
         {!selected ? (
           <div className="reader-empty">Selecciona un aviso para leerlo.</div>
+        ) : selected.flow ? (
+          <Aviso key={`${selected.id}-${selected.flow.estado}`} a={selected.flow} api={api} recargar={load} ir={ir} reader />
         ) : (
           <>
             <header className="reader-header">
@@ -3034,11 +3091,14 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 const dayTasks = tasks.filter((task) => task.dueDate === dateKey(cell));
                 const actionCount = dayEvents.length + dayTasks.length;
                 const currentMonth = cell.getMonth() === cursor.getMonth();
+                const holiday = ASTURIAS_HOLIDAYS[dateKey(cell)];
                 return (
                   <button
                     key={dateKey(cell)}
                     type="button"
-                    className={`${currentMonth ? "" : "outside"} ${sameDate(cell, selectedDate) ? "selected" : ""} ${sameDate(cell, today) ? "today" : ""}`}
+                    title={holiday || undefined}
+                    aria-label={`${cell.toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}${holiday ? ` · ${holiday}` : ""}${actionCount ? ` · ${actionCount} anotaciones` : ""}`}
+                    className={`${holiday ? "holiday" : ""} ${currentMonth ? "" : "outside"} ${sameDate(cell, selectedDate) ? "selected" : ""} ${sameDate(cell, today) ? "today" : ""}`}
                     onClick={() => selectDay(cell)}
                   >
                     <span className="day-number">{cell.getDate()}</span>
@@ -3054,6 +3114,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
               <div>
                 <span>Acciones</span>
                 <h3>{selectedTitle}</h3>
+                {ASTURIAS_HOLIDAYS[dateKey(selectedDate)] && <p className="calendar-holiday-name">{ASTURIAS_HOLIDAYS[dateKey(selectedDate)]}</p>}
               </div>
               <div>
                 <Button kind="primary" onClick={() => openNewTask("none")}>Tarea puntual</Button>
@@ -7887,8 +7948,8 @@ export default function App() {
         <RagCorrectConsole />
       ) : view === "inbox" ? (
         <main className="stats-workspace avf-envoltura">
-          <div className="stats-shell vis"><AvisosFlow api={api} ir={navigate} /></div>
           <Inbox
+            ir={navigate}
             refreshToken={inboxRefresh}
             selectedNoticeId={inboxSelectedNoticeId}
             selectedWorkflowId={inboxSelectedWorkflowId}

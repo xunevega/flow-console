@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 // borradores esperando, enlaces rotos y el robot. Van encima de los avisos de n8n.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "nunca");
-const ETIQUETA = {
+export const ETIQUETA = {
   conversacion: "Conversación",
   ideas: "Ideas",
   borradores: "Borradores",
@@ -14,7 +14,7 @@ const ETIQUETA = {
 };
 const PESTANA = { visibilidad: "Abrir VISIBILIDAD", mivoz: "Abrir MI VOZ", stats: "Abrir ESTADÍSTICAS" };
 
-function Aviso({ a, api, recargar, ir }) {
+export function Aviso({ a, api, recargar, ir, reader = false }) {
   const [abierto, setAbierto] = useState(a.tipo === "conversacion" && a.estado === "nuevo");
   const [respuesta, setRespuesta] = useState(a.respuesta || "");
   const [copiado, setCopiado] = useState(false);
@@ -32,17 +32,17 @@ function Aviso({ a, api, recargar, ir }) {
   };
   return (
     <article className={`avf-aviso ${a.tipo} ${a.estado}`}>
-      <header onClick={() => setAbierto(!abierto)}>
+      <header onClick={reader ? undefined : () => setAbierto(!abierto)}>
         <span className="avf-tipo">{ETIQUETA[a.tipo] || a.tipo}</span>
         <div>
           <b>{a.titulo}</b>
           <small>{a.texto?.split("\n")[0]} · {fecha(a.fecha)}</small>
         </div>
-        <span>{abierto ? "▾" : "▸"}</span>
+        {!reader && <span>{abierto ? "▾" : "▸"}</span>}
       </header>
-      {abierto && (
+      {(reader || abierto) && (
         <div className="avf-cuerpo">
-          {a.texto?.includes("\n") && <pre>{a.texto}</pre>}
+          {a.texto && <pre>{a.texto}</pre>}
           {a.cita && <blockquote>{a.cita}</blockquote>}
           {(a.titulo_original || a.cita_original) && (
             <details className="avf-original">
