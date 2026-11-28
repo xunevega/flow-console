@@ -294,6 +294,10 @@ export function montarNewsletter(app, dependencias) {
     }
   });
 
+  // Renderiza el borrador actual con la misma plantilla del envío; sin persistencia.
+  app.post("/api/newsletter/vista-previa", requireAuth, responder((req) => ({
+    html: htmlDeNumero({ cuerpo: texto(req.body?.cuerpo, 20000) }),
+  })));
   app.get("/api/newsletter", requireAuth, responder(async () => ({ ...(await cifras()), numeros: (await leer()).numeros, remitente: remitente().email })));
   app.post("/api/newsletter/numeros", requireAuth, responder((req) => escribirNumero({ notas: req.body?.notas })));
   app.patch("/api/newsletter/numeros/:id", requireAuth, responder(async (req) => {

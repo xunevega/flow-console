@@ -1,9 +1,68 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 // Newsletter (newsletter.mjs, con Brevo): suscriptores, números escritos con tu voz, prueba y envío.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "");
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)} %` : "—");
+
+function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, api }) {
+  const editor = useRef(null);
+  const [html, setHtml] = useState("");
+  const [error, setError] = useState("");
+  const [cargando, setCargando] = useState(false);
+  const [movil, setMovil] = useState(false);
+  const [vista, setVista] = useState("ambas");
+  useEffect(() => {
+    let vivo = true;
+    const timer = setTimeout(async () => {
+      setCargando(true);
+      setError("");
+      try {
+        const r = await api("/newsletter/vista-previa", { method: "POST", body: JSON.stringify({ cuerpo }) });
+        if (vivo) setHtml(r.html);
+      } catch (e) { if (vivo) { setError(e.message); setHtml(""); } }
+      finally { if (vivo) setCargando(false); }
+    }, 500);
+    return () => { vivo = false; clearTimeout(timer); };
+  }, [api, cuerpo]);
+  function formato(antes, despues = "", ejemplo = "texto") {
+    const el = editor.current;
+    if (!el) return;
+    const inicio = el.selectionStart;
+    const fin = el.selectionEnd;
+    const seleccionado = cuerpo.slice(inicio, fin) || ejemplo;
+    const nuevo = cuerpo.slice(0, inicio) + antes + seleccionado + despues + cuerpo.slice(fin);
+    if (nuevo.length > 20000) return;
+    cambiarCuerpo(nuevo);
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(inicio + antes.length, inicio + antes.length + seleccionado.length); });
+  }
+  const palabras = cuerpo.trim() ? cuerpo.trim().split(/\s+/).length : 0;
+  return <section className="newsletter-composer" aria-label="Editor de newsletter">
+    <label className="newsletter-subject">Asunto del correo <small>{asunto.length}/120</small><input aria-label="Asunto del correo" value={asunto} onChange={e=>cambiarAsunto(e.target.value)} maxLength={120} placeholder="Lo que verá el lector en su bandeja de entrada" /></label>
+    <div className="newsletter-editor-top"><strong>Contenido del correo</strong><div className="newsletter-view-switch" aria-label="Vista del editor">{[['editar','Escribir'],['ambas','Dividir'],['preview','Vista previa']].map(([id,label])=><button type="button" key={id} aria-pressed={vista===id} onClick={()=>setVista(id)}>{label}</button>)}</div></div>
+    <div className={`newsletter-edit-layout view-${vista}`}>
+      <div className="newsletter-write" hidden={vista==='preview'}>
+        <div className="newsletter-toolbar" role="toolbar" aria-label="Formato del correo">
+          <button type="button" title="Negrita" onClick={()=>formato('**','**')}>Negrita</button>
+          <button type="button" title="Cursiva" onClick={()=>formato('*','*')}>Cursiva</button>
+          <button type="button" onClick={()=>formato('\n\n## ','\n\n','Título del apartado')}>Título</button>
+          <button type="button" onClick={()=>formato('\n\n- ','\n\n','Primer elemento\n- Segundo elemento')}>Lista</button>
+          <button type="button" onClick={()=>formato('\n\n1. ','\n\n','Primer paso\n2. Segundo paso')}>Pasos</button>
+          <button type="button" onClick={()=>formato('[','](https://)','Texto del enlace')}>Enlace</button>
+          <button type="button" onClick={()=>formato('\n\n---\n\n','','')}>Separador</button>
+        </div>
+        <textarea ref={editor} aria-label="Contenido de la newsletter" value={cuerpo} onChange={e=>cambiarCuerpo(e.target.value)} maxLength={20000} rows={22} placeholder="Empieza tu carta aquí…" />
+        <footer><span>{palabras} palabras · {cuerpo.length.toLocaleString('es-ES')}/20.000 caracteres</span><span>Formato Markdown · se ve aplicado a la derecha</span></footer>
+      </div>
+      <div className="newsletter-preview" hidden={vista==='editar'}>
+        <div className="newsletter-preview-top"><span>{cargando?'Actualizando…':'Vista previa del correo'}</span><button type="button" onClick={()=>setMovil(v=>!v)}>{movil?'Ver escritorio':'Ver móvil'}</button></div>
+        <div className="newsletter-envelope"><small>ASUNTO</small><strong>{asunto || 'Sin asunto'}</strong></div>
+        {error ? <p role="alert" className="vis-error">{error}</p> : <iframe title="Vista previa de la newsletter" sandbox="" srcDoc={html} className={movil?'mobile':''} />}
+        <small>La plantilla es la del envío. Cada aplicación de correo puede mostrar pequeñas diferencias.</small>
+      </div>
+    </div>
+  </section>;
+}
 
 function Numero({ n, api, recargar, avisar }) {
   const [abierto, setAbierto] = useState(n.estado !== "enviado");
@@ -40,8 +99,7 @@ function Numero({ n, api, recargar, avisar }) {
       </header>
       {abierto && n.estado !== "enviado" && (
         <div className="vis-editor">
-          <label>Asunto<input value={asunto} onChange={(e) => setAsunto(e.target.value)} maxLength={120} /></label>
-          <label>Texto (Markdown)<textarea rows={16} value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} /></label>
+          <EditorNewsletter asunto={asunto} cuerpo={cuerpo} cambiarAsunto={setAsunto} cambiarCuerpo={setCuerpo} api={api} />
           <div className="vis-acciones">
             <button type="button" className="button ghost" disabled={Boolean(ocupado)} onClick={() => hacer("prueba", () => api(`/newsletter/numeros/${n.id}/prueba`, { method: "POST" }), "Prueba enviada a tu correo.")}>
               {ocupado === "prueba" ? "Enviando…" : "Mandarme una prueba"}
