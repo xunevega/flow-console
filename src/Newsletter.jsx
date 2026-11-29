@@ -177,7 +177,7 @@ export default function Newsletter({ api }) {
             <input placeholder="Algo que quieras contar en este número (opcional)" value={notas} onChange={(e) => setNotas(e.target.value)} />
             <button type="button" className="button" disabled={ocupado} onClick={escribir}>{ocupado ? "Escribiendo…" : "Escribir un número"}</button>
           </div>
-          <p className="est-pie">Flow junta lo que has publicado desde el último envío, lo que cuenta MiBØ y tu voz. Lo repasas, te mandas una prueba y lo envías.</p>
+          <p className="est-pie">Flow prepara el borrador con tus artículos recientes, las notas que escribas aquí y tu estilo de Mi voz. Lo revisas, te mandas una prueba y lo envías.</p>
           <div className="vis-borradores">
             {(datos.numeros || []).map((n) => <Numero key={`${n.id}-${n.actualizado}-${n.estado}`} n={n} api={api} recargar={recargar} avisar={avisar} />)}
           </div>
