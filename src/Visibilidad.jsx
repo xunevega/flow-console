@@ -327,8 +327,8 @@ function Fichas({ fichas, api, recargar, avisar }) {
     } finally { setGuardando(false); }
   };
   return (
-    <details className="panel est-panel vis-fichas">
-      <summary>Documentación de proyectos · {lista.length} fichas</summary>
+    <section className="panel est-panel vis-fichas">
+      <div className="est-panel-cab"><h3>Documentación de proyectos</h3><small>{lista.length} fichas</small></div>
       <div className="vis-acciones">
         <button type="button" className="button" onClick={actualizar} disabled={actualizando || guardando || editado}>{actualizando ? "Leyendo proyectos y actualizando…" : "Actualizar desde Æternal Flow"}</button>
         <small>{editado ? "Guarda tus cambios antes de actualizar desde la web." : "Lee los proyectos publicados y completa sus características y búsquedas en foros. Las fichas que no estén en la web se conservan."}</small>
@@ -354,11 +354,12 @@ function Fichas({ fichas, api, recargar, avisar }) {
         <button type="button" className="button" onClick={guardar}>{guardando ? "Guardando…" : "Guardar fichas"}</button>
       </div>
       </fieldset>
-    </details>
+    </section>
   );
 }
 
 export default function Visibilidad({ api }) {
+  const [apartado, setApartado] = useState("");
   const [datos, setDatos] = useState(null);
   const [ocupado, setOcupado] = useState("");
   const [mensaje, setMensaje] = useState({ texto: "", error: false });
@@ -398,7 +399,8 @@ export default function Visibilidad({ api }) {
       await api("/visibilidad/borradores", { method: "POST", body: JSON.stringify(idea) });
       await recargar();
       setTema("");
-      avisar("Borrador listo: revísalo abajo.");
+      setApartado("articulos");
+      avisar("Borrador listo: abre el artículo para revisarlo.");
     } catch (error) {
       avisar(error.message, true);
     } finally {
@@ -437,7 +439,19 @@ export default function Visibilidad({ api }) {
 
         {datos && (
           <>
-            <section className="panel est-panel vis-opportunities">
+            <nav className="vis-section-menu" aria-label="Apartados de Visibilidad" hidden={Boolean(apartado)}>
+              {[
+                ["oportunidades", "O", "Oportunidades editoriales", "Explora ideas y prepara un texto a partir de un tema.", "#448675"],
+                ["articulos", "A", "Artículos", "Revisa borradores, publica y adapta las versiones para cada destino.", "#426b9b"],
+                ["newsletter", "N", "Newsletter", "Escribe el correo, revisa la vista previa y gestiona los envíos.", "#a88135"],
+                ["proyectos", "P", "Documentación de proyectos", "Actualiza características y búsquedas en foros desde Æternal Flow.", "#75658e"],
+              ].map(([id,icon,nombre,descripcion,color]) => <button type="button" key={id} onClick={() => setApartado(id)} aria-label={`Abrir ${nombre}`}>
+                <span className="vis-section-icon" style={{background:color}} aria-hidden="true">{icon}</span>
+                <strong>{nombre}</strong><span className="vis-section-description">{descripcion}</span><span className="vis-section-open">Abrir →</span>
+              </button>)}
+            </nav>
+            {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => setApartado("")}>← Apartados de Visibilidad</button></div>}
+            <section className="panel est-panel vis-opportunities" hidden={apartado !== "oportunidades"}>
               <div className="est-panel-cab">
                 <h3>Oportunidades editoriales</h3>
                 <button type="button" className="button ghost" onClick={buscarIdeas} disabled={Boolean(ocupado)}>
@@ -480,7 +494,7 @@ export default function Visibilidad({ api }) {
               </details>
             </section>
 
-            <section className="panel est-panel">
+            <section className="panel est-panel" hidden={apartado !== "articulos"}>
               <div className="est-panel-cab"><h3>Artículos</h3></div>
               {!datos.borradores.length && <p className="est-vacio">Aún no hay borradores.</p>}
               <div className="vis-borradores">
@@ -490,12 +504,8 @@ export default function Visibilidad({ api }) {
               </div>
             </section>
 
-            <details className="panel est-panel vis-newsletter-fold">
-              <summary>Newsletter · escribir y gestionar envíos</summary>
-              <Newsletter api={api} />
-            </details>
-
-            <Fichas fichas={fichas} api={api} recargar={recargar} avisar={avisar} />
+            <div className="vis-section-content" hidden={apartado !== "newsletter"}><Newsletter api={api} /></div>
+            <div className="vis-section-content" hidden={apartado !== "proyectos"}><Fichas fichas={fichas} api={api} recargar={recargar} avisar={avisar} /></div>
           </>
         )}
       </section>

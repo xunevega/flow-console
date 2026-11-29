@@ -2174,3 +2174,36 @@ td { padding: 12px 8px; border-bottom: 1px solid var(--line); color: var(--ink-2
 .app-shell .top-actions .button { font-size: 11px; }
 .app-shell .vis-acciones { gap: 10px; }
 .app-shell .avf-cuerpo .vis-acciones .button { padding: 8px 14px; min-height: 36px; border-radius: 7px; }
+
+/* Visibilidad: índice de apartados, una sola área de trabajo abierta. */
+.app-shell[data-view="visibilidad"] .stats-shell > [hidden],
+.app-shell[data-view="visibilidad"] .vis-section-menu[hidden] { display: none; }
+.vis-section-menu { display: grid; gap: 14px; }
+.vis-section-menu > button {
+  display: grid;
+  grid-template-columns: 38px minmax(180px,.75fr) minmax(0,1.8fr) auto;
+  align-items: center;
+  gap: 24px;
+  min-height: 90px;
+  padding: 20px;
+  border: 1px solid #c6d7d3;
+  border-radius: 9px;
+  background: #f2f6f4;
+  color: var(--ink-1);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.vis-section-menu > button:hover { background: #e8f0ec; border-color: #8eaca3; }
+.vis-section-menu strong { font-size: 17px; font-weight: 600; }
+.vis-section-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; color: #fff; font-size: 13px; font-weight: 600; }
+.vis-section-description { color: var(--ink-3); font-size: 14px; line-height: 1.5; }
+.vis-section-open { padding: 8px 12px; border: 1px solid #c8d1d5; border-radius: 7px; background: #fffefa; color: #344b57; font-size: 12px; white-space: nowrap; }
+.vis-section-content { min-width: 0; }
+.app-shell[data-view="visibilidad"] .est-frase { padding-top: 0; }
+@media(max-width:760px) {
+  .vis-section-menu > button { grid-template-columns: 30px minmax(0,1fr) auto; gap: 12px; padding: 16px; }
+  .vis-section-description { grid-column: 2 / -1; grid-row: 2; }
+  .vis-section-open { grid-column: 3; grid-row: 1; }
+  .vis-section-menu strong { font-size: 15px; }
+}
