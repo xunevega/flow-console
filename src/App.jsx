@@ -7876,18 +7876,18 @@ export default function App() {
             CALENDARIO
           </button>
           <button
+            className={view === "inbox" ? "active" : ""}
+            data-sec="avisos"
+            onClick={() => openInbox()}
+          >
+            AVISOS
+          </button>
+          <button
             className={view === "notebook" ? "active" : ""}
             data-sec="libreta"
             onClick={() => navigate("notebook")}
           >
             LIBRETA
-          </button>
-          <button
-            className={view === "mivoz" ? "active" : ""}
-            data-sec="mivoz"
-            onClick={() => navigate("mivoz")}
-          >
-            MI VOZ
           </button>
           <button
             className={view === "instagram" ? "active" : ""}
@@ -7897,21 +7897,7 @@ export default function App() {
               navigate("instagram");
             }}
           >
-            PUBLICACIONES
-          </button>
-          <button
-            className={view === "inbox" ? "active" : ""}
-            data-sec="avisos"
-            onClick={() => openInbox()}
-          >
-            AVISOS
-          </button>
-          <button
-            className={view === "stats" ? "active" : ""}
-            data-sec="estadisticas"
-            onClick={() => navigate("stats")}
-          >
-            ESTADÍSTICAS
+            PUBLICACIÓN
           </button>
           <button
             className={view === "visibilidad" ? "active" : ""}
@@ -7919,6 +7905,20 @@ export default function App() {
             onClick={() => navigate("visibilidad")}
           >
             VISIBILIDAD
+          </button>
+          <button
+            className={view === "mivoz" ? "active" : ""}
+            data-sec="mivoz"
+            onClick={() => navigate("mivoz")}
+          >
+            MI VOZ
+          </button>
+          <button
+            className={view === "stats" ? "active" : ""}
+            data-sec="estadisticas"
+            onClick={() => navigate("stats")}
+          >
+            ESTADÍSTICAS
           </button>
         </nav>
         <div className="top-actions">
