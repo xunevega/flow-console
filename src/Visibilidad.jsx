@@ -302,22 +302,42 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
 
 function Fichas({ fichas, api, recargar, avisar }) {
   const [lista, setLista] = useState(fichas);
+  const [actualizando, setActualizando] = useState(false);
+  const [guardando, setGuardando] = useState(false);
+  const editado = JSON.stringify(lista) !== JSON.stringify(fichas);
+  const actualizar = async () => {
+    setActualizando(true);
+    try {
+      const r = await api("/visibilidad/fichas/actualizar", { method: "POST" });
+      await recargar();
+      avisar(`${r.actualizadas} proyectos actualizados · ${r.nuevas} nuevos.${r.parciales ? ` ${r.parciales} usan el resumen del catálogo porque su página no respondió.` : ""}`);
+    } catch (error) { avisar(error.message, true); }
+    finally { setActualizando(false); }
+  };
   useEffect(() => setLista(fichas), [fichas]);
   const cambiar = (i, campo, valor) => setLista(lista.map((f, j) => (j === i ? { ...f, [campo]: valor } : f)));
   const guardar = async () => {
+    setGuardando(true);
     try {
       await api("/visibilidad/fichas", { method: "PUT", body: JSON.stringify({ fichas: lista }) });
       await recargar();
       avisar("Fichas guardadas.");
     } catch (error) {
       avisar(error.message, true);
-    }
+    } finally { setGuardando(false); }
   };
   return (
     <details className="panel est-panel vis-fichas">
-      <summary>Documentación de productos propios · solo para artículos que hablen de ellos</summary>
+      <summary>Documentación de proyectos · {lista.length} fichas</summary>
+      <div className="vis-acciones">
+        <button type="button" className="button" onClick={actualizar} disabled={actualizando || guardando || editado}>{actualizando ? "Leyendo proyectos y actualizando…" : "Actualizar desde Æternal Flow"}</button>
+        <small>{editado ? "Guarda tus cambios antes de actualizar desde la web." : "Lee los proyectos publicados y completa sus características y búsquedas en foros. Las fichas que no estén en la web se conservan."}</small>
+      </div>
+      <fieldset disabled={actualizando || guardando} style={{border:0,padding:0,margin:0,minWidth:0}}>
       {lista.map((f, i) => (
         <fieldset key={f.id || i}>
+          <legend>{f.nombre || "Nuevo proyecto"}</legend>
+          {f.fuente && <p className="est-pie"><a className="button ghost" href={f.fuente} target="_blank" rel="noreferrer">Ver fuente</a> Actualizado {fecha(f.actualizado)}{f.fuenteParcial ? " · solo resumen del catálogo" : ""}</p>}
           <div className="vis-fila">
             <label>Nombre<input value={f.nombre} onChange={(e) => cambiar(i, "nombre", e.target.value)} /></label>
             <label>Web<input value={f.url || ""} onChange={(e) => cambiar(i, "url", e.target.value)} /></label>
@@ -331,8 +351,9 @@ function Fichas({ fichas, api, recargar, avisar }) {
       ))}
       <div className="vis-acciones">
         <button type="button" className="button ghost" onClick={() => setLista([...lista, { id: "", nombre: "", url: "", demo: "", para: "", hechos: "" }])}>Añadir ficha</button>
-        <button type="button" className="button" onClick={guardar}>Guardar fichas</button>
+        <button type="button" className="button" onClick={guardar}>{guardando ? "Guardando…" : "Guardar fichas"}</button>
       </div>
+      </fieldset>
     </details>
   );
 }
