@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+const MaquetadorNewsletter = lazy(() => import("./MaquetadorNewsletter.jsx"));
+import Visibilidad from "./Visibilidad.jsx";
 
 // Newsletter (newsletter.mjs, con Brevo): suscriptores, números escritos con tu voz, prueba y envío.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "");
 const pct = (a, b) => (b ? `${Math.round((a / b) * 100)} %` : "—");
 
-function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, api }) {
+function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, bloques, cambiarBloques, preencabezado, cambiarPreencabezado, api }) {
   const editor = useRef(null);
   const [html, setHtml] = useState("");
   const [error, setError] = useState("");
@@ -18,13 +20,13 @@ function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, api })
       setCargando(true);
       setError("");
       try {
-        const r = await api("/newsletter/vista-previa", { method: "POST", body: JSON.stringify({ cuerpo }) });
+        const r = await api("/newsletter/vista-previa", { method: "POST", body: JSON.stringify({ cuerpo, bloques, preencabezado }) });
         if (vivo) setHtml(r.html);
       } catch (e) { if (vivo) { setError(e.message); setHtml(""); } }
       finally { if (vivo) setCargando(false); }
     }, 500);
     return () => { vivo = false; clearTimeout(timer); };
-  }, [api, cuerpo]);
+  }, [api, cuerpo, bloques, preencabezado]);
   function formato(antes, despues = "", ejemplo = "texto") {
     const el = editor.current;
     if (!el) return;
@@ -36,12 +38,15 @@ function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, api })
     cambiarCuerpo(nuevo);
     requestAnimationFrame(() => { el.focus(); el.setSelectionRange(inicio + antes.length, inicio + antes.length + seleccionado.length); });
   }
-  const palabras = cuerpo.trim() ? cuerpo.trim().split(/\s+/).length : 0;
+  const contenidoVisible = Array.isArray(bloques) ? bloques.map(b=>[b.titulo,b.texto,b.derecha,b.pie].filter(Boolean).join(" ")).join(" ") : cuerpo;
+  const palabras = contenidoVisible.trim() ? contenidoVisible.trim().split(/\s+/).length : 0;
   return <section className="newsletter-composer" aria-label="Editor de newsletter">
     <label className="newsletter-subject">Asunto del correo <small>{asunto.length}/120</small><input aria-label="Asunto del correo" value={asunto} onChange={e=>cambiarAsunto(e.target.value)} maxLength={120} placeholder="Lo que verá el lector en su bandeja de entrada" /></label>
+    <label>Texto de vista previa en la bandeja de entrada<input value={preencabezado} maxLength={180} onChange={e=>cambiarPreencabezado(e.target.value)} placeholder="Un adelanto breve del correo"/></label>
     <div className="newsletter-editor-top"><strong>Contenido del correo</strong><div className="newsletter-view-switch" aria-label="Vista del editor">{[['editar','Escribir'],['ambas','Dividir'],['preview','Vista previa']].map(([id,label])=><button type="button" key={id} aria-pressed={vista===id} onClick={()=>setVista(id)}>{label}</button>)}</div></div>
     <div className={`newsletter-edit-layout view-${vista}`}>
       <div className="newsletter-write" hidden={vista==='preview'}>
+        {Array.isArray(bloques) ? <Suspense fallback={<p>Cargando maquetador…</p>}><MaquetadorNewsletter bloques={bloques} cambiar={cambiarBloques} api={api}/></Suspense> : <><button type="button" className="button" onClick={()=>cambiarBloques((cuerpo.match(/[\s\S]{1,6000}/g)||[""]).map(texto=>({id:crypto.randomUUID(),tipo:"texto",texto,titulo:"",url:"",alt:"",pie:"",derecha:"",color:"#315e4d",alineacion:"left"})))}>Maquetar por bloques conservando el texto</button>
         <div className="newsletter-toolbar" role="toolbar" aria-label="Formato del correo">
           <button type="button" title="Negrita" onClick={()=>formato('**','**')}>Negrita</button>
           <button type="button" title="Cursiva" onClick={()=>formato('*','*')}>Cursiva</button>
@@ -51,8 +56,9 @@ function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, api })
           <button type="button" onClick={()=>formato('[','](https://)','Texto del enlace')}>Enlace</button>
           <button type="button" onClick={()=>formato('\n\n---\n\n','','')}>Separador</button>
         </div>
-        <textarea ref={editor} aria-label="Contenido de la newsletter" value={cuerpo} onChange={e=>cambiarCuerpo(e.target.value)} maxLength={20000} rows={22} placeholder="Empieza tu carta aquí…" />
-        <footer><span>{palabras} palabras · {cuerpo.length.toLocaleString('es-ES')}/20.000 caracteres</span><span>Formato Markdown · se ve aplicado a la derecha</span></footer>
+        <textarea ref={editor} aria-label="Contenido de la newsletter" value={cuerpo} onChange={e=>cambiarCuerpo(e.target.value)} maxLength={20000} rows={22} placeholder="Empieza tu carta aquí…" /></>}
+
+        <footer><span>{palabras} palabras · {contenidoVisible.length.toLocaleString('es-ES')} caracteres</span><span>{Array.isArray(bloques)?"Maquetación por bloques · vista previa del envío":"Formato Markdown · vista previa del envío"}</span></footer>
       </div>
       <div className="newsletter-preview" hidden={vista==='editar'}>
         <div className="newsletter-preview-top"><span>{cargando?'Actualizando…':'Vista previa del correo'}</span><button type="button" onClick={()=>setMovil(v=>!v)}>{movil?'Ver escritorio':'Ver móvil'}</button></div>
@@ -68,11 +74,13 @@ function Numero({ n, api, recargar, avisar }) {
   const [abierto, setAbierto] = useState(n.estado !== "enviado");
   const [asunto, setAsunto] = useState(n.asunto);
   const [cuerpo, setCuerpo] = useState(n.cuerpo);
+  const [bloques,setBloques] = useState(n.bloques || null);
+  const [preencabezado,setPreencabezado] = useState(n.preencabezado || "");
   const [ocupado, setOcupado] = useState("");
   const [seguro, setSeguro] = useState(false);
-  const cambiado = asunto !== n.asunto || cuerpo !== n.cuerpo;
+  const cambiado = preencabezado !== (n.preencabezado || "") || asunto !== n.asunto || cuerpo !== n.cuerpo || JSON.stringify(bloques) !== JSON.stringify(n.bloques || null);
   const guardarSiHace = async () => {
-    if (cambiado) await api(`/newsletter/numeros/${n.id}`, { method: "PATCH", body: JSON.stringify({ asunto, cuerpo }) });
+    if (cambiado) await api(`/newsletter/numeros/${n.id}`, { method: "PATCH", body: JSON.stringify({ asunto, cuerpo, bloques, preencabezado }) });
   };
   const hacer = async (que, fn, ok) => {
     setOcupado(que);
@@ -99,7 +107,7 @@ function Numero({ n, api, recargar, avisar }) {
       </header>
       {abierto && n.estado !== "enviado" && (
         <div className="vis-editor">
-          <EditorNewsletter asunto={asunto} cuerpo={cuerpo} cambiarAsunto={setAsunto} cambiarCuerpo={setCuerpo} api={api} />
+          <EditorNewsletter asunto={asunto} cuerpo={cuerpo} cambiarAsunto={setAsunto} cambiarCuerpo={setCuerpo} bloques={bloques} cambiarBloques={setBloques} preencabezado={preencabezado} cambiarPreencabezado={setPreencabezado} api={api} />
           <div className="vis-acciones">
             <button type="button" className="button ghost" disabled={Boolean(ocupado)} onClick={() => hacer("prueba", () => api(`/newsletter/numeros/${n.id}/prueba`, { method: "POST" }), "Prueba enviada a tu correo.")}>
               {ocupado === "prueba" ? "Enviando…" : "Mandarme una prueba"}
@@ -164,15 +172,17 @@ export default function Newsletter({ api }) {
   return (
     <section className="panel est-panel">
       <div className="est-panel-cab">
-        <h3>Newsletter</h3>
+        <h3>Newsletter · redacción y maquetación</h3>
         {datos?.conectado && <small>{datos.suscriptores ?? "—"} suscriptores{datos.pendientes ? ` · ${datos.pendientes} sin confirmar` : ""} · envía {datos.remitente}</small>}
       </div>
+      <details className="vis-text-generator"><summary>Planificar próximas ediciones y especiales</summary><Visibilidad api={api} modo="editorial" /></details>
       {mensaje.texto && <div className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
       {datos && !datos.conectado && (
         <p className="est-vacio">Falta conectar Brevo: crea la cuenta en brevo.com y pega su clave (empieza por xkeysib-) con poner-clave.command.</p>
       )}
-      {datos?.conectado && (
+      {datos && (
         <>
+          <button type="button" className="button" disabled={ocupado} onClick={async()=>{setOcupado(true);try{await api("/newsletter/borrador",{method:"POST"});await recargar();avisar("Borrador en blanco listo para maquetar.");}catch(e){avisar(e.message,true);}finally{setOcupado(false);}}}>Nuevo correo en blanco</button>
           <div className="vis-tema">
             <input placeholder="Algo que quieras contar en este número (opcional)" value={notas} onChange={(e) => setNotas(e.target.value)} />
             <button type="button" className="button" disabled={ocupado} onClick={escribir}>{ocupado ? "Escribiendo…" : "Escribir un número"}</button>

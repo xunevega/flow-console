@@ -11,6 +11,7 @@
 // roberto@aeternal-flow.es). Guarda en DATA_DIRECTORY/newsletter.json.
 
 import crypto from "node:crypto";
+import {normalizarBloques, bloquesATexto, renderBloques} from "./newsletter-layout.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import express from "express";
@@ -85,7 +86,7 @@ function plantilla({ cuerpoHtml, pie }) {
   return `<!doctype html><html lang="es"><body style="margin:0;background:#f4f2ee;padding:24px 12px;font-family:Georgia,'Times New Roman',serif;color:#23211d">
 <div style="max-width:600px;margin:0 auto;background:#fffdf9;border:1px solid #e3ded4;border-radius:10px;padding:28px 26px;font-size:17px;line-height:1.6">
 <p style="margin:0 0 18px;font:600 12px/1.4 Helvetica,Arial,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#8a8275">Æternal Flow</p>
-${cuerpoHtml.replace(/<h2>/g, '<h2 style="font:700 20px/1.3 Helvetica,Arial,sans-serif;margin:26px 0 8px">').replace(/<a /g, '<a style="color:#3f5bd9" ')}
+${cuerpoHtml.replace(/<h2>/g, '<h2 style="font:700 20px/1.3 Helvetica,Arial,sans-serif;margin:26px 0 8px">').replace(/<a (?![^>]*style=)/g, '<a style="color:#3f5bd9" ')}
 </div>
 <p style="max-width:600px;margin:14px auto 0;font:12px/1.5 Helvetica,Arial,sans-serif;color:#8a8275;text-align:center">${pie}</p>
 </body></html>`;
@@ -187,7 +188,7 @@ export async function escribirNumero({ notas = "" } = {}) {
 }
 
 const htmlDeNumero = (n) => plantilla({
-  cuerpoHtml: markdownAHtml(n.cuerpo),
+  cuerpoHtml: `<div style="display:none;max-height:0;overflow:hidden">${String(n.preencabezado||"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}</div>` + (Array.isArray(n.bloques) ? renderBloques(n.bloques, markdownAHtml) : markdownAHtml(n.cuerpo)),
   pie: `Recibes esto porque te apuntaste en <a href="${WEB}" style="color:#8a8275">aeternal-flow.es</a>. <a href="{{ unsubscribe }}" style="color:#8a8275">Darte de baja</a>.`,
 });
 
@@ -302,17 +303,22 @@ export function montarNewsletter(app, dependencias) {
 
   // Renderiza el borrador actual con la misma plantilla del envío; sin persistencia.
   app.post("/api/newsletter/vista-previa", requireAuth, responder((req) => ({
-    html: htmlDeNumero({ cuerpo: texto(req.body?.cuerpo, 20000) }),
+    html: htmlDeNumero({ preencabezado: texto(req.body?.preencabezado,180), cuerpo: texto(req.body?.cuerpo, 20000), ...(Array.isArray(req.body?.bloques) ? {bloques: normalizarBloques(req.body.bloques)} : {}) }),
   })));
   app.get("/api/newsletter", requireAuth, responder(async () => ({ ...(await cifras()), numeros: (await leer()).numeros, remitente: remitente().email })));
+  app.post("/api/newsletter/borrador", requireAuth, responder(async () => {
+    const v=await leer();const ahora=new Date().toISOString();const n={id:crypto.randomUUID(),asunto:"Nuevo correo",preencabezado:"",cuerpo:"",original:"",bloques:[],estado:"borrador",creado:ahora,actualizado:ahora};v.numeros.unshift(n);v.numeros=v.numeros.slice(0,60);await guardar(v);return n;
+  }));
   app.post("/api/newsletter/numeros", requireAuth, responder((req) => escribirNumero({ notas: req.body?.notas })));
   app.patch("/api/newsletter/numeros/:id", requireAuth, responder(async (req) => {
     const v = await leer();
     const n = v.numeros.find((x) => x.id === req.params.id);
     if (!n) throw Object.assign(new Error("Número no encontrado"), { status: 404 });
     if (n.estado === "enviado") throw new Error("Ya se envió: no se puede cambiar.");
+    if (typeof req.body?.preencabezado === "string") n.preencabezado = texto(req.body.preencabezado,180);
     if (typeof req.body?.asunto === "string") n.asunto = texto(req.body.asunto, 120);
     if (typeof req.body?.cuerpo === "string") n.cuerpo = texto(req.body.cuerpo, 20000);
+    if (Array.isArray(req.body?.bloques)) { n.bloques = normalizarBloques(req.body.bloques); n.cuerpo = bloquesATexto(n.bloques).slice(0,20000); }
     n.actualizado = new Date().toISOString();
     await guardar(v);
     return n;

@@ -364,7 +364,7 @@ function Fichas({ fichas, api, recargar, avisar }) {
   );
 }
 
-export default function Visibilidad({ api, onOpenPublication }) {
+export default function Visibilidad({ api, onOpenPublication, modo = "visibilidad" }) {
   const [apartado, setApartado] = useState("");
   const [datos, setDatos] = useState(null);
   const [ocupado, setOcupado] = useState("");
@@ -395,7 +395,7 @@ export default function Visibilidad({ api, onOpenPublication }) {
   const generarSemana = async () => {
     if (datos?.planSemanal && !window.confirm("¿Sustituir el plan semanal guardado por uno nuevo?")) return;
     setOcupado("plan"); avisar("Preparando publicaciones y newsletter…");
-    try { await api("/visibilidad/plan-semanal", { method: "POST", body: JSON.stringify({ enfoque: enfoqueSemanal }) }); await recargar(); avisar("Plan guardado. Revisa los materiales pendientes antes de publicar."); }
+    try { await api("/visibilidad/plan-semanal", { method: "POST", body: JSON.stringify({ enfoque: enfoqueSemanal, soloNewsletter: modo === "editorial" }) }); await recargar(); avisar("Plan guardado. Revisa los materiales pendientes antes de publicar."); }
     catch (e) { avisar(e.message, true); } finally { setOcupado(""); }
   };
   const buscarIdeas = async () => {
@@ -436,7 +436,7 @@ export default function Visibilidad({ api, onOpenPublication }) {
         <header className="est-cabecera">
           <div>
             <span className="eyebrow">Visibilidad</span>
-            <h2>Que te encuentren sin vivir en las redes</h2>
+            <h2>{modo === "editorial" ? "Planificación de newsletter y especiales" : "Dónde publicar y distribuir tus artículos"}</h2>
           </div>
           {datos && (
             <div className="est-nav">
@@ -448,8 +448,7 @@ export default function Visibilidad({ api, onOpenPublication }) {
         </header>
 
         <p className="est-frase">
-          Prepara ideas y demostraciones para LinkedIn y desarrolla los temas en tu newsletter gratuita semanal.
-          Combina temas generales con tus proyectos y revisa cada propuesta antes de publicar.
+          {modo === "editorial" ? "Prepara la próxima lectura del correo o un especial ocasional. La redacción, la maquetación y el envío están aquí, en Publicación." : "Elige dónde publicar tus artículos, adapta cada versión al sitio y conserva el enlace de cada entrega. Añade comunidades con sus normas; las conversaciones siguen en Avisos."}
         </p>
 
         {mensaje.texto && <div className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
@@ -461,16 +460,16 @@ export default function Visibilidad({ api, onOpenPublication }) {
               {[
                 ["distribucion", "D", "Distribución", "Adapta artículos, imágenes y vídeos. Detecta qué difundir y qué preparar con fuentes recientes.", "#448675"],
                 ["especiales", "E", "Especiales ocasionales", "Dossiers, comparativas o recursos para captar suscriptores. El tema decide formato y extensión.", "#8b703d"],
-                ["plan", "S", "Plan semanal · LinkedIn y newsletter", "Qué publicar, cómo mostrarlo y qué entregar para conseguir suscriptores.", "#426b9b"],
+                ["plan", "S", "Plan de próxima edición", "Prepara la lectura del próximo correo.", "#426b9b"],
                 ["oportunidades", "O", "Oportunidades editoriales", "Explora ideas y prepara un texto a partir de un tema.", "#448675"],
                 ["articulos", "A", "Artículos", "Revisa borradores, publica y adapta las versiones para cada destino.", "#426b9b"],
                 ["proyectos", "P", "Documentación de proyectos", "Actualiza características y búsquedas en foros desde Æternal Flow.", "#75658e"],
-              ].map(([id,icon,nombre,descripcion,color]) => <button type="button" key={id} onClick={() => setApartado(id)} aria-label={`Abrir ${nombre}`}>
+              ].filter(([id]) => modo === "editorial" ? ["plan","especiales"].includes(id) : !["plan","especiales"].includes(id)).map(([id,icon,nombre,descripcion,color]) => <button type="button" key={id} onClick={() => setApartado(id)} aria-label={`Abrir ${nombre}`}>
                 <span className="vis-section-icon" style={{background:color}} aria-hidden="true">{icon}</span>
                 <strong>{nombre}</strong><span className="vis-section-description">{descripcion}</span><span className="vis-section-open">Abrir →</span>
               </button>)}
             </nav>
-            {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => setApartado("")}>← Apartados de Visibilidad</button></div>}
+            {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => setApartado("")}>{modo === "editorial" ? "← Planificación" : "← Apartados de Visibilidad"}</button></div>}
             {apartado === "distribucion" && <Distribucion api={api} onOpenPublication={onOpenPublication} />}
             <section className="panel est-panel" hidden={apartado !== "especiales"}>
               <div className="est-panel-cab"><h3>Especiales ocasionales</h3></div>
@@ -495,7 +494,7 @@ export default function Visibilidad({ api, onOpenPublication }) {
               </details>)}
             </section>
             <section className="panel est-panel" hidden={apartado !== "plan"}>
-              <div className="est-panel-cab"><h3>Plan semanal · LinkedIn y newsletter</h3></div>
+              <div className="est-panel-cab"><h3>Plan de próxima edición</h3></div>
               <div className="vis-lista">
                 <article><b>1 · Preparar la continuación</b><p>Elige una promesa concreta. Prepara primero la newsletter gratuita: lectura divulgativa con ejemplos o edición práctica con pasos, según el tema. Verifica las funciones que vas a mostrar.</p></article>
                 <article><b>2 · Mostrar la posibilidad en LinkedIn</b><p>Combina una idea general, una demostración visual del resultado y un recordatorio desde otro ángulo. El post explica qué se consigue; el correo desarrolla el tema. No hace falta un recurso nuevo cada semana. Alterna «comenta una palabra y te paso el recurso» con acceso directo.</p></article>
@@ -509,7 +508,7 @@ export default function Visibilidad({ api, onOpenPublication }) {
               {datos.planSemanal && <>
                 <div className="vis-lista"><article><b>{datos.planSemanal.tema}</b><p>{datos.planSemanal.publico}</p><p><strong>Promesa de suscripción:</strong> {datos.planSemanal.promesa}</p><p>{datos.planSemanal.razon}</p><small>Guardado: {fecha(datos.planSemanal.fecha)}</small></article></div>
                 <details className="vis-text-generator" open><summary>Antes de publicar · material pendiente</summary><ul>{datos.planSemanal.pendientes.map((p,i) => <li key={i}>{p}</li>)}</ul></details>
-                {datos.planSemanal.publicaciones.map((p,i) => <details className="vis-text-generator" key={i}>
+                {modo !== "editorial" && datos.planSemanal.publicaciones.map((p,i) => <details className="vis-text-generator" key={i}>
                   <summary>{p.dia} · LinkedIn · {p.tipo}</summary>
                   <p><strong>Objetivo:</strong> {p.objetivo}</p>
                   <article className="publication-draft-panel"><h4>Texto de la publicación</h4><p style={{whiteSpace:"pre-wrap"}}>{p.texto}</p><button type="button" className="button" onClick={() => copiarPlan(p.texto)}>Copiar publicación</button></article>

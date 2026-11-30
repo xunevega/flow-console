@@ -301,7 +301,7 @@ export async function proponerIdeas() {
 }
 
 // Plan de captación: publicaciones públicas y desarrollo por correo, sin envíos.
-export async function generarPlanSemanal({ enfoque = "" } = {}) {
+export async function generarPlanSemanal({ enfoque = "", soloNewsletter = false } = {}) {
   const datos = await leer();
   const blog = await articulosDelBlog();
   const peticion = {
@@ -320,6 +320,7 @@ Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de ver
       esquema: { tema:"", publico:"", promesa:"Qué recibirá exactamente quien se suscriba", razon:"Por qué merece probar esta campaña; indicar hipótesis", pendientes:["material y funciones por comprobar"], publicaciones:[{dia:"Lunes / Miércoles / Viernes",tipo:"Idea general / Demostración / Recordatorio",objetivo:"",texto:"post completo: palabra clave o enlace directo según la mecánica",mecanica:"palabra_clave o enlace_directo",palabra:"palabra para comentar, vacía si enlace directo",respuesta:"respuesta pública lista para copiar",mensaje:"mensaje privado manual de entrega o acceso, fiel a lo que existe",fijado:"comentario para fijar con alternativa de acceso directo",visual:"escenas, duración, rótulos y qué grabar; pendiente de demostrar",cta:"",preparar:"qué debe estar listo antes de publicar"}], newsletter:{tipo:"divulgativa o practica",dia:"Jueves",asunto:"",preencabezado:"",contenido:"lectura completa con apartados; pasos solo si es práctica",recurso:"Qué se entrega dentro del correo y qué material falta"}, medicion:["qué anotar por publicación y cómo valorar las altas confirmadas"] }
     }) }],
   };
+  if (soloNewsletter) peticion.messages.push({role:"user",content:"Esta petición se hace desde el editor de Newsletter: prepara SOLO la próxima edición del correo, divulgativa o práctica según el tema. No prepares LinkedIn ni guiones ni captación por comentarios. Devuelve publicaciones: [] y conserva los demás campos del esquema con la edición completa."});
   const enlace = "https://flow-console-production.up.railway.app/newsletter";
   const tieneTexto = v => typeof v === "string" && Boolean(v.trim());
   let raw;
@@ -332,9 +333,10 @@ Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de ver
         {role:"user",content:JSON.stringify({tema:raw.tema,promesa:raw.promesa,publicaciones:raw.publicaciones,propuesta:raw.newsletter,fichas:datos.fichas.map(({nombre,para,hechos})=>({nombre,para,hechos}))})}] });
       raw.newsletter = { ...raw.newsletter, ...jsonDelModelo(desarrollo.text) };
     }
-    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === 3 && raw.publicaciones.every(p => tieneTexto(p.texto)) && tieneTexto(raw.newsletter?.contenido)) break;
+    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === (soloNewsletter ? 0 : 3) && raw.publicaciones.every(p => tieneTexto(p.texto)) && tieneTexto(raw.newsletter?.contenido)) break;
     if (intento === 1) throw new Error("La propuesta está incompleta. No se ha sustituido el plan anterior. Prueba con un enfoque más concreto.");
-    peticion.messages.push({ role: "assistant", content: respuesta.text }, { role: "user", content: "Completa la propuesta: exactamente tres publicaciones y una newsletter completa. Elige edición divulgativa o práctica según el tema. No impongas extensión, tutorial ni recurso nuevo cada semana. No inventes funciones, fuentes ni entregas disponibles. En posts de enlace directo incluye el enlace suministrado; en los de palabra clave incluye respuesta, mensaje y comentario fijado con ese enlace. Devuelve el JSON completo." });
+    if (soloNewsletter) peticion.messages.push({role:"user",content:"Recuerda: solo la newsletter, publicaciones debe ser un array vacío. Devuelve la edición completa y todos los campos del esquema."});
+    else peticion.messages.push({ role: "assistant", content: respuesta.text }, { role: "user", content: "Completa la propuesta: exactamente tres publicaciones y una newsletter completa. Elige edición divulgativa o práctica según el tema. No impongas extensión, tutorial ni recurso nuevo cada semana. No inventes funciones, fuentes ni entregas disponibles. En posts de enlace directo incluye el enlace suministrado; en los de palabra clave incluye respuesta, mensaje y comentario fijado con ese enlace. Devuelve el JSON completo." });
   }
   const ponerEnlace = v => String(v || "").replace(/\[Enlace[^\]]*\]/gi, enlace);
   raw.publicaciones = raw.publicaciones.map(p => {
@@ -342,7 +344,7 @@ Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de ver
     return { ...p, cta, texto: p.mecanica === "palabra_clave" || p.palabra ? cuerpo : cuerpo.includes(enlace) ? cuerpo : `${cuerpo}\n\n${cta || "Suscríbete a la newsletter gratuita:"}\n${cta.includes(enlace) ? "" : enlace}`.trim() };
   });
   raw.newsletter.contenido = ponerEnlace(raw.newsletter.contenido);
-  if (!raw?.tema || !Array.isArray(raw.publicaciones) || raw.publicaciones.length !== 3 || !raw.newsletter?.contenido) throw new Error("El plan recibido está incompleto. Vuelve a generarlo.");
+  if (!raw?.tema || !Array.isArray(raw.publicaciones) || raw.publicaciones.length !== (soloNewsletter ? 0 : 3) || !raw.newsletter?.contenido) throw new Error("El plan recibido está incompleto. Vuelve a generarlo.");
   const lista = (v) => (Array.isArray(v) ? v : []).slice(0, 12).map(x => texto(x, 1200));
   const campos = (v, keys, max = 16000) => Object.fromEntries(keys.map(k => [k, texto(v?.[k], max)]));
   const plan = { ...campos(raw, ["tema", "publico", "promesa", "razon"], 1500), fecha: new Date().toISOString(), enfoque: texto(enfoque, 1200), pendientes: lista(raw.pendientes),
