@@ -48,16 +48,26 @@ async function leer() {
   }
 }
 
-async function guardar(v) {
-  await fs.mkdir(path.dirname(archivo), { recursive: true });
-  v.avisos = v.avisos.slice(0, MAX_AVISOS);
-  const tmp = `${archivo}.${crypto.randomUUID()}.tmp`;
-  await fs.writeFile(tmp, JSON.stringify(v, null, 2), { mode: 0o600 });
-  await fs.rename(tmp, archivo);
+let escrituraAvisos = Promise.resolve();
+function guardar(v) {
+  const operacion = escrituraAvisos.catch(() => {}).then(async () => {
+    await fs.mkdir(path.dirname(archivo), { recursive: true });
+    let borrados = [];
+    try { borrados = JSON.parse(await fs.readFile(archivo, "utf8")).estado?.borrados || []; }
+    catch (error) { if (error.code !== "ENOENT") throw error; }
+    v.estado.borrados = [...new Set([...borrados, ...(v.estado.borrados || [])])];
+    v.avisos = v.avisos.filter(a => !v.estado.borrados.includes(a.clave)).slice(0, MAX_AVISOS);
+    const tmp = `${archivo}.${crypto.randomUUID()}.tmp`;
+    await fs.writeFile(tmp, JSON.stringify(v, null, 2), { mode: 0o600 });
+    await fs.rename(tmp, archivo);
+  });
+  escrituraAvisos = operacion;
+  return operacion;
 }
 
 // Un aviso por «clave»: si ya existe no se repite; si está nuevo y es de los que cambian, se actualiza.
 function poner(v, aviso, { actualizar = false } = {}) {
+  if ((v.estado.borrados || []).includes(aviso.clave)) return false;
   const i = v.avisos.findIndex((a) => a.clave === aviso.clave);
   if (i >= 0) {
     if (actualizar && v.avisos[i].estado === "nuevo") v.avisos[i] = { ...v.avisos[i], ...aviso, fecha: v.avisos[i].fecha, actualizado: new Date().toISOString() };
@@ -377,6 +387,18 @@ export function montarAvisosFlow(app, dependencias) {
   app.get("/api/avisos-flow", requireAuth, async (_, res) => {
     const v = await leer();
     res.json({ avisos: v.avisos.filter((a) => a.estado === "nuevo").concat(v.avisos.filter((a) => a.estado !== "nuevo").slice(0, 20)), ultimaVuelta: v.estado.ultimaVuelta || "", ultimaWeb: v.estado.ultimaWeb || "", reddit: Boolean(process.env.REDDIT_CLIENT_ID) });
+  });
+
+  app.delete("/api/avisos-flow/:id", requireAuth, async (req, res) => {
+    try {
+      const v = await leer();
+      const aviso = v.avisos.find(a => a.id === req.params.id);
+      if (!aviso) return res.status(404).json({ error: "Aviso no encontrado" });
+      if (aviso.clave) v.estado.borrados = [...new Set([...(v.estado.borrados || []), aviso.clave])];
+      v.avisos = v.avisos.filter(a => a.id !== req.params.id);
+      await guardar(v);
+      res.json({ ok: true });
+    } catch (error) { res.status(500).json({ error: error.message }); }
   });
 
   app.patch("/api/avisos-flow/:id", requireAuth, async (req, res) => {

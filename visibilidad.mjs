@@ -644,6 +644,15 @@ export function montarVisibilidad(app, dependencias) {
     await guardar(actual);
     return destino;
   }));
+  app.delete("/api/visibilidad/borradores/:id/versiones/:canal", requireAuth, responder(async req => {
+    const datos = await leer();
+    const b = datos.borradores.find(x => x.id === req.params.id);
+    const canal = req.params.canal;
+    if (!b || !Object.hasOwn(b.versiones || {}, canal)) throw new Error("Versión no encontrada.");
+    delete b.versiones[canal];
+    await guardar(datos);
+    return { ok: true };
+  }));
   app.patch("/api/visibilidad/borradores/:id/versiones/:canal", requireAuth, responder(async req => {
     const datos = await leer();
     const b = datos.borradores.find(x => x.id === req.params.id);
@@ -679,6 +688,13 @@ export function montarVisibilidad(app, dependencias) {
     }));
   }
   app.post("/api/visibilidad/borradores/:id/publicar", requireAuth, responder((req) => publicarBorrador(req.params.id, d.publicOrigin ? d.publicOrigin(req) : "")));
+
+  app.delete("/api/visibilidad/ideas/:id", requireAuth, responder(async req => {
+    const datos = await leer();
+    datos.ideas.lista = (datos.ideas.lista || []).filter(i => i.id !== req.params.id);
+    await guardar(datos);
+    return { ok: true };
+  }));
 
   app.post("/api/visibilidad/fichas/actualizar", requireAuth, responder(() => actualizarFichasDesdeWeb()));
 

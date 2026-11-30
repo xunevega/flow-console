@@ -18,6 +18,15 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
   const [abierto, setAbierto] = useState(a.tipo === "conversacion" && a.estado === "nuevo");
   const [respuesta, setRespuesta] = useState(a.respuesta || "");
   const [copiado, setCopiado] = useState(false);
+  const [borrando, setBorrando] = useState(false);
+  const [error, setError] = useState("");
+  const borrar = async () => {
+    if (!window.confirm("¿Borrar definitivamente este aviso? No borra el artículo ni el texto al que se refiere.")) return;
+    setBorrando(true); setError("");
+    try { await api(`/avisos-flow/${encodeURIComponent(a.id)}`, { method: "DELETE" }); await recargar(); }
+    catch (e) { setError(e.message); }
+    finally { setBorrando(false); }
+  };
   const marcar = async (estado) => {
     await api(`/avisos-flow/${a.id}`, { method: "PATCH", body: JSON.stringify(respuesta !== a.respuesta ? { estado, respuesta } : { estado }) });
     recargar();
@@ -67,6 +76,7 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
               )}
             </div>
           )}
+          {error && <p role="alert" className="vis-error">{error}</p>}
           <div className="vis-acciones">
             {a.url && <a className="button ghost" href={a.url} target="_blank" rel="noreferrer">{a.tipo === "web" ? "Abrir enlace" : "Abrir conversación"}</a>}
             {a.tipo === "conversacion" && <button type="button" className="button ghost" onClick={copiar}>{copiado ? "Copiada" : "Copiar respuesta"}</button>}
@@ -79,6 +89,7 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
             ) : (
               <button type="button" className="button ghost" onClick={() => marcar("nuevo")}>Volver a abrir</button>
             )}
+            <button type="button" className="button danger" disabled={borrando} onClick={borrar}>{borrando ? "Borrando…" : "Borrar"}</button>
           </div>
         </div>
       )}

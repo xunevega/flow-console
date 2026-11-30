@@ -97,7 +97,7 @@ export default function MiVoz({ api }) {
                   <article key={e.id}>
                     <p>{e.texto.length > 320 ? `${e.texto.slice(0, 320)}…` : e.texto}</p>
                     <small>{e.url ? <a href={e.url} target="_blank" rel="noreferrer">{e.donde || "enlace"}</a> : (e.donde || "sin origen")} · {fecha(e.fecha)}</small>
-                    <button type="button" className="button ghost" onClick={() => hacer(() => api(`/mivoz/ejemplos/${e.id}`, { method: "DELETE" }))}>Quitar</button>
+                    <button type="button" className="button ghost" onClick={() => hacer(() => api(`/mivoz/ejemplos/${e.id}`, { method: "DELETE" }))}>Borrar</button>
                   </article>
                 ))}
               </div>
@@ -111,7 +111,7 @@ export default function MiVoz({ api }) {
                   <article key={l.id}>
                     <p>{l.texto}</p>
                     <small>{l.donde ? `de «${l.donde}»` : ""} · {fecha(l.fecha)}</small>
-                    <button type="button" className="button ghost" onClick={() => hacer(() => api(`/mivoz/lecciones/${l.id}`, { method: "DELETE" }))}>Quitar</button>
+                    <button type="button" className="button ghost" onClick={() => hacer(() => api(`/mivoz/lecciones/${l.id}`, { method: "DELETE" }))}>Borrar</button>
                   </article>
                 ))}
               </div>

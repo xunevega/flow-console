@@ -29,7 +29,7 @@ function Estado({ ok, si, no }) {
   return <span className={`vis-estado ${ok ? "ok" : "mal"}`}>{ok ? si : no}</span>;
 }
 
-function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, imagen }) {
+function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, imagen, recargar }) {
   const [texto, setTexto] = useState(textoVersion);
   const [media, setMedia] = useState(articulo.medios?.[red] || "");
   useEffect(()=>setMedia(articulo.medios?.[red]||""),[articulo.medios?.[red],red]);
@@ -94,6 +94,12 @@ function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, ima
       <textarea rows={8} value={texto} onChange={e=>setTexto(e.target.value)} />
       <div className="vis-acciones">
         <button type="button" className="button ghost" disabled={trabajando||!texto.trim()} onClick={guardarVersion}>Guardar versión</button>
+        <button type="button" className="button danger" disabled={trabajando} onClick={async () => {
+          if (!window.confirm(`¿Borrar el texto de ${nombre}? No borra publicaciones en la plataforma.`)) return;
+          setTrabajando(true);
+          try { await api(`/visibilidad/borradores/${articulo.id}/versiones/${red}`, { method: "DELETE" }); await recargar(); avisar("Texto borrado."); }
+          catch (e) { avisar(e.message, true); } finally { setTrabajando(false); }
+        }}>Borrar texto</button>
         {DESTINOS[red] && <a href={DESTINOS[red]} target="_blank" rel="noreferrer">Abrir plataforma</a>}
         {imagen && !VIDEO.has(red) && <button type="button" className="button ghost" disabled={trabajando} onClick={adaptar}>Adaptar imagen {FORMATOS[red]?.join(" × ")}</button>}
       </div>
@@ -214,7 +220,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
     }
   };
   const borrar = async () => {
-    if (!window.confirm("¿Descartar este borrador?")) return;
+    if (!window.confirm("¿Borrar definitivamente este borrador?")) return;
     try {
       await api(`/visibilidad/borradores/${b.id}`, { method: "DELETE" });
       await recargar();
@@ -260,7 +266,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
           <div className="vis-acciones">
             <button type="button" className="button" onClick={publicar} disabled={Boolean(ocupado)}>{ocupado === "publicar" ? "Publicando…" : "Publicar en el blog"}</button>
             <button type="button" className="button ghost" onClick={guardar} disabled={!cambiado || Boolean(ocupado)}>Guardar cambios</button>
-            <button type="button" className="button ghost" onClick={borrar} disabled={Boolean(ocupado)}>Descartar</button>
+            <button type="button" className="button ghost" onClick={borrar} disabled={Boolean(ocupado)}>Borrar borrador</button>
           </div>
         </div>
       )}
@@ -293,7 +299,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
               {Object.keys(b.versiones || {}).map(red => <option key={red} value={red}>{redes[red] || red}</option>)}
             </select>
           </label>
-          <div className="vis-versiones">{Object.entries(b.versiones || {}).map(([red,t]) => <div key={red} hidden={red !== (Object.hasOwn(b.versiones || {}, redActiva) ? redActiva : Object.keys(b.versiones || {})[0])}><Version red={red} nombre={redes[red]||red} textoVersion={t} titulo={b.titulo} api={api} avisar={avisar} articulo={b} imagen={imagen}/></div>)}</div>
+          <div className="vis-versiones">{Object.entries(b.versiones || {}).map(([red,t]) => <div key={red} hidden={red !== (Object.hasOwn(b.versiones || {}, redActiva) ? redActiva : Object.keys(b.versiones || {})[0])}><Version red={red} nombre={redes[red]||red} textoVersion={t} titulo={b.titulo} api={api} avisar={avisar} articulo={b} imagen={imagen} recargar={recargar}/></div>)}</div>
         </details>}
       </div>}
     </article>
@@ -346,7 +352,7 @@ function Fichas({ fichas, api, recargar, avisar }) {
           <label>Para quién<textarea rows={2} value={f.para || ""} onChange={(e) => cambiar(i, "para", e.target.value)} /></label>
           <label>Hechos<textarea rows={3} value={f.hechos || ""} onChange={(e) => cambiar(i, "hechos", e.target.value)} /></label>
           <label>Qué buscar en foros (en inglés, separado por comas; vacío = lo de serie)<input value={f.buscar || ""} onChange={(e) => cambiar(i, "buscar", e.target.value)} /></label>
-          <button type="button" className="button ghost" onClick={() => setLista(lista.filter((_, j) => j !== i))}>Quitar</button>
+          <button type="button" className="button ghost" onClick={() => setLista(lista.filter((_, j) => j !== i))}>Borrar ficha</button>
         </fieldset>
       ))}
       <div className="vis-acciones">
@@ -476,6 +482,12 @@ export default function Visibilidad({ api }) {
                     <button type="button" className="button ghost" onClick={() => escribir(idea)} disabled={Boolean(ocupado)}>
                       {ocupado === idea.id ? "Escribiendo…" : "Escribir este"}
                     </button>
+                    <button type="button" className="button danger" disabled={Boolean(ocupado)} onClick={async () => {
+                      if (!window.confirm("¿Borrar esta oportunidad editorial?")) return;
+                      setOcupado("borrar-idea");
+                      try { await api(`/visibilidad/ideas/${encodeURIComponent(idea.id)}`, { method: "DELETE" }); await recargar(); avisar("Oportunidad borrada."); }
+                      catch (e) { avisar(e.message, true); } finally { setOcupado(""); }
+                    }}>Borrar idea</button>
                   </article>
                 ))}
               </div>

@@ -2173,6 +2173,17 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     ));
   }
 
+  async function deleteNoticeGroup(notice) {
+    const ids = notice.groupedNoticeIds?.length ? notice.groupedNoticeIds : [notice.id];
+    if (!window.confirm(`¿Borrar definitivamente ${ids.length > 1 ? `estos ${ids.length} avisos` : "este aviso"}? No elimina publicaciones ni ejecuciones de n8n.`)) return;
+    setBusy("delete"); setError("");
+    try {
+      await Promise.all(ids.map(id => api(`/notices/${encodeURIComponent(id)}`, { method: "DELETE" })));
+      setNotices(current => current.filter(n => !ids.includes(n.id)));
+    } catch (e) { await load(); setError(e.message); }
+    finally { setBusy(""); }
+  }
+
   async function selectNotice(notice) {
     setSelectedId(notice.id);
     if (!notice.read) {
@@ -2389,6 +2400,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
               <span className={`reader-status ${statusTone(selected.status)}`}>{executionStatusLabel(selected.status)}</span>
             </header>
             <div className="reader-actions">
+              <Button kind="danger" disabled={Boolean(busy)} onClick={() => deleteNoticeGroup(selected)}>{busy === "delete" ? "BORRANDO…" : "BORRAR"}</Button>
               <Button onClick={copyBody}>{copied ? "COPIADO" : publicationMode ? "COPIAR TEXTO" : "COPIAR BORRADOR"}</Button>
               {selected && !selected.trashed && !publicationMode && <Button kind="primary" className="publish-primary" onClick={openPublicationPrep}>PREPARAR PUBLICACIÓN</Button>}
               {selectedPrimaryUrl && selectedIsHnMonitor && <a className="button primary" href={selectedPrimaryUrl} target="_blank" rel="noreferrer">ABRIR HN</a>}
@@ -3148,7 +3160,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                           {isInstagramTaskClient(task) && (
                             <button type="button" onClick={() => prepareInstagramTask(task)}>Dejar listo en Instagram</button>
                           )}
-                          <button type="button" onClick={() => task.status === "done" ? deleteTaskById(task.id) : updateTaskStatus(task, "done")}>{task.status === "done" ? "Borrar" : "Hecho"}</button>
+                          {task.status !== "done" && <button type="button" onClick={() => updateTaskStatus(task, "done")}>Hecho</button>}
+                          <button type="button" onClick={() => deleteTaskById(task.id)}>Borrar</button>
                           <button type="button" onClick={() => setSelectedTaskId(task.id)}>Editar</button>
                         </footer>
                       </div>

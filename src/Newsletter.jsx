@@ -115,7 +115,7 @@ function Numero({ n, api, recargar, avisar }) {
               </>
             )}
             <button type="button" className="button ghost" disabled={!cambiado || Boolean(ocupado)} onClick={() => hacer("guardar", async () => {}, "Guardado.")}>Guardar</button>
-            <button type="button" className="button ghost" disabled={Boolean(ocupado)} onClick={() => hacer("borrar", () => api(`/newsletter/numeros/${n.id}`, { method: "DELETE" }), "Borrador descartado.")}>Descartar</button>
+            <button type="button" className="button ghost" disabled={Boolean(ocupado)} onClick={() => { if (window.confirm("¿Borrar definitivamente este borrador de newsletter?")) hacer("borrar", () => api(`/newsletter/numeros/${n.id}`, { method: "DELETE" }), "Borrador borrado."); }}>Borrar borrador</button>
           </div>
         </div>
       )}

@@ -5671,6 +5671,7 @@ function noticeFromItem(execution, workflow, candidate, index, state) {
   ].map(safeUrl).filter(Boolean);
   const id = `${execution.id}:${index}`;
   const noticeState = state[id] || {};
+  if (noticeState.deleted) return null;
   return {
     id,
     executionId: String(execution.id),
@@ -5710,6 +5711,7 @@ function extractNotices(executions, workflows, state) {
     const seen = new Set();
     candidates.forEach((candidate, index) => {
       const notice = noticeFromItem(execution, workflow, candidate, index, state);
+      if (!notice) return;
       const signature = `${notice.executionId}:${notice.subject}:${notice.body.slice(0, 500)}`;
       if (!seen.has(signature)) {
         seen.add(signature);
@@ -7186,6 +7188,23 @@ app.post("/api/internal/rag/pgvector", requireInternalRag, async (req, res) => {
   } finally {
     client.release();
   }
+});
+
+app.delete("/api/notices/:id", requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id || "").slice(0, 160);
+    await withJsonFileLock(noticesFile, async () => {
+      let state = {};
+      try { state = JSON.parse(await fs.readFile(noticesFile, "utf8")); }
+      catch (error) { if (error.code !== "ENOENT") throw error; }
+      state[id] = { deleted: true };
+      await fs.mkdir(dataDirectory, { recursive: true });
+      const temporaryFile = `${noticesFile}.${crypto.randomUUID()}.tmp`;
+      await fs.writeFile(temporaryFile, JSON.stringify(state, null, 2), { mode: 0o600 });
+      await fs.rename(temporaryFile, noticesFile);
+    });
+    res.json({ ok: true });
+  } catch (error) { res.status(500).json({ error: `Borrado fallido: ${error.message}` }); }
 });
 
 app.patch("/api/notices/:id", requireAuth, async (req, res) => {
