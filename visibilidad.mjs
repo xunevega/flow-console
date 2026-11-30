@@ -113,6 +113,7 @@ async function leer() {
   try {
     const datos = JSON.parse(await fs.readFile(archivo, "utf8"));
     return {
+      planSemanal: datos.planSemanal || null,
       fichas: (Array.isArray(datos.fichas) && datos.fichas.length ? datos.fichas : FICHAS_INICIALES),
       ideas: datos.ideas ? { ...datos.ideas, lista: (datos.ideas.lista || []).map(({proyectoMibo: _p, ...idea}) => idea), fuentes: Object.fromEntries(Object.entries(datos.ideas.fuentes || {}).filter(([key]) => key !== "mibo")) } : { fecha: "", lista: [], fuentes: {} },
       borradores: Array.isArray(datos.borradores) ? datos.borradores.map(b => {
@@ -295,6 +296,39 @@ export async function proponerIdeas() {
   };
   await guardar(datos);
   return datos.ideas;
+}
+
+// Plan de captación: publicaciones públicas y desarrollo por correo, sin envíos.
+export async function generarPlanSemanal({ enfoque = "" } = {}) {
+  const datos = await leer();
+  const blog = await articulosDelBlog();
+  const respuesta = await d.openaiChat({
+    model: d.openaiTextModel, json: true, temperature: 0.5, maxTokens: 6500,
+    messages: [{ role: "system", content: `Eres el editor de captación de Æternal Flow. Prepara una campaña semanal para conseguir suscriptores desde LinkedIn, en español de España.
+Aplica estos mecanismos observados en Miren AGK y Marcial Picó, sin copiar sus textos: promesa concreta, muestra visual del resultado, recurso relacionado, continuidad por email y varios ángulos sobre una campaña. Alterna ideas generales con ejemplos de distintos proyectos. No centres toda la estrategia en un solo producto ni presupongas audiencia en la web.
+El post despierta interés: problema, posibilidad, resultado y siguiente paso; no es el tutorial. La newsletter GRATUITA aporta ejemplos, instrucciones y más pasos. Nada de premium, cursos de pago ni ventas futuras por ahora.
+Genera tres publicaciones complementarias (lunes idea general, miércoles demostración, viernes recordatorio desde otro ángulo) y una newsletter para el jueves. Estos días son una propuesta de organización, no horarios óptimos ni programación automática.
+Incluye el texto completo de cada post (100-180 palabras), el guion visual y el texto completo de la newsletter (500-800 palabras). El GIF muestra una función o resultado, no todos los pasos de configuración. También puede presentar un recurso o comparación; especifica escenas, rótulos, duración y grabación necesaria. NO afirmes haber grabado ni probado nada. Si falta evidencia marca la demostración pendiente. Nunca inventes resultados, ahorro medido, enlaces, funciones, clientes ni experiencias personales. Las fichas son contexto declarado, no prueba de funcionamiento.
+El recurso y los pasos prometidos deben estar realmente preparados antes de publicar. No prometas descargas, archivos adjuntos o entregas automáticas que no existen. Puede entregarse el procedimiento dentro del propio email. CTA específico y fiel a la newsletter, con el enlace público suministrado. No exigir compartir, seguir ni comentar para recibirlo; no asumir bots o mensajes privados automáticos. Para posts posteriores al jueves, aclara cómo acceder al contenido anterior: no existe reenvío automático para nuevas altas. No digas que llegará al apuntarse. Sugiere preparar una entrega o acceso manual antes del recordatorio.
+Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de verificar. Si mencionas funciones de herramientas externas, incluye su comprobación como pendiente. La newsletter explica requisitos, costes por verificar, pasos, ejemplo y limitaciones. No garantices conversiones. Responde solo JSON con el esquema solicitado.` },
+    { role: "user", content: JSON.stringify({
+      enfoque: texto(enfoque, 1200), enlace: "https://flow-console-production.up.railway.app/newsletter",
+      fichas: datos.fichas.map(({id,nombre,para,hechos}) => ({id,nombre,para,hechos})),
+      articulos: blog.slice(0, 30), anterior: datos.planSemanal?.tema || "",
+      esquema: { tema:"", publico:"", promesa:"Qué recibirá exactamente quien se suscriba", razon:"Por qué merece probar esta campaña; indicar hipótesis", pendientes:["material y funciones por comprobar"], publicaciones:[{dia:"Lunes / Miércoles / Viernes",tipo:"Idea general / Demostración / Recordatorio",objetivo:"",texto:"post completo con enlace",visual:"escenas, duración, rótulos y qué grabar; pendiente de demostrar",cta:"",preparar:"qué debe estar listo antes de publicar"}], newsletter:{dia:"Jueves",asunto:"",preencabezado:"",contenido:"edición completa con pasos separados por saltos de línea",recurso:"Qué se entrega dentro del correo y qué material falta"}, medicion:["qué anotar por publicación y cómo valorar las altas confirmadas"] }
+    }) }],
+  });
+  const raw = jsonDelModelo(respuesta.text);
+  if (!raw?.tema || !Array.isArray(raw.publicaciones) || raw.publicaciones.length !== 3 || !raw.newsletter?.contenido) throw new Error("El plan recibido está incompleto. Vuelve a generarlo.");
+  const lista = (v) => (Array.isArray(v) ? v : []).slice(0, 12).map(x => texto(x, 1200));
+  const campos = (v, keys, max = 16000) => Object.fromEntries(keys.map(k => [k, texto(v?.[k], max)]));
+  const plan = { ...campos(raw, ["tema", "publico", "promesa", "razon"], 1500), fecha: new Date().toISOString(), enfoque: texto(enfoque, 1200), pendientes: lista(raw.pendientes),
+    publicaciones: raw.publicaciones.map(p => campos(p, ["dia","tipo","objetivo","texto","visual","cta","preparar"], 6000)),
+    newsletter: campos(raw.newsletter, ["dia","asunto","preencabezado","contenido","recurso"]), medicion: lista(raw.medicion) };
+  if (plan.publicaciones.some(p => !p.texto || !p.visual) || !plan.newsletter.asunto) throw new Error("Faltan textos o guiones en el plan. Vuelve a generarlo.");
+  // Leer de nuevo tras la generación para conservar cambios concurrentes en fichas y artículos.
+  const actual = await leer(); actual.planSemanal = plan; await guardar(actual);
+  return plan;
 }
 
 // ───────────────────────── 2. borrador ─────────────────────────
@@ -584,6 +618,10 @@ export function montarVisibilidad(app, dependencias) {
     });
     const imagenes = await Promise.all(entradas.filter(e => e.isFile() && /^[a-f0-9-]{36}\.(jpg|png|webp)$/i.test(e.name)).map(async e => ({ nombre: e.name, fecha: (await fs.stat(path.join(d.publicationMediaDirectory,e.name))).mtimeMs })));
     return { imagenes: imagenes.sort((a,b) => b.fecha-a.fecha).slice(0,100).map(e => e.nombre) };
+  }));
+  app.post("/api/visibilidad/plan-semanal", requireAuth, responder(req => generarPlanSemanal(req.body || {})));
+  app.delete("/api/visibilidad/plan-semanal", requireAuth, responder(async () => {
+    const datos = await leer(); datos.planSemanal = null; await guardar(datos); return { ok: true };
   }));
   app.post("/api/visibilidad/ideas", requireAuth, responder(() => proponerIdeas()));
 

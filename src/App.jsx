@@ -5483,7 +5483,7 @@ function LearningPreview({ title = "Qué aprende", signals = [], empty = "Sin se
 
 const NEWSLETTER_SIGNUP_URL = "https://flow-console-production.up.railway.app/newsletter";
 const LINKEDIN_NEWSLETTER_FOOTER = `Herramientas, pruebas y aprendizajes para trabajar con menos tareas repetitivas.
-Una carta cada dos semanas. Apúntate aquí:
+Una carta cada semana. Apúntate aquí:
 ${NEWSLETTER_SIGNUP_URL}`;
 
 function withNewsletterFooter(text, html = "") {

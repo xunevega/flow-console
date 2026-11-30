@@ -368,6 +368,7 @@ export default function Visibilidad({ api }) {
   const [datos, setDatos] = useState(null);
   const [ocupado, setOcupado] = useState("");
   const [mensaje, setMensaje] = useState({ texto: "", error: false });
+  const [enfoqueSemanal, setEnfoqueSemanal] = useState("");
   const [tema, setTema] = useState("");
   const [producto, setProducto] = useState("");
   const [vez, setVez] = useState(0);
@@ -385,6 +386,16 @@ export default function Visibilidad({ api }) {
     };
   }, [api, vez]);
 
+  const copiarPlan = async (texto) => {
+    try { await navigator.clipboard.writeText(texto); avisar("Texto copiado. Revísalo antes de publicarlo o enviarlo."); }
+    catch { avisar("No se pudo copiar. Puedes seleccionar el texto del plan.", true); }
+  };
+  const generarSemana = async () => {
+    if (datos?.planSemanal && !window.confirm("¿Sustituir el plan semanal guardado por uno nuevo?")) return;
+    setOcupado("plan"); avisar("Preparando publicaciones y newsletter…");
+    try { await api("/visibilidad/plan-semanal", { method: "POST", body: JSON.stringify({ enfoque: enfoqueSemanal }) }); await recargar(); avisar("Plan guardado. Revisa los materiales pendientes antes de publicar."); }
+    catch (e) { avisar(e.message, true); } finally { setOcupado(""); }
+  };
   const buscarIdeas = async () => {
     setOcupado("ideas");
     avisar("");
@@ -435,8 +446,8 @@ export default function Visibilidad({ api }) {
         </header>
 
         <p className="est-frase">
-          Flow mira qué se busca en Google y Bing, propone artículos que llevan a lo que haces y los escribe con los datos de tus fichas.
-          También puedes escribir temas libres. Prepara los destinos antes de publicar y revisa cada versión.
+          Prepara ideas y demostraciones para LinkedIn y desarrolla los pasos en tu newsletter gratuita semanal.
+          Combina temas generales con tus proyectos y revisa cada propuesta antes de publicar.
         </p>
 
         {mensaje.texto && <div className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
@@ -446,6 +457,7 @@ export default function Visibilidad({ api }) {
           <>
             <nav className="vis-section-menu" aria-label="Apartados de Visibilidad" hidden={Boolean(apartado)}>
               {[
+                ["plan", "S", "Plan semanal · LinkedIn y newsletter", "Qué publicar, cómo mostrarlo y qué entregar para conseguir suscriptores.", "#426b9b"],
                 ["oportunidades", "O", "Oportunidades editoriales", "Explora ideas y prepara un texto a partir de un tema.", "#448675"],
                 ["articulos", "A", "Artículos", "Revisa borradores, publica y adapta las versiones para cada destino.", "#426b9b"],
                 ["proyectos", "P", "Documentación de proyectos", "Actualiza características y búsquedas en foros desde Æternal Flow.", "#75658e"],
@@ -455,6 +467,40 @@ export default function Visibilidad({ api }) {
               </button>)}
             </nav>
             {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => setApartado("")}>← Apartados de Visibilidad</button></div>}
+            <section className="panel est-panel" hidden={apartado !== "plan"}>
+              <div className="est-panel-cab"><h3>Plan semanal · LinkedIn y newsletter</h3></div>
+              <div className="vis-lista">
+                <article><b>1 · Preparar la continuación</b><p>Elige una promesa concreta. Prepara primero la newsletter gratuita con ejemplos y pasos. Verifica las funciones que vas a mostrar.</p></article>
+                <article><b>2 · Mostrar la posibilidad en LinkedIn</b><p>Combina una idea general, una demostración visual del resultado y un recordatorio desde otro ángulo. El post explica qué se consigue; el correo desarrolla cómo.</p></article>
+                <article><b>3 · Facilitar el alta y comprobar resultados</b><p>Usa una invitación relacionada con ese contenido. Anota visitas y suscripciones confirmadas. Los comentarios no equivalen a suscriptores.</p></article>
+              </div>
+              <label>Enfoque de esta semana (opcional)
+                <textarea rows={3} value={enfoqueSemanal} onChange={e => setEnfoqueSemanal(e.target.value)} maxLength={1200} placeholder="Por ejemplo: ideas para organizar documentos y una demostración con alguna de mis apps. Puedes combinar varios proyectos." />
+              </label>
+              <div className="vis-acciones"><button type="button" className="button" onClick={generarSemana} disabled={Boolean(ocupado)}>{ocupado === "plan" ? "Preparando semana…" : datos.planSemanal ? "Generar otra semana" : "Preparar mi semana"}</button></div>
+              <p className="est-pie">Genera y guarda un plan para revisar. No publica, graba GIF ni envía correos. Los días sugeridos no programan ningún envío.</p>
+              {datos.planSemanal && <>
+                <div className="vis-lista"><article><b>{datos.planSemanal.tema}</b><p>{datos.planSemanal.publico}</p><p><strong>Promesa de suscripción:</strong> {datos.planSemanal.promesa}</p><p>{datos.planSemanal.razon}</p><small>Guardado: {fecha(datos.planSemanal.fecha)}</small></article></div>
+                <details className="vis-text-generator" open><summary>Antes de publicar · material pendiente</summary><ul>{datos.planSemanal.pendientes.map((p,i) => <li key={i}>{p}</li>)}</ul></details>
+                {datos.planSemanal.publicaciones.map((p,i) => <details className="vis-text-generator" key={i}>
+                  <summary>{p.dia} · LinkedIn · {p.tipo}</summary>
+                  <p><strong>Objetivo:</strong> {p.objetivo}</p>
+                  <article className="publication-draft-panel"><h4>Texto de la publicación</h4><p style={{whiteSpace:"pre-wrap"}}>{p.texto}</p><button type="button" className="button" onClick={() => copiarPlan(p.texto)}>Copiar publicación</button></article>
+                  <article className="publication-draft-panel"><h4>Cómo mostrarlo · guion visual</h4><p style={{whiteSpace:"pre-wrap"}}>{p.visual}</p><button type="button" className="button" onClick={() => copiarPlan(p.visual)}>Copiar guion visual</button></article>
+                  <p><strong>Invitación:</strong> {p.cta}</p><p><strong>Preparar primero:</strong> {p.preparar}</p>
+                </details>)}
+                <details className="vis-text-generator"><summary>{datos.planSemanal.newsletter.dia} · Newsletter gratuita · pasos y ejemplos</summary>
+                  <h4>{datos.planSemanal.newsletter.asunto}</h4><p>{datos.planSemanal.newsletter.preencabezado}</p><p style={{whiteSpace:"pre-wrap"}}>{datos.planSemanal.newsletter.contenido}</p><p><strong>Entrega:</strong> {datos.planSemanal.newsletter.recurso}</p>
+                  <div className="vis-acciones"><button type="button" className="button" onClick={() => copiarPlan(datos.planSemanal.newsletter.asunto)}>Copiar asunto</button><button type="button" className="button" onClick={() => copiarPlan(datos.planSemanal.newsletter.contenido)}>Copiar newsletter</button></div>
+                  <p className="est-pie">Pega el contenido en Publicación → Newsletter, revisa y manda una prueba antes del envío.</p>
+                </details>
+                <details className="vis-text-generator"><summary>Después · qué medir y cómo decidir</summary><ul>{datos.planSemanal.medicion.map((p,i) => <li key={i}>{p}</li>)}</ul><p>Registro manual de esta prueba: publicación, visitas al enlace, altas confirmadas, clics y respuestas. Si falta un dato, déjalo como no disponible.</p></details>
+                <div className="vis-acciones"><button type="button" className="button danger" disabled={Boolean(ocupado)} onClick={async () => {
+                  if (!window.confirm("¿Borrar el plan semanal guardado?")) return;
+                  setOcupado("borrar-plan"); try { await api("/visibilidad/plan-semanal", {method:"DELETE"}); await recargar(); avisar("Plan borrado."); } catch(e) { avisar(e.message,true); } finally { setOcupado(""); }
+                }}>Borrar plan semanal</button></div>
+              </>}
+            </section>
             <section className="panel est-panel vis-opportunities" hidden={apartado !== "oportunidades"}>
               <div className="est-panel-cab">
                 <h3>Oportunidades editoriales</h3>
