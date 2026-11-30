@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import Newsletter from "./Newsletter.jsx";
 
 // Pantalla de Visibilidad: Flow propone qué escribir, escribe el borrador, y al aprobarlo
 // lo publica en el blog, avisa a los buscadores y deja preparada una versión para cada red.
@@ -449,7 +448,6 @@ export default function Visibilidad({ api }) {
               {[
                 ["oportunidades", "O", "Oportunidades editoriales", "Explora ideas y prepara un texto a partir de un tema.", "#448675"],
                 ["articulos", "A", "Artículos", "Revisa borradores, publica y adapta las versiones para cada destino.", "#426b9b"],
-                ["newsletter", "N", "Newsletter", "Escribe el correo, revisa la vista previa y gestiona los envíos.", "#a88135"],
                 ["proyectos", "P", "Documentación de proyectos", "Actualiza características y búsquedas en foros desde Æternal Flow.", "#75658e"],
               ].map(([id,icon,nombre,descripcion,color]) => <button type="button" key={id} onClick={() => setApartado(id)} aria-label={`Abrir ${nombre}`}>
                 <span className="vis-section-icon" style={{background:color}} aria-hidden="true">{icon}</span>
@@ -516,7 +514,6 @@ export default function Visibilidad({ api }) {
               </div>
             </section>
 
-            <div className="vis-section-content" hidden={apartado !== "newsletter"}><Newsletter api={api} /></div>
             <div className="vis-section-content" hidden={apartado !== "proyectos"}><Fichas fichas={fichas} api={api} recargar={recargar} avisar={avisar} /></div>
           </>
         )}

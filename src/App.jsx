@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
 import MiVoz from "./MiVoz.jsx";
+import Newsletter from "./Newsletter.jsx";
 import { Aviso, ETIQUETA } from "./AvisosFlow.jsx";
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
 const GENERATOR_OPTIONS = {
@@ -6209,6 +6210,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </form>
             )}
             <div className="publication-hub-grid">
+              <button type="button" onClick={() => setPublisherScreen("newsletter")}>
+                <i className="publication-platform-icon" style={{ background: "#a88135" }}>N</i>
+                <strong>Newsletter</strong>
+                <span>Prepara el correo, revisa la vista previa y envía a tus suscriptores con Brevo.</span>
+                <b>ABRIR</b>
+              </button>
               <button type="button" onClick={() => setPublisherScreen("forums")} className="publication-forums-entry">
                 <i className="publication-platform-icon" style={{ background: "#4a9e7a" }}>{PUBLICATION_PLATFORM_ICONS.forums}</i>
                 <strong>Foros</strong>
@@ -6234,6 +6241,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 </button>
               ))}
             </div>
+          </section>
+        ) : publisherScreen === "newsletter" ? (
+          <section className="stats-shell est">
+            <div><Button type="button" onClick={() => setPublisherScreen("hub")}>← Destinos de publicación</Button></div>
+            <Newsletter api={api} />
           </section>
         ) : publisherScreen === "forums" ? (
           <ForumHub
