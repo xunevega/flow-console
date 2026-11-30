@@ -448,7 +448,7 @@ export default function Visibilidad({ api, onOpenPublication }) {
         </header>
 
         <p className="est-frase">
-          Prepara ideas y demostraciones para LinkedIn y desarrolla los pasos en tu newsletter gratuita semanal.
+          Prepara ideas y demostraciones para LinkedIn y desarrolla los temas en tu newsletter gratuita semanal.
           Combina temas generales con tus proyectos y revisa cada propuesta antes de publicar.
         </p>
 
