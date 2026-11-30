@@ -114,6 +114,7 @@ async function leer() {
   try {
     const datos = JSON.parse(await fs.readFile(archivo, "utf8"));
     return {
+      especiales: Array.isArray(datos.especiales) ? datos.especiales : [],
       planSemanal: datos.planSemanal || null,
       fichas: (Array.isArray(datos.fichas) && datos.fichas.length ? datos.fichas : FICHAS_INICIALES),
       ideas: datos.ideas ? { ...datos.ideas, lista: (datos.ideas.lista || []).map(({proyectoMibo: _p, ...idea}) => idea), fuentes: Object.fromEntries(Object.entries(datos.ideas.fuentes || {}).filter(([key]) => key !== "mibo")) } : { fecha: "", lista: [], fuentes: {} },
@@ -123,7 +124,7 @@ async function leer() {
       }) : [],
     };
   } catch {
-    return { fichas: FICHAS_INICIALES, ideas: { fecha: "", lista: [], fuentes: {} }, borradores: [] };
+    return { especiales: [], fichas: FICHAS_INICIALES, ideas: { fecha: "", lista: [], fuentes: {} }, borradores: [] };
   }
 }
 
@@ -307,33 +308,33 @@ export async function generarPlanSemanal({ enfoque = "" } = {}) {
     model: d.openaiTextModel, json: true, temperature: 0.5, maxTokens: 9000,
     messages: [{ role: "system", content: `Eres el editor de captación de Æternal Flow. Prepara una campaña semanal para conseguir suscriptores desde LinkedIn, en español de España.
 Aplica estos mecanismos observados en Miren AGK y Marcial Picó, sin copiar sus textos: promesa concreta, muestra visual del resultado, recurso relacionado, continuidad por email y varios ángulos sobre una campaña. Alterna ideas generales con ejemplos de distintos proyectos. No centres toda la estrategia en un solo producto ni presupongas audiencia en la web.
-El post despierta interés: problema, posibilidad, resultado y siguiente paso; no es el tutorial. La newsletter GRATUITA aporta ejemplos, instrucciones y más pasos. Nada de premium, cursos de pago ni ventas futuras por ahora.
+El post despierta interés: problema, posibilidad, resultado y siguiente paso; no es el tutorial. La newsletter GRATUITA puede ser divulgativa (una lectura completa con contexto, ejemplos, imágenes y una recomendación) o práctica (demostración, herramientas y pasos). Elige lo adecuado al tema: no impongas tutoriales ni descargables cada semana. Los especiales son ocasionales y se preparan aparte. Nada de premium, cursos de pago ni ventas futuras por ahora.
 Genera tres publicaciones complementarias (lunes idea general, miércoles demostración, viernes recordatorio desde otro ángulo) y una newsletter para el jueves. Estos días son una propuesta de organización, no horarios óptimos ni programación automática.
-Incluye el texto completo de cada post (100-180 palabras), el guion visual y el texto completo de la newsletter (500-800 palabras). El GIF muestra una función o resultado, no todos los pasos de configuración. También puede presentar un recurso o comparación; especifica escenas, rótulos, duración y grabación necesaria. NO afirmes haber grabado ni probado nada. Si falta evidencia marca la demostración pendiente. Nunca inventes resultados, ahorro medido, enlaces, funciones, clientes ni experiencias personales. Las fichas son contexto declarado, no prueba de funcionamiento.
+Incluye el texto completo de cada post, su guion visual y el texto completo de la newsletter. Usa la extensión que necesite el tema, sin mínimos, páginas prefijadas ni relleno. El GIF muestra una función o resultado, no todos los pasos de configuración. También puede presentar un recurso o comparación; especifica escenas, rótulos, duración y grabación necesaria. NO afirmes haber grabado ni probado nada. Si falta evidencia marca la demostración pendiente. Nunca inventes resultados, ahorro medido, enlaces, funciones, clientes ni experiencias personales. Las fichas son contexto declarado, no prueba de funcionamiento.
 El recurso y los pasos prometidos deben estar realmente preparados antes de publicar. No prometas descargas, archivos adjuntos o entregas automáticas que no existen. Puede entregarse el procedimiento dentro del propio email. Incluye expresamente las tácticas de captación observadas: al menos un post con «Comenta PALABRA y te paso el recurso», una respuesta pública preparada, un mensaje privado de entrega manual y un comentario fijado con acceso directo como alternativa. Alterna petición por palabra clave con enlace directo; no uses el mismo cierre en los tres posts. Puedes proponer guardar, seguir o compartir cuando tenga sentido, sin exigir todas las acciones para recibir el recurso. La palabra debe ser breve y relacionada con la promesa (por ejemplo DATOS, PLANTILLA o AGENTES). Explica el recorrido comentario → respuesta manual → página de suscripción → confirmación → entrega del recurso. Pedir un recurso no equivale a suscribirse: el alta requiere la confirmación del lector. El comentario fijado y el mensaje usan únicamente el enlace público suministrado y explican qué entrega hay disponible. No prometas enviar una guía por privado si solo existe una invitación a suscribirse: preparar el recurso y su entrega manual es una condición previa. No asumir bots o mensajes privados automáticos. No garantices que pedir comentarios aumente el alcance; se mide como experimento. Para posts posteriores al jueves, aclara cómo acceder al contenido anterior: no existe reenvío automático para nuevas altas. No digas que llegará al apuntarse. Sugiere preparar una entrega o acceso manual antes del recordatorio.
 Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de verificar. Si mencionas funciones de herramientas externas, incluye su comprobación como pendiente. La newsletter explica requisitos, costes por verificar, pasos, ejemplo y limitaciones. No garantices conversiones. Responde solo JSON con el esquema solicitado.` },
     { role: "user", content: JSON.stringify({
       enfoque: texto(enfoque, 1200), enlace: "https://flow-console-production.up.railway.app/newsletter",
       fichas: datos.fichas.map(({id,nombre,para,hechos}) => ({id,nombre,para,hechos})),
       articulos: blog.slice(0, 30), anterior: datos.planSemanal?.tema || "",
-      esquema: { tema:"", publico:"", promesa:"Qué recibirá exactamente quien se suscriba", razon:"Por qué merece probar esta campaña; indicar hipótesis", pendientes:["material y funciones por comprobar"], publicaciones:[{dia:"Lunes / Miércoles / Viernes",tipo:"Idea general / Demostración / Recordatorio",objetivo:"",texto:"post completo: palabra clave o enlace directo según la mecánica",mecanica:"palabra_clave o enlace_directo",palabra:"palabra para comentar, vacía si enlace directo",respuesta:"respuesta pública lista para copiar",mensaje:"mensaje privado manual de entrega o acceso, fiel a lo que existe",fijado:"comentario para fijar con alternativa de acceso directo",visual:"escenas, duración, rótulos y qué grabar; pendiente de demostrar",cta:"",preparar:"qué debe estar listo antes de publicar"}], newsletter:{dia:"Jueves",asunto:"",preencabezado:"",contenido:"edición completa con pasos separados por saltos de línea",recurso:"Qué se entrega dentro del correo y qué material falta"}, medicion:["qué anotar por publicación y cómo valorar las altas confirmadas"] }
+      esquema: { tema:"", publico:"", promesa:"Qué recibirá exactamente quien se suscriba", razon:"Por qué merece probar esta campaña; indicar hipótesis", pendientes:["material y funciones por comprobar"], publicaciones:[{dia:"Lunes / Miércoles / Viernes",tipo:"Idea general / Demostración / Recordatorio",objetivo:"",texto:"post completo: palabra clave o enlace directo según la mecánica",mecanica:"palabra_clave o enlace_directo",palabra:"palabra para comentar, vacía si enlace directo",respuesta:"respuesta pública lista para copiar",mensaje:"mensaje privado manual de entrega o acceso, fiel a lo que existe",fijado:"comentario para fijar con alternativa de acceso directo",visual:"escenas, duración, rótulos y qué grabar; pendiente de demostrar",cta:"",preparar:"qué debe estar listo antes de publicar"}], newsletter:{tipo:"divulgativa o practica",dia:"Jueves",asunto:"",preencabezado:"",contenido:"lectura completa con apartados; pasos solo si es práctica",recurso:"Qué se entrega dentro del correo y qué material falta"}, medicion:["qué anotar por publicación y cómo valorar las altas confirmadas"] }
     }) }],
   };
   const enlace = "https://flow-console-production.up.railway.app/newsletter";
-  const palabras = v => String(v || "").trim().split(/\s+/).filter(Boolean).length;
+  const tieneTexto = v => typeof v === "string" && Boolean(v.trim());
   let raw;
   for (let intento = 0; intento < 2; intento++) {
     const respuesta = await d.openaiChat(peticion);
     raw = jsonDelModelo(respuesta.text);
-    if (raw?.newsletter && palabras(raw.newsletter.contenido) < 400) {
+    if (raw?.newsletter && !tieneTexto(raw.newsletter.contenido)) {
       const desarrollo = await d.openaiChat({ model: d.openaiTextModel, json: true, temperature: 0.35, maxTokens: 5000,
-        messages: [{role:"system", content:"Redacta una newsletter gratuita de 700 a 900 palabras en español de España. Entrega el procedimiento que se promete en las publicaciones, con un caso concreto y datos ficticios identificados como ejemplo, requisitos, 6 pasos desarrollados, comprobación del resultado y limitaciones. No hagas un resumen de herramientas. No inventes funciones de productos, precios, pruebas personales ni archivos descargables: si no está documentado usa un procedimiento general y explica qué hay que comprobar. No anuncies la primera edición ni temas futuros. Redacta el contenido COMPLETO, al menos 500 palabras. Devuelve JSON {asunto, preencabezado, contenido, recurso}; contenido es el texto completo con saltos de línea."},
+        messages: [{role:"system", content:"Redacta una newsletter gratuita completa en español de España, con la extensión que necesite el tema. Si es divulgativa, desarrolla una lectura con introducción, apartados, ejemplos, indicaciones de imágenes por preparar y una recomendación final. Si es práctica, explica un caso, requisitos, pasos y límites. No impongas un tutorial a un tema divulgativo ni inventes fuentes, funciones de productos, precios, experiencias o descargables ya disponibles. Marca hechos por verificar y materiales pendientes. Devuelve JSON {tipo, asunto, preencabezado, contenido, recurso}; contenido contiene la edición completa con saltos de línea."},
         {role:"user",content:JSON.stringify({tema:raw.tema,promesa:raw.promesa,publicaciones:raw.publicaciones,propuesta:raw.newsletter,fichas:datos.fichas.map(({nombre,para,hechos})=>({nombre,para,hechos}))})}] });
       raw.newsletter = { ...raw.newsletter, ...jsonDelModelo(desarrollo.text) };
     }
-    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === 3 && raw.publicaciones.every(p => palabras(p.texto) >= 50) && palabras(raw.newsletter?.contenido) >= 400) break;
-    if (intento === 1) throw new Error("La propuesta es demasiado breve o incompleta. No se ha sustituido el plan anterior. Prueba con un enfoque más concreto.");
-    peticion.messages.push({ role: "assistant", content: respuesta.text }, { role: "user", content: "Amplía y concreta la propuesta. Requisito obligatorio: exactamente tres posts de al menos 100 palabras cada uno y newsletter de al menos 500 palabras. La newsletter debe resolver un ejemplo concreto con datos de muestra y pasos aplicables, no enumerar herramientas ni repetir las promesas. No inventes funciones de nuestros productos: si su uso no está documentado, usa un procedimiento general que se pueda comprobar y déjalo como propuesta pendiente de probar. No anuncies ediciones anteriores, resultados ni gratuidad de herramientas sin datos. No te presentes como primera edición ni inventes el tema de la siguiente. En los posts de enlace directo incluye el enlace literal suministrado; en los de palabra clave, incluye el enlace en la respuesta, mensaje y comentario fijado. Debe haber al menos un post por palabra clave con todos esos textos completos. Devuelve el JSON completo." });
+    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === 3 && raw.publicaciones.every(p => tieneTexto(p.texto)) && tieneTexto(raw.newsletter?.contenido)) break;
+    if (intento === 1) throw new Error("La propuesta está incompleta. No se ha sustituido el plan anterior. Prueba con un enfoque más concreto.");
+    peticion.messages.push({ role: "assistant", content: respuesta.text }, { role: "user", content: "Completa la propuesta: exactamente tres publicaciones y una newsletter completa. Elige edición divulgativa o práctica según el tema. No impongas extensión, tutorial ni recurso nuevo cada semana. No inventes funciones, fuentes ni entregas disponibles. En posts de enlace directo incluye el enlace suministrado; en los de palabra clave incluye respuesta, mensaje y comentario fijado con ese enlace. Devuelve el JSON completo." });
   }
   const ponerEnlace = v => String(v || "").replace(/\[Enlace[^\]]*\]/gi, enlace);
   raw.publicaciones = raw.publicaciones.map(p => {
@@ -346,11 +347,25 @@ Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de ver
   const campos = (v, keys, max = 16000) => Object.fromEntries(keys.map(k => [k, texto(v?.[k], max)]));
   const plan = { ...campos(raw, ["tema", "publico", "promesa", "razon"], 1500), fecha: new Date().toISOString(), enfoque: texto(enfoque, 1200), pendientes: lista(raw.pendientes),
     publicaciones: raw.publicaciones.map(p => campos(p, ["dia","tipo","objetivo","texto","mecanica","palabra","respuesta","mensaje","fijado","visual","cta","preparar"], 6000)),
-    newsletter: campos(raw.newsletter, ["dia","asunto","preencabezado","contenido","recurso"]), medicion: lista(raw.medicion) };
+    newsletter: campos(raw.newsletter, ["tipo","dia","asunto","preencabezado","contenido","recurso"]), medicion: lista(raw.medicion) };
   if (plan.publicaciones.some(p => !p.texto || !p.visual) || !plan.newsletter.asunto) throw new Error("Faltan textos o guiones en el plan. Vuelve a generarlo.");
   // Leer de nuevo tras la generación para conservar cambios concurrentes en fichas y artículos.
   const actual = await leer(); actual.planSemanal = plan; await guardar(actual);
   return plan;
+}
+
+export async function proponerEspecial({ tema = "" } = {}) {
+  const datos = await leer();
+  const blog = await articulosDelBlog();
+  const r = await d.openaiChat({model:d.openaiTextModel,json:true,temperature:0.45,maxTokens:5500,messages:[
+    {role:"system",content:`Diseña un especial OCASIONAL de Æternal Flow para captar suscriptores a su newsletter gratuita. Puede ser divulgativo o práctico, sobre un tema general o varios proyectos. Puede ser dossier visual, comparativa, colección, mapa, plantilla o guía. Elige el formato y alcance por el interés y el contenido: no fijes páginas, palabras ni una cuota semanal. No hace falta que sea sobre software ni que sea un tutorial. Explica por qué merece prepararse y qué señales convendría comprobar antes de invertir trabajo; son hipótesis, no demanda demostrada. No inventes hechos, enlaces, fuentes, funciones ni recursos terminados. Esto es una propuesta editorial, NO el especial ya producido. Propón índice, material necesario, fuentes por buscar/verificar, criterio de terminado y tres publicaciones de promoción desde ángulos diferentes, cada una con texto y guion visual. Incluye una invitación por palabra clave con respuesta manual y una con enlace directo. Nunca anuncies un recurso como disponible: usa borradores condicionados al recurso terminado y marca expresamente qué debe estar listo antes del lanzamiento. El alta es con confirmación; no hay entrega automática configurada. Explica la entrega manual para nuevos suscriptores y cómo recibirlo los lectores existentes sin volver a suscribirse. No propongas pago. No copies estilos o textos de autores. Responde JSON con el esquema solicitado.`},
+    {role:"user",content:JSON.stringify({tema:texto(tema,1200),articulos:blog.slice(0,25),fichas:datos.fichas,especiales_anteriores:(datos.especiales||[]).map(e=>e.titulo),enlace:"https://flow-console-production.up.railway.app/newsletter",esquema:{titulo:"",publico:"",formato:"",alcance:"Qué incluye y dónde termina, sin fijar páginas",interes:"Por qué y qué validar",momento:"Cuándo tendría sentido prepararlo; no es semanal",indice:["apartado y contenido concreto"],materiales:["imágenes, datos o pruebas por preparar"],verificaciones:["fuentes y hechos por comprobar"],terminado:["criterios para poder ofrecerlo"],entrega:"Acceso y entrega manual tras confirmar el alta; lectores actuales",promocion:[{angulo:"",texto:"post completo de promoción para usar cuando el especial esté listo",visual:"guion visual",cta:"",respuesta:"respuesta manual",antes:"qué debe estar listo"}],medicion:["solicitudes, altas confirmadas, entregas y respuestas"]}})}]});
+  const raw=jsonDelModelo(r.text);
+  if(!raw?.titulo || !Array.isArray(raw.indice) || !raw.indice.length || !Array.isArray(raw.promocion) || !raw.promocion.length)throw new Error("La propuesta de especial está incompleta. Vuelve a intentarlo.");
+  const list=v=>(Array.isArray(v)?v:[]).slice(0,16).map(x=>texto(x,1600));
+  const fields=(v,keys)=>Object.fromEntries(keys.map(k=>[k,texto(v?.[k],5000).replace(/\[Enlace[^\]]*\]/gi,"https://flow-console-production.up.railway.app/newsletter")]));
+  const especial={id:crypto.randomUUID(),fecha:new Date().toISOString(),...fields(raw,["titulo","publico","formato","alcance","interes","momento","entrega"]),...Object.fromEntries(["indice","materiales","verificaciones","terminado","medicion"].map(k=>[k,list(raw[k])])),promocion:raw.promocion.slice(0,4).map(p=>fields(p,["angulo","texto","visual","cta","respuesta","antes"]))};
+  const actual=await leer();actual.especiales=[especial,...(actual.especiales||[])].slice(0,20);await guardar(actual);return especial;
 }
 
 // ───────────────────────── 2. borrador ─────────────────────────
@@ -641,6 +656,10 @@ export function montarVisibilidad(app, dependencias) {
     });
     const imagenes = await Promise.all(entradas.filter(e => e.isFile() && /^[a-f0-9-]{36}\.(jpg|png|webp)$/i.test(e.name)).map(async e => ({ nombre: e.name, fecha: (await fs.stat(path.join(d.publicationMediaDirectory,e.name))).mtimeMs })));
     return { imagenes: imagenes.sort((a,b) => b.fecha-a.fecha).slice(0,100).map(e => e.nombre) };
+  }));
+  app.post("/api/visibilidad/especiales", requireAuth, responder(req => proponerEspecial(req.body || {})));
+  app.delete("/api/visibilidad/especiales/:id", requireAuth, responder(async req => {
+    const datos=await leer();datos.especiales=(datos.especiales||[]).filter(e=>e.id!==req.params.id);await guardar(datos);return {ok:true};
   }));
   app.post("/api/visibilidad/plan-semanal", requireAuth, responder(req => generarPlanSemanal(req.body || {})));
   app.delete("/api/visibilidad/plan-semanal", requireAuth, responder(async () => {
