@@ -471,7 +471,7 @@ export default function Visibilidad({ api }) {
               <div className="est-panel-cab"><h3>Plan semanal · LinkedIn y newsletter</h3></div>
               <div className="vis-lista">
                 <article><b>1 · Preparar la continuación</b><p>Elige una promesa concreta. Prepara primero la newsletter gratuita con ejemplos y pasos. Verifica las funciones que vas a mostrar.</p></article>
-                <article><b>2 · Mostrar la posibilidad en LinkedIn</b><p>Combina una idea general, una demostración visual del resultado y un recordatorio desde otro ángulo. El post explica qué se consigue; el correo desarrolla cómo.</p></article>
+                <article><b>2 · Mostrar la posibilidad en LinkedIn</b><p>Combina una idea general, una demostración visual del resultado y un recordatorio desde otro ángulo. El post explica qué se consigue; el correo desarrolla cómo. Alterna «comenta una palabra y te paso el recurso» con acceso directo.</p></article>
                 <article><b>3 · Facilitar el alta y comprobar resultados</b><p>Usa una invitación relacionada con ese contenido. Anota visitas y suscripciones confirmadas. Los comentarios no equivalen a suscriptores.</p></article>
               </div>
               <label>Enfoque de esta semana (opcional)
@@ -487,7 +487,14 @@ export default function Visibilidad({ api }) {
                   <p><strong>Objetivo:</strong> {p.objetivo}</p>
                   <article className="publication-draft-panel"><h4>Texto de la publicación</h4><p style={{whiteSpace:"pre-wrap"}}>{p.texto}</p><button type="button" className="button" onClick={() => copiarPlan(p.texto)}>Copiar publicación</button></article>
                   <article className="publication-draft-panel"><h4>Cómo mostrarlo · guion visual</h4><p style={{whiteSpace:"pre-wrap"}}>{p.visual}</p><button type="button" className="button" onClick={() => copiarPlan(p.visual)}>Copiar guion visual</button></article>
-                  <p><strong>Invitación:</strong> {p.cta}</p><p><strong>Preparar primero:</strong> {p.preparar}</p>
+                  <p><strong>Invitación:</strong> {p.cta}</p>
+                  {(p.palabra || p.respuesta || p.mensaje || p.fijado) && <article className="publication-draft-panel">
+                    <h4>Captación por comentarios · entrega manual</h4>
+                    {p.palabra && <p><strong>Palabra que pedir:</strong> {p.palabra}</p>}
+                    {[["Respuesta pública",p.respuesta],["Mensaje privado",p.mensaje],["Comentario para fijar",p.fijado]].filter(([,t]) => t).map(([titulo,t]) => <div key={titulo}><h4>{titulo}</h4><p style={{whiteSpace:"pre-wrap"}}>{t}</p><button type="button" className="button" onClick={() => copiarPlan(t)}>Copiar {titulo.toLowerCase()}</button></div>)}
+                    <p className="est-pie">Responder y entregar manualmente. Comentar no suscribe a nadie. Comprueba que el recurso prometido está listo antes de publicar.</p>
+                  </article>}
+                  <p><strong>Preparar primero:</strong> {p.preparar}</p>
                 </details>)}
                 <details className="vis-text-generator"><summary>{datos.planSemanal.newsletter.dia} · Newsletter gratuita · pasos y ejemplos</summary>
                   <h4>{datos.planSemanal.newsletter.asunto}</h4><p>{datos.planSemanal.newsletter.preencabezado}</p><p style={{whiteSpace:"pre-wrap"}}>{datos.planSemanal.newsletter.contenido}</p><p><strong>Entrega:</strong> {datos.planSemanal.newsletter.recurso}</p>
