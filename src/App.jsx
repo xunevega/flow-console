@@ -5500,6 +5500,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [captionHtml, setCaptionHtml] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [publicationScheduledAt, setPublicationScheduledAt] = useState("");
+  const [publicationLinkUrl, setPublicationLinkUrl] = useState("");
   const [linkedinMode, setLinkedinMode] = useState("post");
   const [tiktokMode, setTiktokMode] = useState("draft");
   const [posts, setPosts] = useState([]);
@@ -5564,9 +5565,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setCaptionHtml(String(draftCaption.captionHtml || ""));
     const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
     setImageUrl(nextMediaUrl);
+    setPublicationLinkUrl(draftCaption.linkUrl || draftCaption.options?.linkUrl || "");
     setMediaSource(null);
     setMediaAspect("original");
     setPublicationScheduledAt(toDatetimeLocalValue(draftCaption.scheduledAt || draftCaption.publicationScheduledAt || ""));
+    if (draftCaption.blogArticleDraft) setBlogArticleDraft(current => ({ ...current, ...draftCaption.blogArticleDraft }));
     setLinkedinMode(draftCaption.linkedinMode || draftCaption.options?.linkedinMode || "post");
     setTiktokMode(draftCaption.tiktokMode || draftCaption.options?.tiktokMode || "draft");
     setSelectedTargetId(draftCaption.targetId || draftCaption.target?.id || "instagram");
@@ -5956,6 +5959,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           scheduledAt,
           force: Boolean(options.force),
           options: {
+            linkUrl: publicationLinkUrl,
             hideLikes: false,
             noComments: false,
             shareThreads: false,
@@ -6027,6 +6031,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       captionHtml,
       imageUrl,
       publicationScheduledAt,
+      publicationLinkUrl,
       linkedinMode,
       tiktokMode,
       mediaAspect,
@@ -6052,6 +6057,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setCaption(String(draft.caption || ""));
     setCaptionHtml(String(draft.captionHtml || ""));
     setImageUrl(String(draft.imageUrl || ""));
+    setPublicationLinkUrl(draft.publicationLinkUrl || "");
     setPublicationScheduledAt(String(draft.publicationScheduledAt || ""));
     setLinkedinMode(draft.linkedinMode || "post");
     setTiktokMode(draft.tiktokMode || "draft");
@@ -6073,6 +6079,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
+    setPublicationLinkUrl("");
     setCaption(selectedTarget.id === "linkedin" ? withNewsletterFooter("").text : "");
     setCaptionHtml("");
     setImageUrl("");
@@ -6523,6 +6530,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     </div>
                   </div>
                 )}
+                {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
                 <FormattedTextarea
                   className="instagram-caption"
                   value={caption}
@@ -8047,7 +8055,7 @@ export default function App() {
       ) : view === "mivoz" ? (
         <MiVoz api={api} />
       ) : view === "visibilidad" ? (
-        <Visibilidad api={api} />
+        <Visibilidad api={api} onOpenPublication={draft => { setInstagramDraft(draft); navigate("instagram"); }} />
       ) : view === "stats" ? (
         <Estadisticas api={api} Antiguo={StatsDashboard} />
       ) : (

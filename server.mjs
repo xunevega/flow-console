@@ -327,6 +327,7 @@ function jsonMutationFilesForRequest(req) {
   }
   if (pathName.startsWith("/api/stats/monthly")) add(monthlyStatsFile);
   if (pathName.startsWith("/api/stats/campaigns")) add(campaignUrlsFile);
+  if (pathName.startsWith("/api/distribucion")) add(path.join(dataDirectory, "distribucion.json"));
   if (pathName.startsWith("/api/publication-targets")) add(publicationTargetsFile);
   return [...new Set(files)];
 }
@@ -3536,6 +3537,7 @@ function cleanPublicationPayload(value) {
     tag: String(value?.tag || "").trim().slice(0, 120),
     audience: ["public", "followers", "close"].includes(value?.audience) ? value.audience : "public",
     options: {
+      linkUrl: safeUrl(value?.options?.linkUrl),
       hideLikes: Boolean(value?.options?.hideLikes),
       noComments: Boolean(value?.options?.noComments),
       shareThreads: Boolean(value?.options?.shareThreads),
@@ -3555,6 +3557,7 @@ function publicationFingerprint(value = {}) {
       caption: String(value.caption || "").trim(),
       imageUrl: String(value.imageUrl || "").trim(),
       videoUrl: String(value.videoUrl || "").trim(),
+      linkUrl: safeUrl(value.options?.linkUrl),
       targetId: String(value.targetId || value.target?.id || "instagram").trim().toLowerCase(),
       day: String(value.scheduledAt || value.publishedAt || value.createdAt || new Date().toISOString()).slice(0, 10),
     }))
@@ -4395,7 +4398,8 @@ async function publishToPinterest(payload) {
       url: imageUrl,
     },
   };
-  if (pinterestLinkUrl) body.link = conMarca(pinterestLinkUrl, "pinterest", payload.marcaFlow || "");
+  const destinationLink = safeUrl(payload.options?.linkUrl) || pinterestLinkUrl;
+  if (destinationLink) body.link = conMarca(destinationLink, "pinterest", payload.marcaFlow || "");
   const response = await fetch("https://api.pinterest.com/v5/pins", {
     method: "POST",
     headers: {
@@ -7756,6 +7760,8 @@ montarMiVoz(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
 montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
 montarNewsletter(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin });
 montarVisibilidad(app, {
+  readPublicationPosts,
+  readPublicationTargets,
   requireAuth,
   dataDirectory,
   searchConsoleOAuthConfig,

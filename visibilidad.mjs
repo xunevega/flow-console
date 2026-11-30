@@ -10,6 +10,7 @@
 // Guarda en DATA_DIRECTORY/visibilidad.json: fichas, ideas y borradores.
 
 import crypto from "node:crypto";
+import { montarDistribucion } from "./distribucion.mjs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { instruccionVoz, aprenderDeCorreccion } from "./mivoz.mjs";
@@ -610,6 +611,7 @@ export async function actualizarFichasDesdeWeb() {
 export function montarVisibilidad(app, dependencias) {
   d = dependencias;
   archivo = path.join(d.dataDirectory, "visibilidad.json");
+  montarDistribucion(app, { ...d, leerVisibilidad: leer, adaptar: versionesPorRed });
   const { requireAuth } = d;
   const responder = (fn) => async (req, res) => {
     try {

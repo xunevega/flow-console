@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Distribucion from "./Distribucion.jsx";
 
 // Pantalla de Visibilidad: Flow propone qué escribir, escribe el borrador, y al aprobarlo
 // lo publica en el blog, avisa a los buscadores y deja preparada una versión para cada red.
@@ -363,7 +364,7 @@ function Fichas({ fichas, api, recargar, avisar }) {
   );
 }
 
-export default function Visibilidad({ api }) {
+export default function Visibilidad({ api, onOpenPublication }) {
   const [apartado, setApartado] = useState("");
   const [datos, setDatos] = useState(null);
   const [ocupado, setOcupado] = useState("");
@@ -457,6 +458,7 @@ export default function Visibilidad({ api }) {
           <>
             <nav className="vis-section-menu" aria-label="Apartados de Visibilidad" hidden={Boolean(apartado)}>
               {[
+                ["distribucion", "D", "Distribución", "Adapta artículos, imágenes y vídeos. Detecta qué difundir y qué preparar con fuentes recientes.", "#448675"],
                 ["plan", "S", "Plan semanal · LinkedIn y newsletter", "Qué publicar, cómo mostrarlo y qué entregar para conseguir suscriptores.", "#426b9b"],
                 ["oportunidades", "O", "Oportunidades editoriales", "Explora ideas y prepara un texto a partir de un tema.", "#448675"],
                 ["articulos", "A", "Artículos", "Revisa borradores, publica y adapta las versiones para cada destino.", "#426b9b"],
@@ -467,6 +469,7 @@ export default function Visibilidad({ api }) {
               </button>)}
             </nav>
             {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => setApartado("")}>← Apartados de Visibilidad</button></div>}
+            {apartado === "distribucion" && <Distribucion api={api} onOpenPublication={onOpenPublication} />}
             <section className="panel est-panel" hidden={apartado !== "plan"}>
               <div className="est-panel-cab"><h3>Plan semanal · LinkedIn y newsletter</h3></div>
               <div className="vis-lista">
