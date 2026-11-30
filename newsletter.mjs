@@ -270,9 +270,15 @@ export function montarNewsletter(app, dependencias) {
     }
   };
 
-  // Formulario de la web (sin sesión). Devuelve a la web con ?suscripcion=… para que lo diga.
+  // Página pública de suscripción, independiente del acceso a la consola.
+  app.get("/newsletter", (_, res, next) => {
+    fs.readFile(new URL("./public/newsletter.html", import.meta.url), "utf8")
+      .then(html => res.type("html").send(html)).catch(next);
+  });
+
+  // El formulario y sus confirmaciones regresan a la página pública.
   app.post("/newsletter/alta", express.urlencoded({ extended: false, limit: "4kb" }), async (req, res) => {
-    const volver = (estado) => res.redirect(303, `${WEB}?suscripcion=${estado}#newsletter`);
+    const volver = (estado) => res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=${estado}#newsletter`);
     if (texto(req.body?.web, 200)) return volver("pendiente"); // campo trampa: un robot lo rellena
     if (demasiados(req.ip || "")) return volver("error");
     try {
@@ -287,10 +293,10 @@ export function montarNewsletter(app, dependencias) {
   app.get("/newsletter/confirmar", async (req, res) => {
     try {
       const email = await confirmarAlta(req.query.t);
-      res.redirect(303, `${WEB}?suscripcion=${email ? "ok" : "caducado"}#newsletter`);
+      res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=${email ? "ok" : "caducado"}#newsletter`);
     } catch (error) {
       console.error("Newsletter: confirmación fallida:", error.message);
-      res.redirect(303, `${WEB}?suscripcion=error#newsletter`);
+      res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=error#newsletter`);
     }
   });
 
