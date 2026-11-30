@@ -302,8 +302,8 @@ export async function proponerIdeas() {
 export async function generarPlanSemanal({ enfoque = "" } = {}) {
   const datos = await leer();
   const blog = await articulosDelBlog();
-  const respuesta = await d.openaiChat({
-    model: d.openaiTextModel, json: true, temperature: 0.5, maxTokens: 6500,
+  const peticion = {
+    model: d.openaiTextModel, json: true, temperature: 0.5, maxTokens: 9000,
     messages: [{ role: "system", content: `Eres el editor de captación de Æternal Flow. Prepara una campaña semanal para conseguir suscriptores desde LinkedIn, en español de España.
 Aplica estos mecanismos observados en Miren AGK y Marcial Picó, sin copiar sus textos: promesa concreta, muestra visual del resultado, recurso relacionado, continuidad por email y varios ángulos sobre una campaña. Alterna ideas generales con ejemplos de distintos proyectos. No centres toda la estrategia en un solo producto ni presupongas audiencia en la web.
 El post despierta interés: problema, posibilidad, resultado y siguiente paso; no es el tutorial. La newsletter GRATUITA aporta ejemplos, instrucciones y más pasos. Nada de premium, cursos de pago ni ventas futuras por ahora.
@@ -317,8 +317,23 @@ Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de ver
       articulos: blog.slice(0, 30), anterior: datos.planSemanal?.tema || "",
       esquema: { tema:"", publico:"", promesa:"Qué recibirá exactamente quien se suscriba", razon:"Por qué merece probar esta campaña; indicar hipótesis", pendientes:["material y funciones por comprobar"], publicaciones:[{dia:"Lunes / Miércoles / Viernes",tipo:"Idea general / Demostración / Recordatorio",objetivo:"",texto:"post completo con enlace",visual:"escenas, duración, rótulos y qué grabar; pendiente de demostrar",cta:"",preparar:"qué debe estar listo antes de publicar"}], newsletter:{dia:"Jueves",asunto:"",preencabezado:"",contenido:"edición completa con pasos separados por saltos de línea",recurso:"Qué se entrega dentro del correo y qué material falta"}, medicion:["qué anotar por publicación y cómo valorar las altas confirmadas"] }
     }) }],
+  };
+  const enlace = "https://flow-console-production.up.railway.app/newsletter";
+  const palabras = v => String(v || "").trim().split(/\s+/).filter(Boolean).length;
+  let raw;
+  for (let intento = 0; intento < 2; intento++) {
+    const respuesta = await d.openaiChat(peticion);
+    raw = jsonDelModelo(respuesta.text);
+    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === 3 && raw.publicaciones.every(p => palabras(p.texto) >= 80) && palabras(raw.newsletter?.contenido) >= 400) break;
+    if (intento === 1) throw new Error("La propuesta es demasiado breve o incompleta. No se ha sustituido el plan anterior. Prueba con un enfoque más concreto.");
+    peticion.messages.push({ role: "assistant", content: respuesta.text }, { role: "user", content: "Amplía y concreta la propuesta. Requisito obligatorio: exactamente tres posts de al menos 100 palabras cada uno y newsletter de al menos 500 palabras. La newsletter debe resolver un ejemplo concreto con datos de muestra y pasos aplicables, no enumerar herramientas ni repetir las promesas. No inventes funciones de nuestros productos: si su uso no está documentado, usa un procedimiento general que se pueda comprobar y déjalo como propuesta pendiente de probar. No anuncies ediciones anteriores, resultados ni gratuidad de herramientas sin datos. No te presentes como primera edición ni inventes el tema de la siguiente. Incluye el enlace literal suministrado en cada post. Devuelve el JSON completo." });
+  }
+  const ponerEnlace = v => String(v || "").replace(/\[Enlace[^\]]*\]/gi, enlace);
+  raw.publicaciones = raw.publicaciones.map(p => {
+    const cuerpo = ponerEnlace(p.texto); const cta = ponerEnlace(p.cta);
+    return { ...p, cta, texto: cuerpo.includes(enlace) ? cuerpo : `${cuerpo}\n\n${cta || "Suscríbete a la newsletter gratuita:"}\n${cta.includes(enlace) ? "" : enlace}`.trim() };
   });
-  const raw = jsonDelModelo(respuesta.text);
+  raw.newsletter.contenido = ponerEnlace(raw.newsletter.contenido);
   if (!raw?.tema || !Array.isArray(raw.publicaciones) || raw.publicaciones.length !== 3 || !raw.newsletter?.contenido) throw new Error("El plan recibido está incompleto. Vuelve a generarlo.");
   const lista = (v) => (Array.isArray(v) ? v : []).slice(0, 12).map(x => texto(x, 1200));
   const campos = (v, keys, max = 16000) => Object.fromEntries(keys.map(k => [k, texto(v?.[k], max)]));
