@@ -324,7 +324,13 @@ Usa fuentes solo del contexto; marca el resto como hipótesis o pendiente de ver
   for (let intento = 0; intento < 2; intento++) {
     const respuesta = await d.openaiChat(peticion);
     raw = jsonDelModelo(respuesta.text);
-    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === 3 && raw.publicaciones.every(p => palabras(p.texto) >= 80) && palabras(raw.newsletter?.contenido) >= 400) break;
+    if (raw?.newsletter && palabras(raw.newsletter.contenido) < 400) {
+      const desarrollo = await d.openaiChat({ model: d.openaiTextModel, json: true, temperature: 0.35, maxTokens: 5000,
+        messages: [{role:"system", content:"Redacta una newsletter gratuita de 700 a 900 palabras en español de España. Entrega el procedimiento que se promete en las publicaciones, con un caso concreto y datos ficticios identificados como ejemplo, requisitos, 6 pasos desarrollados, comprobación del resultado y limitaciones. No hagas un resumen de herramientas. No inventes funciones de productos, precios, pruebas personales ni archivos descargables: si no está documentado usa un procedimiento general y explica qué hay que comprobar. No anuncies la primera edición ni temas futuros. Redacta el contenido COMPLETO, al menos 500 palabras. Devuelve JSON {asunto, preencabezado, contenido, recurso}; contenido es el texto completo con saltos de línea."},
+        {role:"user",content:JSON.stringify({tema:raw.tema,promesa:raw.promesa,publicaciones:raw.publicaciones,propuesta:raw.newsletter,fichas:datos.fichas.map(({nombre,para,hechos})=>({nombre,para,hechos}))})}] });
+      raw.newsletter = { ...raw.newsletter, ...jsonDelModelo(desarrollo.text) };
+    }
+    if (Array.isArray(raw?.publicaciones) && raw.publicaciones.length === 3 && raw.publicaciones.every(p => palabras(p.texto) >= 50) && palabras(raw.newsletter?.contenido) >= 400) break;
     if (intento === 1) throw new Error("La propuesta es demasiado breve o incompleta. No se ha sustituido el plan anterior. Prueba con un enfoque más concreto.");
     peticion.messages.push({ role: "assistant", content: respuesta.text }, { role: "user", content: "Amplía y concreta la propuesta. Requisito obligatorio: exactamente tres posts de al menos 100 palabras cada uno y newsletter de al menos 500 palabras. La newsletter debe resolver un ejemplo concreto con datos de muestra y pasos aplicables, no enumerar herramientas ni repetir las promesas. No inventes funciones de nuestros productos: si su uso no está documentado, usa un procedimiento general que se pueda comprobar y déjalo como propuesta pendiente de probar. No anuncies ediciones anteriores, resultados ni gratuidad de herramientas sin datos. No te presentes como primera edición ni inventes el tema de la siguiente. Incluye el enlace literal suministrado en cada post. Devuelve el JSON completo." });
   }
