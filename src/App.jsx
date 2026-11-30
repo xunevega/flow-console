@@ -5481,6 +5481,20 @@ function LearningPreview({ title = "Qué aprende", signals = [], empty = "Sin se
 }
 
 
+const NEWSLETTER_SIGNUP_URL = "https://flow-console-production.up.railway.app/newsletter";
+const LINKEDIN_NEWSLETTER_FOOTER = `Herramientas, pruebas y aprendizajes para trabajar con menos tareas repetitivas.
+Una carta cada dos semanas. Apúntate aquí:
+${NEWSLETTER_SIGNUP_URL}`;
+
+function withNewsletterFooter(text, html = "") {
+  const body = String(text || "");
+  if (body.includes(NEWSLETTER_SIGNUP_URL)) return { text: body, html };
+  return {
+    text: `${body}${body.trim() ? "\n\n—\n\n" : "\n\n"}${LINKEDIN_NEWSLETTER_FOOTER}`,
+    html: html ? `${sanitizeCaptionHtml(html)}<p>—</p>${generatedTextToCaptionHtml(LINKEDIN_NEWSLETTER_FOOTER)}` : "",
+  };
+}
+
 function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSaved, initialForumWorkflowId = "", initialForumNoticeId = "", initialForumPublicationMode = false }) {
   const [caption, setCaption] = useState("");
   const [captionHtml, setCaptionHtml] = useState("");
@@ -6059,7 +6073,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
-    setCaption("");
+    setCaption(selectedTarget.id === "linkedin" ? withNewsletterFooter("").text : "");
     setCaptionHtml("");
     setImageUrl("");
     setMediaSource(null);
@@ -6099,7 +6113,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (mediaDrag?.pointerId === event.pointerId) setMediaDrag(null);
   }
 
+  function addNewsletterFooter() {
+    const next = withNewsletterFooter(caption, captionHtml);
+    setCaption(next.text);
+    setCaptionHtml(next.html);
+  }
+
   function openTarget(targetId) {
+    if (targetId === "linkedin") addNewsletterFooter();
     setSelectedTargetId(targetId);
     setPublisherScreen("editor");
     setError("");
@@ -6264,8 +6285,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 onUseText={(value) => {
                   const nextText = typeof value === "object" && value !== null ? value.text : value;
                   const nextHtml = typeof value === "object" && value !== null ? value.html : "";
-                  setCaption(String(nextText || ""));
-                  setCaptionHtml(sanitizeCaptionHtml(nextHtml || generatedTextToCaptionHtml(nextText || "")));
+                  const formatted = selectedTarget.id === "linkedin"
+                    ? withNewsletterFooter(nextText, nextHtml)
+                    : { text: String(nextText || ""), html: nextHtml };
+                  setCaption(formatted.text);
+                  setCaptionHtml(sanitizeCaptionHtml(formatted.html || generatedTextToCaptionHtml(formatted.text)));
                   setMessage(`Texto enviado a ${selectedTarget.name}`);
                   setError("");
                 }}
@@ -6409,6 +6433,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                         onClick={() => setLinkedinMode("article")}
                       >
                         Escribir artículo
+                      </button>
+                    </div>
+                    <div className="publication-draft-panel">
+                      <strong>Plantilla con newsletter</strong>
+                      <p>Escribe tu contenido antes del cierre. El enlace de suscripción ya está incluido y puedes editarlo o quitarlo.</p>
+                      <button type="button" onClick={addNewsletterFooter} disabled={caption.includes(NEWSLETTER_SIGNUP_URL)}>
+                        {caption.includes(NEWSLETTER_SIGNUP_URL) ? "Enlace a la newsletter incluido" : "Añadir cierre de newsletter"}
                       </button>
                     </div>
                     {workspaceDraftPanel}
