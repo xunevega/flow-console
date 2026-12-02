@@ -911,6 +911,7 @@ async function resumen(year, month) {
     comportamiento: g.estado === "ok" ? g.comportamiento : null,
     recorridos: um.estado === "ok" ? um.recorridos : null,
     diario: webFuente.diario,
+    anual: webFuente.anio,
     ga4: g.estado === "ok" ? { visitas: g.visitas, personas: g.personas } : null,
     umami: um.estado === "ok" ? { visitas: um.visitas, personas: um.personas } : null,
   } : null;

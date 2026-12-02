@@ -1,0 +1,27 @@
+import {useState} from 'react';
+import {monthlySeries,numeric} from './report-data.mjs';
+const palette=['#4285f4','#34a895','#9274c6','#e6a637','#dc7373','#608da6'];
+const fmt=v=>Number(v).toLocaleString('es-ES',{maximumFractionDigits:1});
+const metrics=[['visualizaciones','Vistas / lecturas'],['impresiones','Impresiones'],['clics','Clics'],['comentarios','Comentarios'],['visitasWeb','Visitas a la web']];
+function Bars({rows,label}){const max=Math.max(1,...rows.map(r=>r.value));return rows.length?<div className="ac-bars" role="img" aria-label={label}>{rows.map((r,i)=><div className="ac-bar" key={r.name+ i}><span title={r.name}>{r.name}</span><div><i style={{width:`${r.value/max*100}%`,background:palette[i%palette.length]}}/></div><b>{fmt(r.value)}</b></div>)}</div>:<p className="lr-empty">No hay mediciones disponibles para esta selección.</p>;}
+export default function AnalyticsCharts({web,contents,year,month,source}){
+ const [period,setPeriod]=useState('day'),[metric,setMetric]=useState('visualizaciones'),[channel,setChannel]=useState('Todos'),[focus,setFocus]=useState(null);
+ const channels=['Todos',...new Set(contents.map(r=>r.canal).filter(Boolean))];
+ const daily=monthlySeries(web?.diario,year,month);
+ const series=period==='day'?daily.map(r=>({x:r.day,value:r.visitas,label:r.fecha})): (web?.anual||[]).filter(r=>numeric(r.visitas)!==null).map(r=>({x:Number(r.mes),value:Number(r.visitas),label:new Date(year,r.mes-1,1).toLocaleDateString('es-ES',{month:'long',year:'numeric'})})).sort((a,b)=>a.x-b.x);
+ const max=Math.max(1,...series.map(r=>r.value)),length=period==='day'?new Date(year,month,0).getDate():12,x=v=>48+(v-1)/Math.max(1,length-1)*680,y=v=>210-v/max*165;
+ const segments=series.reduce((all,r)=>{if(!all.length||r.x!==all.at(-1).at(-1).x+1)all.push([]);all.at(-1).push(r);return all;},[]);
+ const selected=contents.filter(r=>channel==='Todos'||r.canal===channel);
+ const ranked=selected.filter(r=>numeric(r[metric])!==null).sort((a,b)=>b[metric]-a[metric]).slice(0,8).map(r=>({name:r.titulo,value:Number(r[metric])}));
+ const groups=new Map();for(const r of contents){if(numeric(r[metric])===null)continue;const name=r.canal||'Sin canal';groups.set(name,(groups.get(name)||0)+Number(r[metric]));}
+ const grouped=[...groups].map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value);
+ const metricLabel=metrics.find(r=>r[0]===metric)[1];
+ return <section className="ac-dashboard" aria-label="Gráficos de rendimiento">
+  <section className="lr-panel ac-evolution"><header><div><h3>Evolución de la audiencia</h3><small>{source} · sesiones · {series.length} {period==='day'?'días':'meses'} con registro</small></div><select aria-label="Agrupación de la evolución" value={period} onChange={e=>{setPeriod(e.target.value);setFocus(null);}}><option value="day">Días del mes</option><option value="month">Meses del año</option></select></header>
+  {series.length?<><p className="ac-tooltip" role="status">{focus?`${focus.label}: ${fmt(focus.value)} sesiones`:'Pasa por un punto o selecciónalo para consultar su valor'}</p><svg viewBox="0 0 760 250" role="img" aria-label="Evolución de sesiones"><title>Sesiones registradas. Los huecos no se sustituyen por cero.</title>{[0,.25,.5,.75,1].map(t=><g key={t}><line x1="48" x2="728" y1={y(max*t)} y2={y(max*t)} stroke="#e1e8f0"/><text x="38" y={y(max*t)+4} textAnchor="end">{fmt(max*t)}</text></g>)}{segments.map((seg,i)=><g key={i}><path d={'M '+seg.map(r=>`${x(r.x)},${y(r.value)}`).join(' L ')+` L ${x(seg.at(-1).x)},210 L ${x(seg[0].x)},210 Z`} fill="#4285f4" opacity=".1"/><polyline points={seg.map(r=>`${x(r.x)},${y(r.value)}`).join(' ')} fill="none" stroke="#4285f4" strokeWidth="3"/></g>)}{series.map(r=><circle key={r.x} cx={x(r.x)} cy={y(r.value)} r={focus===r?6:4} fill="#4285f4" tabIndex="0" role="button" aria-label={`${r.label}: ${fmt(r.value)} sesiones`} onMouseEnter={()=>setFocus(r)} onFocus={()=>setFocus(r)} onClick={()=>setFocus(r)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setFocus(r);}}}><title>{r.label}: {fmt(r.value)}</title></circle>)}{(period==='day'?[1,Math.ceil(length/2),length]:[1,3,6,9,12]).map(v=><text key={v} x={x(v)} y="240" textAnchor="middle">{period==='day'?v:new Date(year,v-1,1).toLocaleDateString('es-ES',{month:'short'})}</text>)}</svg></>:<p className="lr-empty">La fuente no ha proporcionado esta serie temporal.</p>}
+  </section>
+  <div className="ac-metric-filter"><label>Métrica para comparar<select aria-label="Métrica de los gráficos" value={metric} onChange={e=>setMetric(e.target.value)}>{metrics.map(([key,name])=><option key={key} value={key}>{name}</option>)}</select></label><span>Las métricas ausentes se excluyen. Cada plataforma mide su propia audiencia.</span></div>
+  <div className="ac-grid"><section className="lr-panel"><header><div><h3>Comparativa por canales</h3><small>{metricLabel} · suma de las piezas con medición</small></div></header><Bars rows={grouped} label={`${metricLabel} por canal`}/><p className="lr-footnote">Ventanas de medición propias de cada plataforma; no son usuarios únicos.</p></section>
+  <section className="lr-panel"><header><div><h3>Qué publicaciones funcionan</h3><small>Las 8 piezas con mayor {metricLabel.toLowerCase()}</small></div><select aria-label="Canal del ranking" value={channel} onChange={e=>setChannel(e.target.value)}>{channels.map(c=><option key={c}>{c}</option>)}</select></header><Bars rows={ranked} label={`Publicaciones por ${metricLabel}`}/></section></div>
+ </section>;
+}
