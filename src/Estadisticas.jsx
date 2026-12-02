@@ -1,3 +1,4 @@
+import LookerReport from "./LookerReport.jsx";
 import { useEffect, useMemo, useState } from "react";
 
 // Pantalla de Estadísticas: se carga sola y junta todos los canales.
@@ -83,66 +84,6 @@ function GraficoAnio({ anio, mesActual }) {
   );
 }
 
-const ANALYTICS_COLORS = ["#426b9b", "#448675", "#a88135", "#89669c", "#bb7261", "#657b85"];
-
-function PanelAnalitico({ web, year, month }) {
-  const [metrica, setMetrica] = useState("visitas");
-  const [dia, setDia] = useState(null);
-  const serie = [...(web?.diario || [])].filter((r) => String(r.fecha).startsWith(`${year}-${String(month).padStart(2, "0")}`)).sort((a, b) => a.fecha.localeCompare(b.fecha));
-  const canales = [...(web?.canales || [])].sort((a, b) => b.visitas - a.visitas);
-  const totalCanales = canales.reduce((s, r) => s + (Number(r.visitas) || 0), 0);
-  const paginas = [...(web?.paginas || [])].sort((a, b) => b.vistas - a.vistas).slice(0, 6);
-  const entradas = web?.comportamiento?.entradas || [];
-  const sesiones = entradas.reduce((s, r) => s + (Number(r.sesiones) || 0), 0);
-  const interes = entradas.reduce((s, r) => s + (Number(r.conInteres) || 0), 0);
-  const acciones = Object.entries((web?.comportamiento?.acciones || []).reduce((acc, r) => {
-    acc[r.evento] = (acc[r.evento] || 0) + (Number(r.cantidad) || 0);
-    return acc;
-  }, {})).map(([evento, cantidad]) => ({ evento, cantidad })).sort((a, b) => b.cantidad - a.cantidad);
-  const max = Math.max(1, ...serie.map((r) => Number(r.visitas) || 0));
-  const points = serie.map((r, i) => [48 + i * 700 / Math.max(1, serie.length - 1), 220 - (Number(r.visitas) || 0) * 180 / max]);
-  const seleccion = serie[dia] || null;
-  const total = serie.reduce((s, r) => s + (Number(r.visitas) || 0), 0);
-  const pico = serie.reduce((best, r) => !best || r.visitas > best.visitas ? r : best, null);
-  const gradiente = canales.slice(0, 5).map((r, i) => {
-    const inicio = totalCanales ? canales.slice(0, i).reduce((sum, row) => sum + row.visitas, 0) / totalCanales * 100 : 0;
-    const fin = inicio + (totalCanales ? r.visitas / totalCanales * 100 : 0);
-    return `${ANALYTICS_COLORS[i]} ${inicio}% ${fin}%`;
-  });
-  const avance = totalCanales ? canales.slice(0, 5).reduce((sum, row) => sum + row.visitas, 0) / totalCanales * 100 : 0;
-  if (avance < 100) gradiente.push(`#657b85 ${avance}% 100%`);
-  return <div className="analytics-dashboard">
-    <div className="analytics-kpis">
-      {[['visitas','Sesiones',web?.visitas,web?.anterior?.visitas],['personas','Usuarios',web?.personas,web?.anterior?.personas],['vistas','Páginas vistas',web?.vistas,web?.anterior?.vistas]].map(([id,label,value,prev]) => <button type="button" key={id} className={metrica===id?'active':''} onClick={()=>setMetrica(id)}><span>{label}</span><strong>{value==null?'—':n(value)}</strong><Diferencia actual={value} anterior={prev}/></button>)}
-      <article><span>Páginas por sesión</span><strong>{web?.visitas>0 && web?.vistas!=null ? (web.vistas/web.visitas).toLocaleString('es-ES',{maximumFractionDigits:2}) : '—'}</strong><small>{web?.origen || 'Fuente sin conectar'} · periodo seleccionado</small></article>
-    </div>
-    <div className="analytics-main-grid">
-      <section className="panel est-panel analytics-trend">
-        <div className="est-panel-cab"><h3>{metrica==='visitas'?'Evolución de las sesiones':metrica==='personas'?'Usuarios del periodo':'Páginas vistas del periodo'}</h3><small>{web?.origen || 'Sin conexión'}</small></div>
-        {metrica==='visitas' && serie.length ? <>
-          <p className="analytics-chart-caption">{seleccion ? `${new Date(seleccion.fecha+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'long'})} · ${n(seleccion.visitas)} sesiones` : 'Sesiones por día · pasa el cursor por un punto o selecciónalo'}</p>
-          <svg className="analytics-line" viewBox="0 0 780 260" role="img" aria-label="Evolución diaria de sesiones">
-            {[0,.5,1].map((v)=><g key={v}><line x1="48" x2="748" y1={220-v*180} y2={220-v*180} stroke="#dfe4ec" strokeDasharray="4 4"/><text x="38" y={225-v*180} textAnchor="end">{n(max*v)}</text></g>)}
-            <path d={`M ${points[0][0]} 220 L ${points.map(p=>p.join(' ')).join(' L ')} L ${points.at(-1)[0]} 220 Z`} fill="#426b9b" opacity=".1"/>
-            <polyline points={points.map(p=>p.join(',')).join(' ')} fill="none" stroke="#426b9b" strokeWidth="3" strokeLinejoin="round"/>
-            {points.map(([x,y],i)=><circle key={serie[i].fecha} cx={x} cy={y} r={dia===i?6:4} fill="#426b9b" tabIndex="0" role="button" aria-label={`${serie[i].fecha}: ${n(serie[i].visitas)} sesiones`} onFocus={()=>setDia(i)} onClick={()=>setDia(i)} onKeyDown={e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();setDia(i);}}} onMouseEnter={()=>setDia(i)}><title>{serie[i].fecha}: {n(serie[i].visitas)}</title></circle>)}
-            {serie.filter((_,i)=>i===0||i===serie.length-1||i===Math.floor(serie.length/2)).map(r=><text key={r.fecha} x={points[serie.indexOf(r)][0]} y="248" textAnchor="middle">{new Date(r.fecha+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'})}</text>)}
-          </svg>
-          <div className="analytics-highlights"><span>Media en días registrados <b>{n(total/serie.length)}</b></span><span>Pico registrado <b>{n(pico?.visitas)} · {pico?.fecha}</b></span></div>
-        </> : <div className="analytics-metric-detail"><strong>{web?.[metrica]==null?'—':n(web[metrica])}</strong><p>{metrica==='visitas'?'No hay serie diaria disponible.':'El origen entrega este total mensual; no proporciona su desglose diario en esta pantalla.'}</p></div>}
-      </section>
-      <section className="panel est-panel">
-        <div className="est-panel-cab"><h3>Adquisición de tráfico</h3><small>{web?.origen || 'Sin conexión'}</small></div>
-        {totalCanales>0 ? <><div className="analytics-donut" style={{background:`conic-gradient(${gradiente.join(',')})`}} role="img" aria-label="Distribución de sesiones por canal"><div><strong>{n(totalCanales)}</strong><span>sesiones desglosadas</span></div></div><div className="analytics-legend">{canales.slice(0,5).map((r,i)=><div key={r.canal}><i style={{background:ANALYTICS_COLORS[i]}}/><span>{r.canal}</span><b>{(r.visitas/totalCanales*100).toLocaleString('es-ES',{maximumFractionDigits:1})}%</b><small>{n(r.visitas)}</small></div>)}{canales.length>5&&<small>Otros: {n(canales.slice(5).reduce((s,r)=>s+r.visitas,0))} sesiones</small>}</div></> : <p className="est-vacio">Sin desglose de tráfico disponible.</p>}
-      </section>
-    </div>
-    <div className="analytics-detail-grid">
-      <section className="panel est-panel"><div className="est-panel-cab"><h3>Páginas más vistas</h3><small>{web?.origen || 'Sin conexión'}</small></div><Barras filas={paginas.map(r=>({canal:r.titulo||r.ruta,visitas:r.vistas}))}/><small>Visualizaciones por página · primeras 6</small></section>
-      <section className="panel est-panel"><div className="est-panel-cab"><h3>Interacción de las entradas</h3><small>GA4</small></div>{sesiones>0?<><strong className="analytics-big">{(interes/sesiones*100).toLocaleString('es-ES',{maximumFractionDigits:1})}%</strong><div className="analytics-progress"><i style={{width:`${Math.min(100,interes/sesiones*100)}%`}}/></div><p>{n(interes)} sesiones con interacción de {n(sesiones)} sesiones en las entradas devueltas.</p><small>Calculado sobre el desglose disponible de GA4; puede ser parcial y no coincide necesariamente con el total de {web?.origen || 'la web'}.</small></>:<p className="est-vacio">Sin sesiones de entrada medidas por GA4.</p>}</section>
-      <section className="panel est-panel"><div className="est-panel-cab"><h3>Acciones medidas</h3><small>GA4</small></div><Barras filas={acciones.map(r=>({canal:({click:'Clics',file_download:'Descargas',form_submit:'Formularios'})[r.evento]||r.evento,visitas:r.cantidad}))}/><small>Eventos en el desglose disponible. No son conversiones configuradas.</small></section>
-    </div>
-  </div>;
-}
 
 function resumenMetricas(m = {}, visitasWeb) {
   const partes = Object.entries(m)
@@ -243,6 +184,7 @@ export default function Estadisticas({ api, Antiguo }) {
     let vivo = true;
     (async () => {
       setCargando(true);
+      setDatos(null);
       setError("");
       try {
         const r = await api(`/estadisticas?year=${year}&month=${month}${peticion.fresco ? "&fresco=1" : ""}`);
@@ -383,6 +325,8 @@ export default function Estadisticas({ api, Antiguo }) {
             <h2>{MESES[month - 1]} {year}</h2>
           </div>
           <div className="est-nav">
+            <select aria-label="Mes del informe" value={month} onChange={e=>setMonth(Number(e.target.value))}>{MESES.map((name,i)=><option key={name} value={i+1} disabled={year===hoy.getFullYear()&&i+1>hoy.getMonth()+1}>{name}</option>)}</select>
+            <select aria-label="Año del informe" value={year} onChange={e=>{const y=Number(e.target.value);setYear(y);if(y===hoy.getFullYear()&&month>hoy.getMonth()+1)setMonth(hoy.getMonth()+1);}}>{Array.from({length:6},(_,i)=>hoy.getFullYear()-i).map(y=><option key={y}>{y}</option>)}</select>
             <button type="button" className="button ghost" onClick={() => mover(-1)} aria-label="Mes anterior">‹</button>
             <button type="button" className="button ghost" onClick={() => mover(1)} disabled={esMesActual} aria-label="Mes siguiente">›</button>
             <button type="button" className="button ghost" onClick={() => cargar(true)} disabled={cargando}>{cargando ? "Cargando…" : "Actualizar"}</button>
@@ -396,7 +340,8 @@ export default function Estadisticas({ api, Antiguo }) {
         {datos && (
           <>
             <p className="est-frase">{datos.frase}</p>
-            <PanelAnalitico key={`${year}-${month}`} web={web} year={year} month={month} />
+            <LookerReport key={`${year}-${month}`} datos={datos} year={year} month={month} />
+            <details className="lr-legacy"><summary>Datos detallados, importaciones y conexiones</summary>
 
             <section className="panel est-panel">
               <h3>Qué está viendo la gente</h3>
@@ -609,6 +554,7 @@ export default function Estadisticas({ api, Antiguo }) {
               </details>
             )}
 
+            </details>
             <p className="est-pie">Actualizado {new Date(datos.generado).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}. Flow guarda los números cada día para que quede historial.</p>
           </>
         )}
