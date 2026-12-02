@@ -3,7 +3,7 @@ import native from 'node:fs/promises';
 import {isBrain,isExecutor,documents,operational,readVersionedDocument,writeDocument,remote,fileName,brainScope} from './runtime.mjs';
 const pending=new Map();
 const docKey=file=>{const n=fileName(file);return documents.has(n)?n:[...documents].find(k=>n.startsWith(k+'.')&&n.endsWith('.tmp'));};
-const get=async name=>{const result=isBrain()?await readVersionedDocument(name):await remote('/api/brain/documents/'+name);brainScope.getStore()?.set(name,result.version);return result.value;};
+const get=async name=>{const result=isBrain()?await readVersionedDocument(name):await remote('/api/brain/documents/'+name);const scope=brainScope.getStore();if(scope&&!scope.has(name))scope.set(name,result.version);return result.value;};
 const put=async(name,value)=>{const expectedVersion=brainScope.getStore()?.get(name);const result=isBrain()?await writeDocument(name,value,{expectedVersion}):await remote('/api/brain/documents/'+name,{method:'PUT',body:{value,expectedVersion}});brainScope.getStore()?.set(name,typeof result==='number'?result:result.version);return result;};
 export default {
  ...native,

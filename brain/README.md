@@ -20,7 +20,7 @@ Consola: `FLOW_EXECUTOR_ONLY=true`, `FLOW_BRAIN_URL`, `FLOW_BRAIN_TOKEN`. Sus te
 1. Desplegar el código sin activar modo ejecutor. Crear el servicio del cerebro con temporizadores desactivados.
 2. Exportar mediante `/api/internal/brain/export` (token interno) y guardar una copia privada antes de importar. Solo se exportan los documentos editoriales enumerados en `runtime.mjs`.
 3. Importar `/api/brain/import`: inserta documentos ausentes; nunca reemplaza los existentes. Comparar hashes y cantidades.
-4. Activar modo ejecutor y comprobar desde Flow que se lee y edita la misma memoria central. Se conservan los JSON antiguos como respaldo, sin utilizarlos como alternativa automática.
+4. Activar `FLOW_BRAIN_MIGRATE_FROM_LOCAL=true` en el primer arranque del ejecutor: incorpora los últimos cambios del volumen antes de servir peticiones y deja un marcador persistente. Si la memoria central ya fue editada, se detiene antes de sobrescribirla. Activar modo ejecutor y comprobar desde Flow que se lee y edita la misma memoria central. Se conservan los JSON antiguos como respaldo, sin utilizarlos como alternativa automática.
 5. Activar temporizadores del cerebro después de comprobar el recorrido. Mantener una sola instancia de escritura por servicio; escalar requiere coordinación de la cola y de los temporizadores.
 
 ## Feedback y evidencia

@@ -1,3 +1,4 @@
+import {brainScope} from "./brain/runtime.mjs";
 // Visibilidad: que la gente encuentre lo que hace Æternal Flow sin vivir en las redes.
 //
 // El ciclo:
@@ -251,6 +252,7 @@ async function recomendarArticulo(b) {
 }
 
 export async function proponerIdeas() {
+  if(!brainScope.getStore())return brainScope.run(new Map(),()=>proponerIdeas());
   const datos = await leer();
   const [google, bing, blog] = await Promise.all([seguro(consultasGoogle()), seguro(consultasBing()), articulosDelBlog()]);
   const busquedas = [...google.filas, ...bing.filas]

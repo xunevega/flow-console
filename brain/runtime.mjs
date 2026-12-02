@@ -11,7 +11,7 @@ export const operational = new Set(['instagram-posts.json','publication-targets.
 let pool, ready;
 export async function database() {
   if (!process.env.DATABASE_URL) throw new Error('El cerebro requiere PostgreSQL.');
-  pool ||= new pg.Pool({connectionString:process.env.DATABASE_URL,max:4,ssl:process.env.DATABASE_URL.includes('.railway.internal')||/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)?false:{rejectUnauthorized:false}});
+  pool ||= new pg.Pool({connectionString:process.env.DATABASE_URL,max:4,connectionTimeoutMillis:10000,ssl:process.env.DATABASE_URL.includes('.railway.internal')||/localhost|127\.0\.0\.1/.test(process.env.DATABASE_URL)?false:{rejectUnauthorized:false}});
   ready ||= pool.query(`CREATE TABLE IF NOT EXISTS flow_brain_documents (name text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now()); ALTER TABLE flow_brain_documents ADD COLUMN IF NOT EXISTS version bigint NOT NULL DEFAULT 1; CREATE TABLE IF NOT EXISTS flow_brain_events (id text PRIMARY KEY, kind text NOT NULL, value jsonb NOT NULL, created_at timestamptz NOT NULL DEFAULT now());`);
   await ready;
   return pool;

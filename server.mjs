@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
-import {isBrain,isExecutor,remote,readDocument,writeDocument,recentEvents,saveEvent,closeBrainDatabase,readVersionedDocument,brainScope} from "./brain/runtime.mjs";
+import {finishCutover} from "./brain/cutover.mjs";
+import {isBrain,isExecutor,remote,readDocument,writeDocument,recentEvents,saveEvent,closeBrainDatabase,readVersionedDocument,brainScope,database as brainDatabase} from "./brain/runtime.mjs";
 import {mountBrainBridge,bridgeAuthorized,enqueueFeedback,drainFeedback,refreshSavedContext} from "./brain/bridge.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
@@ -5770,8 +5771,10 @@ app.get("/api/session", (req, res) => {
   });
 });
 
-function healthcheckResponse(_, res) {
-  res.status(200).json({ ok: true, configured: configured(), n8n: n8nConfigured() });
+async function healthcheckResponse(_, res) {
+  try{if(isBrain())await (await brainDatabase()).query('SELECT 1');
+    res.status(200).json({ok:true,role:isBrain()?'brain':isExecutor()?'executor':'legacy',configured:configured(),n8n:n8nConfigured(),...(isBrain()?{memory:'postgresql'}:{})});
+  }catch{res.status(503).json({ok:false,role:'brain',error:'Memoria no disponible'});}
 }
 
 app.get("/health", healthcheckResponse);
@@ -8326,6 +8329,7 @@ if (production) {
   });
 }
 
+await finishCutover(dataDirectory);
 const server = app.listen(port, () => {
   console.log(`Flow Console listening on http://localhost:${port}`);
 });

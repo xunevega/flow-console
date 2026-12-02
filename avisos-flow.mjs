@@ -1,3 +1,4 @@
+import {brainScope} from "./brain/runtime.mjs";
 // Avisos de Flow: lo que Flow ve por su cuenta y Roberto tiene que saber. Sustituye a los flujos
 // de n8n (que llegaban por Telegram) y vive en la pestaña AVISOS, encima de los de n8n.
 //
@@ -352,6 +353,7 @@ export async function revisarEstado(v) {
 // ───────────────────────── vuelta completa ─────────────────────────
 
 export async function revisarTodo({ web = false } = {}) {
+  if(!brainScope.getStore())return brainScope.run(new Map(),()=>revisarTodo({web}));
   if (enMarcha) return enMarcha;
   enMarcha = (async () => {
     const v = await leer();

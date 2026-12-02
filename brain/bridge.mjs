@@ -75,7 +75,7 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
   if(isExecutor()&&editorialRequest(req)){
    const robot=req.path==='/api/mivoz/robot'&&safeEqual(process.env.ESTADISTICAS_ROBOT_TOKEN||'',String(req.headers['x-robot-token']||''));
    if(!bridgeAuthorized(req)&&!robot){let allowed=false;requireAuth(req,res,()=>{allowed=true;});if(!allowed)return;}
-   try{const value=await remote(req.path==='/api/mivoz/robot'?'/api/mivoz/ejemplos':req.originalUrl,{method:req.method,...(['GET','HEAD'].includes(req.method)?{}:{body:req.body||{}})});return res.json(value);}
+   try{const value=await remote(req.path==='/api/mivoz/robot'?'/api/mivoz/ejemplos':req.originalUrl,{method:req.method,...(['GET','HEAD'].includes(req.method)?{}:{body:req.body||{}})});if(req.path==='/api/generator'&&req.method==='POST'&&Array.isArray(value.variantes))return res.json({...value,source:'flow-brain',editorial_brain:{...(value.editorial_brain||{}),configured:true,live:true,applied:true,wroteText:true,source:'flow-brain'}});return res.json(value);}
    catch(e){return res.status(e.status||503).json({error:`Cerebro: ${e.message}`,brainUnavailable:true});}
   }
   next();
