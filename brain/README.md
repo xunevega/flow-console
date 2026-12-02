@@ -38,3 +38,5 @@ Pruebas: `node scripts/test-brain-boundaries.mjs`. Prueban autorización, delega
 Las newsletters generadas incluyen asunto, preencabezado y bloques editables; no se exige una extensión fija. Los editores conservan los borradores clásicos y permiten convertirlos a bloques. Las propuestas del calendario pueden abrir directamente el editor del canal o la newsletter con su brief. Nada se envía al abrir una propuesta.
 
 Prueba de integración opcional: `BRAIN_TEST_DATABASE_URL=... node scripts/test-brain-integration.mjs`. Crea y elimina una base temporal propia; valida dos procesos reales, PostgreSQL, edición desde Flow, conflictos de versión, bloqueo de efectos externos y persistencia después de reiniciar. No llama a IA, Brevo ni redes sociales.
+
+Los materiales enviados al modelo se limitan por consulta: se eliminan archivos incrustados y se indica expresamente cuándo la muestra es parcial. El historial completo sigue en su almacenamiento; el planificador recibe campos útiles, no los objetos de publicación con medios binarios.

@@ -3,7 +3,7 @@ import {createRequire} from 'node:module';import {spawn} from 'node:child_proces
 const repo=fileURLToPath(new URL('../',import.meta.url));const require=createRequire(repo+'/package.json');const {Client}=require('pg');
 if(!process.env.BRAIN_TEST_DATABASE_URL)throw Error('Indica BRAIN_TEST_DATABASE_URL para una cuenta PostgreSQL que pueda crear una base temporal.');const v={DATABASE_PUBLIC_URL:process.env.BRAIN_TEST_DATABASE_URL};
 const baseDb=new Client({connectionString:v.DATABASE_PUBLIC_URL,ssl:/localhost|127\.0\.0\.1/.test(v.DATABASE_PUBLIC_URL)?false:{rejectUnauthorized:false},connectionTimeoutMillis:10000});await baseDb.connect();const name='flow_brain_test_'+Date.now();await baseDb.query(`CREATE DATABASE "${name}"`);const url=new URL(v.DATABASE_PUBLIC_URL);url.pathname='/'+name;
-const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-brain-integration-'));for(const [n,value]of Object.entries({'instagram-posts.json':{posts:[]},'publication-targets.json':[],'calendar-tasks.json':{tasks:[]},'newsletter.json':{numeros:[]}}))await fs.writeFile(path.join(dir,n),JSON.stringify(value));
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-brain-integration-'));for(const [n,value]of Object.entries({'instagram-posts.json':{posts:[]},'publication-targets.json':[],'calendar-tasks.json':{tasks:[]},'newsletter.json':{numeros:[],pendientes:{'private@example.test':{token:'private-confirmation'}},listaId:123}}))await fs.writeFile(path.join(dir,n),JSON.stringify(value));
 const common={...process.env,NODE_ENV:'production',FLOW_BRAIN_TOKEN:'integration-token',FLOW_SIN_TEMPORIZADORES:'1',CONSOLE_PASSWORD:'test-password',SESSION_SECRET:'test-session-secret',OPENAI_API_KEY:'',EDITORIAL_BRAIN_URL:'',EDITORIAL_BRAIN_API_TOKEN:'',N8N_URL:'',N8N_API_KEY:'',DATABASE_URL:url.href,DATA_DIRECTORY:dir};let logs='',children=[];
 const start=(role,port)=>{const p=spawn('node',['server.mjs'],{cwd:repo,env:{...common,FLOW_ROLE:role,FLOW_EXECUTOR_ONLY:role==='executor'?'true':'false',PORT:String(port),FLOW_BRAIN_URL:'http://127.0.0.1:14372',FLOW_CONSOLE_URL:'http://127.0.0.1:14371'},stdio:['ignore','pipe','pipe']});p.stdout.on('data',b=>logs+=b);p.stderr.on('data',b=>logs+=b);children.push(p);return p;};
 async function wait(port){for(let i=0;i<60;i++){try{if((await fetch(`http://127.0.0.1:${port}/health`)).ok)return;}catch{}await new Promise(r=>setTimeout(r,200));}throw Error('No inició el servidor: '+logs.slice(-1000));}
@@ -14,6 +14,9 @@ try{
  const l=await fetch('http://127.0.0.1:14371/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'test-password'})});assert.equal(l.status,200);const cookie=l.headers.getSetCookie().map(s=>s.split(';')[0]).join('; ');
  const h={cookie,'content-type':'application/json'};
  const voice=await fetch('http://127.0.0.1:14371/api/mivoz',{headers:h});assert.equal(voice.status,200);assert.equal((await voice.json()).reglas,'voz previa');
+ const memory=await fetch('http://127.0.0.1:14371/api/rag/memory',{headers:h});assert.equal(memory.status,200);
+ const snapshot=await fetch('http://127.0.0.1:14371/api/internal/brain/snapshot/newsletter.json',{headers});assert.deepEqual((await snapshot.json()).value,{numeros:[]});
+
  const edit=await fetch('http://127.0.0.1:14371/api/mivoz/reglas',{method:'PUT',headers:h,body:JSON.stringify({reglas:'voz central editada'})});assert.equal(edit.status,200);
  assert.equal((await brain('/api/brain/documents/mi-voz.json')).value.value.reglas,'voz central editada');
  const stale=(await brain('/api/brain/documents/mi-voz.json')).value;

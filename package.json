@@ -13,7 +13,7 @@
     "setup:rag-db": "node scripts/setup-rag-db.mjs",
     "youtube:oauth-url": "node scripts/youtube-oauth.mjs url",
     "youtube:oauth-token": "node scripts/youtube-oauth.mjs token",
-    "test:brain": "node scripts/test-brain-boundaries.mjs"
+    "test:brain": "node scripts/test-brain-boundaries.mjs && node scripts/test-brain-context.mjs"
   },
   "dependencies": {
     "basic-ftp": "^6.0.1",
