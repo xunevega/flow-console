@@ -2380,6 +2380,7 @@ async function searchLocalConsole(keyword) {
     });
   }
   for (const note of notes) {
+    if (note.deletedAt) continue;
     if (!hit(note.body) && !hit(note.title)) continue;
     items.push({
       title: String(note.title || "Nota").slice(0, 120),
@@ -2936,7 +2937,7 @@ async function writeCalendarNotes(notes) {
 }
 
 function cleanCalendarNote(value, current = {}) {
-  const body = String(value?.body ?? current.body ?? "").trim().slice(0, 5000);
+  const body = String(value?.body ?? current.body ?? "").slice(0, 100000);
   const images = (Array.isArray(value?.images) ? value.images : current.images || [])
     .map((image) => ({
       id: String(image?.id || "").trim().slice(0, 80),
@@ -2947,12 +2948,17 @@ function cleanCalendarNote(value, current = {}) {
     }))
     .filter((image) => image.id && image.fileName && image.url && /^image\/(?:jpeg|png|webp|gif)$/i.test(image.mimeType))
     .slice(0, 8);
-  if (!body && !images.length) throw new Error("La nota está vacía");
+  if (!body.trim() && !images.length && !String(value?.title ?? current.title ?? "").trim()) throw new Error("La nota está vacía");
   const now = new Date().toISOString();
   return {
     id: current.id || crypto.randomUUID(),
     body,
     images,
+    title: String(value?.title ?? current.title ?? "").trim().slice(0, 200),
+    notebook: String(value?.notebook ?? current.notebook ?? "General").trim().slice(0, 100) || "General",
+    tags: [...new Set((Array.isArray(value?.tags) ? value.tags : current.tags || []).map(tag => String(tag).trim().slice(0, 50)).filter(Boolean))].slice(0, 20),
+    pinned: Boolean(value?.pinned ?? current.pinned),
+    deletedAt: value?.deleted === true ? (current.deletedAt || now) : value?.deleted === false ? null : current.deletedAt || null,
     createdAt: current.createdAt || now,
     updatedAt: now,
   };
@@ -6472,8 +6478,7 @@ app.get("/api/calendar/notes", requireAuth, async (_, res) => {
     const notes = await readCalendarNotes();
     res.json({
       notes: notes
-        .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")))
-        .slice(0, 100),
+        .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || ""))),
     });
   } catch (error) {
     res.status(500).json({ error: `No se pudieron leer las notas: ${error.message}` });
@@ -6484,7 +6489,7 @@ app.post("/api/calendar/notes", requireAuth, async (req, res) => {
   try {
     const notes = await readCalendarNotes();
     const note = cleanCalendarNote(req.body);
-    const nextNotes = [note, ...notes].slice(0, 200);
+    const nextNotes = [note, ...notes];
     await writeCalendarNotes(nextNotes);
     res.status(201).json({ note, notes: nextNotes });
   } catch (error) {
@@ -6500,8 +6505,7 @@ app.patch("/api/calendar/notes/:id", requireAuth, async (req, res) => {
     const note = cleanCalendarNote(req.body, notes[index]);
     notes[index] = note;
     const nextNotes = notes
-      .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")))
-      .slice(0, 200);
+      .sort((left, right) => String(right.updatedAt || "").localeCompare(String(left.updatedAt || "")));
     await writeCalendarNotes(nextNotes);
     res.json({ note, notes: nextNotes });
   } catch (error) {
@@ -6542,8 +6546,10 @@ app.post("/api/calendar/notes/media", requireAuth, async (req, res) => {
 app.delete("/api/calendar/notes/:id", requireAuth, async (req, res) => {
   try {
     const notes = await readCalendarNotes();
-    const nextNotes = notes.filter((note) => note.id !== req.params.id);
-    if (nextNotes.length === notes.length) return res.status(404).json({ error: "Nota no encontrada" });
+    const index = notes.findIndex((note) => note.id === req.params.id);
+    if (index === -1) return res.status(404).json({ error: "Nota no encontrada" });
+    const nextNotes = [...notes];
+    nextNotes[index] = cleanCalendarNote({ deleted: true }, notes[index]);
     await writeCalendarNotes(nextNotes);
     res.json({ ok: true, notes: nextNotes });
   } catch (error) {
