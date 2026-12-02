@@ -1,3 +1,4 @@
+import {newsletterDraft} from "./brain/newsletter-draft.mjs";
 // Newsletter de Æternal Flow, con Brevo (europeo, gratis hasta 300 correos al día).
 //
 //   Alta:    el formulario de la web envía el correo aquí (/newsletter/alta, sin JavaScript).
@@ -184,10 +185,8 @@ export async function escribirNumero({ notas = "", persistir = true } = {}) {
   });
   const j = JSON.parse(String(r.text).replace(/^```(?:json)?\s*|\s*```$/g, ""));
   const ahora = new Date().toISOString();
-  const bloques=Array.isArray(j.bloques)&&j.bloques.length?normalizarBloques(j.bloques):null;
-  const cuerpo=texto(bloques?bloquesATexto(bloques):j.cuerpo,20000);
-  if(!texto(j.asunto,120)||!cuerpo.trim())throw new Error("El cerebro no devolvió un correo completo. No se ha guardado un borrador vacío.");
-  const numero = { id: crypto.randomUUID(), asunto: texto(j.asunto, 120),preencabezado:texto(j.preencabezado,180), cuerpo, original:cuerpo,...(bloques?{bloques}:{}), estado: "borrador", creado: ahora, actualizado: ahora };
+  const contenido=newsletterDraft(j);
+  const numero = { id: crypto.randomUUID(), ...contenido, original:contenido.cuerpo, estado: "borrador", creado: ahora, actualizado: ahora };
   if(persistir){v.numeros.unshift(numero);
   v.numeros = v.numeros.slice(0, 60);
   await guardar(v);}
