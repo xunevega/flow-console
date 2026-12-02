@@ -6551,6 +6551,12 @@ app.delete("/api/calendar/notes/:id", requireAuth, async (req, res) => {
     const notes = await readCalendarNotes();
     const index = notes.findIndex((note) => note.id === req.params.id);
     if (index === -1) return res.status(404).json({ error: "Nota no encontrada" });
+    if (req.query.permanent === "true") {
+      if (!notes[index].deletedAt) return res.status(409).json({ error: "Mueve la nota a la papelera antes de borrarla definitivamente" });
+      const remaining = notes.filter((_, position) => position !== index);
+      await writeCalendarNotes(remaining);
+      return res.json({ ok: true, notes: remaining });
+    }
     const nextNotes = [...notes];
     nextNotes[index] = cleanCalendarNote({ deleted: true }, notes[index]);
     await writeCalendarNotes(nextNotes);

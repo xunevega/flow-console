@@ -14,6 +14,10 @@ try{
  const removed=await call('/api/calendar/notes/'+id,'PATCH',{deleted:true});assert.ok(removed.note.deletedAt);assert.equal(removed.note.body,long);
  const deleted=await call('/api/calendar/notes/'+id,'DELETE');assert.equal(deleted.notes.length,1);assert.ok(deleted.notes[0].deletedAt);
  const restored=await call('/api/calendar/notes/'+id,'PATCH',{deleted:false});assert.equal(restored.note.deletedAt,null);
+ const guarded=await call('/api/calendar/notes/'+id+'?permanent=true','DELETE');assert.equal(guarded.status,409);
+ await call('/api/calendar/notes/'+id,'DELETE');
+ const purged=await call('/api/calendar/notes/'+id+'?permanent=true','DELETE');assert.equal(purged.status,200);assert.equal(purged.notes.length,0);
+ const missing=await call('/api/calendar/notes/'+id,'PATCH',{deleted:false});assert.equal(missing.status,404);
  const old={id:'legacy',body:'Una nota antigua',images:[],createdAt:'2026-01-01T10:00:00Z'};
  const many=Array.from({length:205},(_,i)=>({...old,id:'legacy-'+i}));await fs.writeFile(path.join(dir,'calendar-notes.json'),JSON.stringify({notes:[old,...many]}));
  const all=await call('/api/calendar/notes','GET');assert.equal(all.notes.length,206);
