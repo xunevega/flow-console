@@ -11,7 +11,7 @@
 
 import crypto from "node:crypto";
 import { montarDistribucion, OPCIONES_EDITORIALES } from "./distribucion.mjs";
-import fs from "node:fs/promises";
+import fs from "./brain/storage.mjs";
 import path from "node:path";
 import { instruccionVoz, aprenderDeCorreccion } from "./mivoz.mjs";
 
@@ -123,7 +123,8 @@ async function leer() {
         return { ...rest, imagen: /^[a-f0-9-]{36}\.(jpg|png|webp)$/i.test(b.imagen || "") ? b.imagen : "" };
       }) : [],
     };
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
     return { especiales: [], fichas: FICHAS_INICIALES, ideas: { fecha: "", lista: [], fuentes: {} }, borradores: [] };
   }
 }
@@ -645,8 +646,8 @@ export function montarVisibilidad(app, dependencias) {
       ...datos,
       redes: Object.fromEntries(Object.entries(REGLAS_CANAL).map(([k, v]) => [k, v.nombre])),
       estado: {
-        blog: Boolean(process.env.AETERNAL_BLOG_API_TOKEN || process.env.BLOG_API_TOKEN),
-        indexnow: Boolean(process.env.INDEXNOW_KEY),
+        blog: Boolean(process.env.AETERNAL_BLOG_API_TOKEN || process.env.BLOG_API_TOKEN || process.env.FLOW_EXECUTOR_BLOG_ENABLED === "true"),
+        indexnow: Boolean(process.env.INDEXNOW_KEY || process.env.FLOW_EXECUTOR_INDEXNOW_ENABLED === "true"),
         ia: Boolean(process.env.OPENAI_API_KEY),
       },
     };

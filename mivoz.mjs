@@ -8,7 +8,8 @@
 // y versiones para redes). Se guarda en DATA_DIRECTORY/mi-voz.json.
 
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
+import {isExecutor,remote} from "./brain/runtime.mjs";
+import fs from "./brain/storage.mjs";
 import path from "node:path";
 
 let d = null;
@@ -29,7 +30,8 @@ export async function leerVoz() {
       reglas: String(v.reglas || ""),
       lecciones: Array.isArray(v.lecciones) ? v.lecciones : [],
     };
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
     return { ...VACIA };
   }
 }
@@ -67,6 +69,7 @@ export async function instruccionVoz({ maxEjemplos = 4 } = {}) {
 
 // Cuando Roberto cambia un borrador antes de publicarlo, se saca qué ha corregido y se apunta.
 export async function aprenderDeCorreccion({ antes, despues, donde = "" }) {
+  if(isExecutor())return (await remote("/api/brain/correction",{method:"POST",body:{antes,despues,donde}})).lecciones;
   const a = String(antes || "").trim();
   const b = String(despues || "").trim();
   if (!a || !b || a === b || !d?.openaiChat) return [];

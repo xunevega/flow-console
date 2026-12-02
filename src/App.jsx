@@ -3083,7 +3083,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
               setCursor(new Date(today.getFullYear(), today.getMonth(), 1));
               setSelectedDate(today);
             }}>Hoy</Button>
-            <Button onClick={load} disabled={loading}>{loading ? "Sync..." : "Sync"}</Button>
+            <Button onClick={load} disabled={loading}>{loading ? "Sync..." : "Sync"}</Button><Button disabled={loading} onClick={async()=>{setLoading(true);setError('');try{const r=await api('/calendar/signals/proponer',{method:'POST',body:'{}'});await load();setInfo(`${r.saved.length} propuestas del cerebro, pendientes de tu revisión.`);}catch(e){setError(e.message);}finally{setLoading(false);}}}>Proponer semana</Button>
           </div>
         </header>
         {error && <div className="notice error">{error}</div>}

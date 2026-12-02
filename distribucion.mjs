@@ -1,4 +1,4 @@
-import fs from 'node:fs/promises';
+import fs from './brain/storage.mjs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 // Opciones editoriales compartidas por distribución, especiales y newsletter.

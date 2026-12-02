@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import express from 'express';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import {mountBrainBridge,enqueueFeedback,drainFeedback,editorialRequest} from '../brain/bridge.mjs';
+import storage from '../brain/storage.mjs';
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-brain-test-'));
+const app=express();app.use(express.json());let requests=[],fail=false;
+app.use((req,res)=>{requests.push({path:req.path,body:req.body});if(fail)return res.status(503).json({error:'offline'});res.json(req.path.includes('/documents/')?{value:{rules:'central'}}:{ok:true});});
+const brain=app.listen(0,'127.0.0.1');await new Promise(r=>brain.once('listening',r));
+process.env.FLOW_BRAIN_URL=`http://127.0.0.1:${brain.address().port}`;process.env.FLOW_BRAIN_TOKEN='test-token';process.env.FLOW_EXECUTOR_ONLY='true';
+const flow=express();flow.use(express.json());mountBrainBridge(flow,{dataDirectory:dir,requireAuth:(req,res,next)=>req.headers.cookie==='session=yes'?next():res.status(401).json({error:'No autorizado'})});
+flow.post('/api/publications/post',(_,res)=>res.json({executor:true}));
+const server=flow.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base=`http://127.0.0.1:${server.address().port}`;
+try{
+ assert.equal((await fetch(base+'/api/visibilidad')).status,401);
+ assert.equal((await fetch(base+'/api/visibilidad',{headers:{cookie:'session=yes'}})).status,200);
+ assert.equal(editorialRequest({path:'/api/visibilidad/borradores/a/publicar',method:'POST'}),false);
+ assert.equal(editorialRequest({path:'/api/calendar/tasks',method:'POST'}),false);
+ assert.equal(editorialRequest({path:'/api/visibilidad/plan-semanal',method:'POST'}),true);
+ assert.equal(JSON.parse(await storage.readFile(path.join(dir,'mi-voz.json'),'utf8')).rules,'central');
+ const temp=path.join(dir,'mi-voz.json.test.tmp');await storage.writeFile(temp,JSON.stringify({rules:'edited'}));await storage.rename(temp,path.join(dir,'mi-voz.json'));
+ assert.equal(requests.at(-1).body.value.rules,'edited');
+ await enqueueFeedback(dir,{id:'stable',kind:'publication_state',post:{status:'published'}});fail=true;
+ await assert.rejects(drainFeedback(dir));assert.equal((await fs.readdir(path.join(dir,'brain-outbox'))).length,1);
+ assert.equal((await fetch(base+'/api/visibilidad',{headers:{cookie:'session=yes'}})).status,503);
+ await assert.rejects(storage.readFile(path.join(dir,'mi-voz.json'),'utf8'));
+ fail=false;await drainFeedback(dir);assert.equal((await fs.readdir(path.join(dir,'brain-outbox'))).length,0);
+ process.env.FLOW_EXECUTOR_ONLY='false';process.env.FLOW_ROLE='brain';
+ assert.equal((await fetch(base+'/api/publications/post',{method:'POST',headers:{authorization:'Bearer test-token','content-type':'application/json'},body:'{}'})).status,403);
+ assert.equal((await fetch(base+'/api/newsletter/numeros/a/enviar',{method:'POST',headers:{authorization:'Bearer test-token'}})).status,403);
+ assert.equal((await fetch(base+'/api/calendar/tasks',{method:'POST',headers:{authorization:'Bearer test-token'}})).status,403);
+ assert.equal((await fetch(base+'/api/internal/brain/snapshot/.env',{headers:{authorization:'Bearer test-token'}})).status,404);
+ console.log('PASS: authenticated delegation, central storage, offline failure without fallback, durable feedback retry, executor-only publishing and calendar, brain rejects all external effects.');
+}finally{await new Promise(r=>server.close(r));await new Promise(r=>brain.close(r));await fs.rm(dir,{recursive:true,force:true});}

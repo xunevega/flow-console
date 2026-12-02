@@ -11,7 +11,7 @@
 // Guarda en DATA_DIRECTORY/avisos-flow.json.
 
 import crypto from "node:crypto";
-import fs from "node:fs/promises";
+import fs from "./brain/storage.mjs";
 import path from "node:path";
 import { instruccionVoz } from "./mivoz.mjs";
 import { FICHAS_INICIALES } from "./visibilidad.mjs";
@@ -43,7 +43,8 @@ async function leer() {
   try {
     const v = JSON.parse(await fs.readFile(archivo, "utf8"));
     return { avisos: Array.isArray(v.avisos) ? v.avisos.filter(a => a.tipo !== "mibo") : [], estado: v.estado || {} };
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
     return { avisos: [], estado: {} };
   }
 }

@@ -1,3 +1,4 @@
+import EditorTexto from "./EditorTexto.jsx";
 import { useEffect, useState } from "react";
 import Distribucion from "./Distribucion.jsx";
 
@@ -247,7 +248,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
         <div className="vis-editor">
           <label>Título<input value={titulo} onChange={(e) => setTitulo(e.target.value)} maxLength={160} /></label>
           <label>Descripción para Google <small>{descripcion.length}/160</small><textarea rows={2} value={descripcion} onChange={(e) => setDescripcion(e.target.value)} maxLength={300} /></label>
-          <label>Artículo (Markdown)<textarea rows={18} value={cuerpo} onChange={(e) => setCuerpo(e.target.value)} /></label>
+          <div><strong>Artículo</strong><EditorTexto label="Contenido del artículo" value={cuerpo} onChange={setCuerpo} rows={18}/></div>
           <div>
               <small>Imagen de portada</small>
               <div className="vis-acciones">

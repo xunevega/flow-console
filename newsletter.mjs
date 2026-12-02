@@ -12,7 +12,7 @@
 
 import crypto from "node:crypto";
 import {normalizarBloques, bloquesATexto, renderBloques} from "./newsletter-layout.mjs";
-import fs from "node:fs/promises";
+import fs from "./brain/storage.mjs";
 import path from "node:path";
 import express from "express";
 import { instruccionVoz, aprenderDeCorreccion } from "./mivoz.mjs";
@@ -35,7 +35,8 @@ async function leer() {
   try {
     const v = JSON.parse(await fs.readFile(archivo, "utf8"));
     return { pendientes: v.pendientes || {}, listaId: v.listaId || 0, numeros: Array.isArray(v.numeros) ? v.numeros : [] };
-  } catch {
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
     return { pendientes: {}, listaId: 0, numeros: [] };
   }
 }
@@ -153,7 +154,10 @@ async function articulosRecientes(dias) {
   }
 }
 
-export async function escribirNumero({ notas = "" } = {}) {
+export async function escribirNumero({ notas = "", persistir = true } = {}) {
+  if (d.redactarNumero) {
+    const numero=await d.redactarNumero({notas});const v=await leer();v.numeros.unshift(numero);v.numeros=v.numeros.slice(0,60);await guardar(v);return numero;
+  }
   const v = await leer();
   const ultimo = v.numeros.find((n) => n.estado === "enviado");
   const dias = ultimo ? Math.max(7, Math.ceil((Date.now() - Date.parse(ultimo.enviado)) / 86400000)) : 45;
@@ -181,9 +185,9 @@ export async function escribirNumero({ notas = "" } = {}) {
   const j = JSON.parse(String(r.text).replace(/^```(?:json)?\s*|\s*```$/g, ""));
   const ahora = new Date().toISOString();
   const numero = { id: crypto.randomUUID(), asunto: texto(j.asunto, 120), cuerpo: texto(j.cuerpo, 20000), original: texto(j.cuerpo, 20000), estado: "borrador", creado: ahora, actualizado: ahora };
-  v.numeros.unshift(numero);
+  if(persistir){v.numeros.unshift(numero);
   v.numeros = v.numeros.slice(0, 60);
-  await guardar(v);
+  await guardar(v);}
   return numero;
 }
 
@@ -228,6 +232,7 @@ export async function enviarNumero(id, { prueba = false } = {}) {
   }
   n.campanaActualizada = n.actualizado;
   await guardar(v);
+  await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null}});
   return n;
 }
 
@@ -315,12 +320,14 @@ export function montarNewsletter(app, dependencias) {
     const n = v.numeros.find((x) => x.id === req.params.id);
     if (!n) throw Object.assign(new Error("Número no encontrado"), { status: 404 });
     if (n.estado === "enviado") throw new Error("Ya se envió: no se puede cambiar.");
+    const antes=n.cuerpo;
     if (typeof req.body?.preencabezado === "string") n.preencabezado = texto(req.body.preencabezado,180);
     if (typeof req.body?.asunto === "string") n.asunto = texto(req.body.asunto, 120);
     if (typeof req.body?.cuerpo === "string") n.cuerpo = texto(req.body.cuerpo, 20000);
     if (Array.isArray(req.body?.bloques)) { n.bloques = normalizarBloques(req.body.bloques); n.cuerpo = bloquesATexto(n.bloques).slice(0,20000); }
     n.actualizado = new Date().toISOString();
     await guardar(v);
+    if(antes!==n.cuerpo)await d.feedback?.({id:`newsletter-correction:${n.id}:${n.actualizado}`,kind:'correction',before:antes,after:n.cuerpo,where:`newsletter: ${n.asunto}`});
     return n;
   }));
   app.post("/api/newsletter/numeros/:id/prueba", requireAuth, responder((req) => enviarNumero(req.params.id, { prueba: true })));
