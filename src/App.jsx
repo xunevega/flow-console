@@ -713,6 +713,7 @@ function publicationTargetIdFromSignal(signal = {}) {
 
 function publicationTargetLabel(targetId = "") {
   const labels = {
+    newsletter: "Newsletter",
     blog: "Blog/Web",
     instagram: "Instagram",
     linkedin: "LinkedIn",
@@ -5521,6 +5522,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [channelStatus, setChannelStatus] = useState(null);
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [publisherScreen, setPublisherScreen] = useState("hub");
+  const [newsletterBrief,setNewsletterBrief]=useState("");
   const [targetDraft, setTargetDraft] = useState({
     name: "",
     handle: "",
@@ -5561,6 +5563,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   useEffect(() => {
     if (draftCaption?.source !== "publication") return;
+    if(draftCaption.targetId==='newsletter'){setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
     setCaption(String(draftCaption.caption || draftCaption.text || ""));
     setCaptionHtml(String(draftCaption.captionHtml || ""));
     const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
@@ -6273,7 +6276,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         ) : publisherScreen === "newsletter" ? (
           <section className="stats-shell est">
             <div><Button type="button" onClick={() => setPublisherScreen("hub")}>← Destinos de publicación</Button></div>
-            <Newsletter api={api} />
+            <Newsletter api={api} initialBrief={newsletterBrief} />
           </section>
         ) : publisherScreen === "forums" ? (
           <ForumHub

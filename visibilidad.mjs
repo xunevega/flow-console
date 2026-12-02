@@ -683,6 +683,7 @@ export function montarVisibilidad(app, dependencias) {
     const datos = await leer();
     const b = datos.borradores.find((x) => x.id === req.params.id);
     if (!b) throw Object.assign(new Error("Borrador no encontrado"), { status: 404 });
+    const antes=b.cuerpo;
     for (const [campo, max] of [["titulo", 160], ["descripcion", 300], ["cuerpo", 20000]]) {
       if (typeof req.body?.[campo] === "string") b[campo] = texto(req.body[campo], max);
     }
@@ -692,6 +693,7 @@ export function montarVisibilidad(app, dependencias) {
     }
     b.actualizado = new Date().toISOString();
     await guardar(datos);
+    if(antes!==b.cuerpo)await d.feedback?.({id:`article-correction:${b.id}:${b.actualizado}`,kind:'correction',before:antes,after:b.cuerpo,where:`artículo: ${b.titulo}`});
     return b;
   }));
 

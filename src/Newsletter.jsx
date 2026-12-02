@@ -137,9 +137,9 @@ function Numero({ n, api, recargar, avisar }) {
   );
 }
 
-export default function Newsletter({ api }) {
+export default function Newsletter({ api,initialBrief="" }) {
   const [datos, setDatos] = useState(null);
-  const [notas, setNotas] = useState("");
+  const [notas, setNotas] = useState(initialBrief);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState({ texto: "", error: false });
   const [vez, setVez] = useState(0);

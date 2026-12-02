@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {isBrain,isExecutor,documents,operational,database,writeDocument,recentEvents,saveEvent,remote,identity,brainScope,readVersionedDocument} from './runtime.mjs';
 const safeEqual=(a,b)=>!!a&&Buffer.byteLength(a)===Buffer.byteLength(b)&&crypto.timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const prefixes=['/api/visibilidad','/api/distribucion','/api/mivoz','/api/avisos-flow','/api/generator','/api/rag','/api/calendar/signals','/api/claude/last30days'];
+const prefixes=['/api/visibilidad','/api/distribucion','/api/mivoz','/api/avisos-flow','/api/generator','/api/rag','/api/calendar/signals'];
 export function editorialRequest(req) {
  const p=req.path;
  if(p==='/api/visibilidad/imagenes'||/^\/api\/visibilidad\/borradores\/[^/]+\/(publicar|medios|enlaces)(\/|$)/.test(p))return false;
