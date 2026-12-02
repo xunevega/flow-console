@@ -17,6 +17,18 @@ try{
  const memory=await fetch('http://127.0.0.1:14371/api/rag/memory',{headers:h});assert.equal(memory.status,200);
  const snapshot=await fetch('http://127.0.0.1:14371/api/internal/brain/snapshot/newsletter.json',{headers});assert.deepEqual((await snapshot.json()).value,{numeros:[]});
 
+ // Ajustes y catálogo siguen el mismo recorrido Flow -> cerebro -> PostgreSQL.
+ const settingsResponse=await fetch('http://127.0.0.1:14371/api/brain/settings',{headers:h});assert.equal(settingsResponse.status,200);const settings=await settingsResponse.json();assert.equal(settings.version,0);
+ const putSettings=await fetch('http://127.0.0.1:14371/api/brain/settings',{method:'PUT',headers:h,body:JSON.stringify({rules:{...settings.defaults,newsletter:'Regla de prueba de newsletter'},version:0})});assert.equal(putSettings.status,200);const savedSettings=await putSettings.json();assert.equal(savedSettings.value.rules.newsletter,'Regla de prueba de newsletter');
+ const conflict=await fetch('http://127.0.0.1:14371/api/brain/settings',{method:'PUT',headers:h,body:JSON.stringify({rules:settings.defaults,version:0})});assert.equal(conflict.status,409);
+ const payload={roots:[{path:'/test',ok:true}],projects:[{id:'a'.repeat(24),name:'Proyecto de prueba',path:'/test/proyecto',root:'/test',stage:'activo',summary:'Solo una prueba documentada',evidence:['README.md']}]};
+ const sync=await brain('/api/brain/catalog/sync','POST',payload);assert.equal(sync.status,200);assert.equal(sync.value.count,1);
+ const cat=await (await fetch('http://127.0.0.1:14371/api/brain/catalog',{headers:h})).json();assert.equal(cat.value.projects[0].name,'Proyecto de prueba');
+ const disabled=await fetch('http://127.0.0.1:14371/api/brain/catalog/'+payload.projects[0].id,{method:'PATCH',headers:h,body:JSON.stringify({version:cat.version,editorialEnabled:false})});assert.equal(disabled.status,200);assert.equal((await disabled.json()).value.projects[0].editorialEnabled,false);
+ process.env.DATABASE_URL=url.href;
+ const {editorialSettingsContext}=await import('../brain/settings.mjs');
+ const context=await editorialSettingsContext([{role:'user',content:'Proyecto de prueba'}]);assert.ok(context.includes('Regla de prueba de newsletter'));assert.ok(context.includes('"excluded":["Proyecto de prueba"]'));assert.ok(!context.includes('Solo una prueba documentada'));
+ await (await import('../brain/runtime.mjs')).closeBrainDatabase();
  const edit=await fetch('http://127.0.0.1:14371/api/mivoz/reglas',{method:'PUT',headers:h,body:JSON.stringify({reglas:'voz central editada'})});assert.equal(edit.status,200);
  assert.equal((await brain('/api/brain/documents/mi-voz.json')).value.value.reglas,'voz central editada');
  const stale=(await brain('/api/brain/documents/mi-voz.json')).value;

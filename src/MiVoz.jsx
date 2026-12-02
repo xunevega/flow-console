@@ -1,3 +1,4 @@
+import BrainSettings from "./BrainSettings.jsx";
 import { useEffect, useState } from "react";
 
 // Preferencias editoriales independientes.
@@ -55,6 +56,7 @@ export default function MiVoz({ api }) {
           Lo de aquí entra en todo lo que escribe Flow: artículos, publicaciones y versiones para cada red.
           Cuando corriges un borrador antes de publicarlo, Flow saca la lección solo y la apunta abajo.
         </p>
+        <BrainSettings api={api} />
         {mensaje.texto && <div className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
         {!voz && !mensaje.error && <p className="est-vacio">Cargando…</p>}
 

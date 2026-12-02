@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {isBrain,isExecutor,documents,operational,database,writeDocument,recentEvents,saveEvent,remote,identity,brainScope,readVersionedDocument} from './runtime.mjs';
 const safeEqual=(a,b)=>!!a&&Buffer.byteLength(a)===Buffer.byteLength(b)&&crypto.timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const prefixes=['/api/visibilidad','/api/distribucion','/api/mivoz','/api/avisos-flow','/api/generator','/api/rag','/api/calendar/signals'];
+const prefixes=['/api/brain/settings','/api/brain/catalog','/api/visibilidad','/api/distribucion','/api/mivoz','/api/avisos-flow','/api/generator','/api/rag','/api/calendar/signals'];
 export function editorialRequest(req) {
  const p=req.path;
  if(p==='/api/visibilidad/imagenes'||/^\/api\/visibilidad\/borradores\/[^/]+\/(publicar|medios|enlaces)(\/|$)/.test(p))return false;
@@ -74,7 +74,8 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
   }
   if(isExecutor()&&editorialRequest(req)){
    const robot=req.path==='/api/mivoz/robot'&&safeEqual(process.env.ESTADISTICAS_ROBOT_TOKEN||'',String(req.headers['x-robot-token']||''));
-   if(!bridgeAuthorized(req)&&!robot){let allowed=false;requireAuth(req,res,()=>{allowed=true;});if(!allowed)return;}
+   const catalogSync=req.path==='/api/brain/catalog/sync'&&req.method==='POST'&&safeEqual(process.env.FLOW_CATALOG_SYNC_TOKEN||'',String(req.headers.authorization||'').replace(/^Bearer\s+/i,''));
+   if(!bridgeAuthorized(req)&&!robot&&!catalogSync){let allowed=false;requireAuth(req,res,()=>{allowed=true;});if(!allowed)return;}
    try{const value=await remote(req.path==='/api/mivoz/robot'?'/api/mivoz/ejemplos':req.originalUrl,{method:req.method,...(['GET','HEAD'].includes(req.method)?{}:{body:req.body||{}})});if(req.path==='/api/generator'&&req.method==='POST'&&Array.isArray(value.variantes))return res.json({...value,source:'flow-brain',editorial_brain:{...(value.editorial_brain||{}),configured:true,live:true,applied:true,wroteText:true,source:'flow-brain'}});return res.json(value);}
    catch(e){return res.status(e.status||503).json({error:`Cerebro: ${e.message}`,brainUnavailable:true});}
   }

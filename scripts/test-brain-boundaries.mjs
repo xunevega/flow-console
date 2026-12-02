@@ -17,6 +17,10 @@ const server=flow.listen(0,'127.0.0.1');await new Promise(r=>server.once('listen
 try{
  assert.equal((await fetch(base+'/api/visibilidad')).status,401);
  assert.equal((await fetch(base+'/api/visibilidad',{headers:{cookie:'session=yes'}})).status,200);
+ process.env.FLOW_CATALOG_SYNC_TOKEN='catalog-only';
+ assert.equal((await fetch(base+'/api/brain/catalog/sync',{method:'POST',headers:{authorization:'Bearer catalog-only','content-type':'application/json'},body:'{}'})).status,200);
+ assert.equal((await fetch(base+'/api/brain/settings',{headers:{authorization:'Bearer catalog-only'}})).status,401);
+ assert.equal((await fetch(base+'/api/brain/catalog/sync',{method:'POST',headers:{authorization:'Bearer wrong','content-type':'application/json'},body:'{}'})).status,401);
  assert.equal(editorialRequest({path:'/api/visibilidad/borradores/a/publicar',method:'POST'}),false);
  assert.equal(editorialRequest({path:'/api/calendar/tasks',method:'POST'}),false);
  assert.equal(editorialRequest({path:'/api/visibilidad/plan-semanal',method:'POST'}),true);
