@@ -4,6 +4,22 @@ import remarkGfm from 'remark-gfm';
 import './notes.css';
 const titleOf = note => note.title || note.body?.split('\n').find(line=>line.trim())?.replace(/^#+\s*/, '').slice(0,100) || 'Sin título';
 const blank = notebook => ({title:'',body:'',notebook,tags:[],images:[],pinned:false});
+function NoteImages({images,busy,onRemove}) {
+  const [opened,setOpened]=useState(null);
+  const dialog=useRef(null);
+  useEffect(()=>{if(opened!==null&&dialog.current&&!dialog.current.open)dialog.current.showModal();},[opened]);
+  const image=opened===null?null:images[opened];
+  return <section className="notes-image-gallery" aria-label="Imágenes adjuntas">
+    <header><h3>Imágenes adjuntas <span>{images.length}</span></h3><small>Pulsa una imagen para verla completa</small></header>
+    <div className="notes-image-grid">{images.map((item,index)=><figure key={item.id}>
+      <button type="button" className="notes-image-open" aria-label={`Ampliar imagen ${index+1}`} onClick={()=>setOpened(index)}><img src={item.url} alt={`Imagen adjunta ${index+1}`} loading="lazy"/><span>Ampliar ↗</span></button>
+      <figcaption><span>Imagen {index+1}</span><button type="button" disabled={busy} aria-label={`Quitar imagen ${index+1}`} onClick={()=>onRemove(item.id)}>Quitar</button></figcaption>
+    </figure>)}</div>
+    <dialog ref={dialog} className="notes-image-viewer" aria-label="Imagen ampliada" onClose={()=>setOpened(null)} onClick={e=>{if(e.target===e.currentTarget)dialog.current.close();}} onKeyDown={e=>{if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();setOpened(current=>(current+(e.key==='ArrowRight'?1:-1)+images.length)%images.length);}}}>
+      {image&&<><header><span>Imagen {opened+1} de {images.length}</span><button type="button" aria-label="Cerrar imagen ampliada" onClick={()=>dialog.current.close()}>Cerrar ×</button></header><div className="notes-image-full"><img src={image.url} alt={`Imagen adjunta ${opened+1} ampliada`}/></div><footer><button type="button" disabled={images.length<2} onClick={()=>setOpened(current=>(current-1+images.length)%images.length)}>← Anterior</button><a href={image.url} target="_blank" rel="noreferrer">Abrir original ↗</a><button type="button" disabled={images.length<2} onClick={()=>setOpened(current=>(current+1)%images.length)}>Siguiente →</button></footer></>}
+    </dialog>
+  </section>;
+}
 export default function NotesWorkspace({api}) {
   const [notes,setNotes]=useState([]),[selected,setSelected]=useState(''),[draft,setDraft]=useState(null);
   const [filter,setFilter]=useState('all'),[query,setQuery]=useState(''),[sort,setSort]=useState('updated');
@@ -42,8 +58,9 @@ export default function NotesWorkspace({api}) {
       <input className="notes-title" aria-label="Título de la nota" disabled={busy} placeholder="Sin título" maxLength={200} value={draft.title||''} onChange={e=>change({title:e.target.value})}/>
       <div className="notes-metadata"><label>Cuaderno<input list="flow-notebooks" disabled={busy} value={draft.notebook||'General'} maxLength={100} onChange={e=>change({notebook:e.target.value})}/><datalist id="flow-notebooks">{notebooks.map(n=><option key={n} value={n}/>)}</datalist></label><label>Etiquetas<input placeholder="ideas, trabajo, referencias" disabled={busy} value={draft.tags.join(',')} onChange={e=>change({tags:e.target.value.split(',')})}/></label></div>
       <div className="notes-formatbar"><div>{[['Negrita','B','**','**'],['Cursiva','I','*','*'],['Título','H2','\n## ',''],['Lista','≡','\n- ',''],['Lista de tareas','☑','\n- [ ] ',''],['Cita','❝','\n> ',''],['Enlace','↗','[','](https://)'],['Código','</>','`','`']].map(([label,text,before,after])=><button key={label} title={label} aria-label={label} disabled={mode==='preview'||busy} onClick={()=>format(before,after)}>{text}</button>)}<label className="notes-upload"><input type="file" accept="image/jpeg,image/png,image/webp,image/gif" disabled={busy||(draft.images?.length||0)>=8} onChange={upload}/>＋ Imagen</label></div><div role="group" aria-label="Vista del editor">{[['edit','Editar'],['split','Dividida'],['preview','Leer']].map(([key,text])=><button key={key} aria-pressed={mode===key} className={mode===key?'active':''} onClick={()=>setMode(key)}>{text}</button>)}</div></div>
-      <div className={'notes-writing notes-mode-'+mode}>{mode!=='preview'&&<textarea ref={editor} aria-label="Contenido de la nota" disabled={busy} spellCheck placeholder="Escribe aquí. Puedes usar Markdown, listas y casillas de tareas…" maxLength={100000} value={draft.body} onChange={e=>change({body:e.target.value})}/ >}{mode!=='edit'&&<article className="notes-preview" aria-label="Vista previa"><Markdown remarkPlugins={[remarkGfm]}>{draft.body||'*La vista previa de tu nota aparecerá aquí.*'}</Markdown></article>}</div>
-      {!!draft.images?.length&&<div className="notes-attachments">{draft.images.map(image=><figure key={image.id}><a href={image.url} target="_blank" rel="noreferrer"><img src={image.url} alt="Imagen adjunta a la nota"/></a><button aria-label="Quitar imagen" disabled={busy} onClick={()=>change({images:draft.images.filter(i=>i.id!==image.id)})}>×</button></figure>)}</div>}
+      <div className={'notes-writing notes-mode-'+mode+(draft.images?.length?' notes-with-images':'')}>{mode!=='preview'&&<textarea ref={editor} aria-label="Contenido de la nota" disabled={busy} spellCheck placeholder="Escribe aquí. Puedes usar Markdown, listas y casillas de tareas…" maxLength={100000} value={draft.body} onChange={e=>change({body:e.target.value})}/ >}{mode!=='edit'&&<article className="notes-preview" aria-label="Vista previa"><Markdown remarkPlugins={[remarkGfm]}>{draft.body||'*La vista previa de tu nota aparecerá aquí.*'}</Markdown></article>}</div>
+      {!!draft.images?.length&&<NoteImages key={selected||'new'} images={draft.images} busy={busy} onRemove={id=>change({images:draft.images.filter(i=>i.id!==id)})}/>}
+
       <footer className="notes-detail-footer"><span>{draft.body.trim()?draft.body.trim().split(/\s+/).length:0} palabras · {draft.body.length.toLocaleString('es-ES')} caracteres</span><span>Markdown · ⌘/Ctrl + S para guardar</span></footer>
     </>:<div className="notes-welcome"><span>▤</span><h2>Tus ideas, en su sitio</h2><p>Elige una nota o empieza una nueva.<br/>Organízalas en cuadernos y encuentra cada idea por sus etiquetas.</p><button className="notes-primary" onClick={()=>create()}>Crear una nota</button></div>}</section>
   </main>;
