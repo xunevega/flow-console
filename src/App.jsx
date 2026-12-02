@@ -1,3 +1,5 @@
+import CalendarTimeGrid from "./CalendarTimeGrid.jsx";
+import {clock as calendarClock,duration as calendarDuration} from "./calendar-layout.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import Estadisticas from "./Estadisticas.jsx";
@@ -2471,6 +2473,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkflow, onOpenInstagram, onOpenInbox, onOpenForumNotice, onOpenPublicationTarget, onOpenStats }) {
   const today = useMemo(() => new Date(), []);
   const dayPanelRef = useRef(null);
+  const dayDetailsRef=useRef(null);
+  const [calendarView,setCalendarView]=useState("week");
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(today);
   const [notices, setNotices] = useState([]);
@@ -2486,6 +2490,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     notes: "",
     dueDate: dateKey(today),
     time: DEFAULT_TASK_TIME,
+    durationMinutes:60,
     status: "pending_confirmation",
     project: GENERIC_TASK_PROJECT,
     repeat: "none",
@@ -2617,7 +2622,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     const postEvents = posts
       .filter((post) => post.scheduledAt || post.createdAt || post.publishedAt)
       .flatMap((post) => {
-        const scheduled = post.action === "schedule";
+        const scheduled = !post.publishedAt && !["published","published_by_user_confirmation"].includes(post.status) && (post.action === "schedule" || post.status === "scheduled");
         const pendingPublication = post.action === "review" || post.status === "pending_publication";
         const awaitingConfirmation = isPublicationAwaitingConfirmation(post.status);
         const targetName = post.target?.name || "Publicación";
@@ -2783,9 +2788,10 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
         notes: editingTask.notes || "",
         dueDate: editingTask.dueDate || selectedKey,
         time: editingTask.time || DEFAULT_TASK_TIME,
+        durationMinutes:calendarDuration(editingTask.durationMinutes),
         status: editingTask.status || "pending",
         project: editingTask.project === "Tarea" ? GENERIC_TASK_PROJECT : editingTask.project || "",
-        repeat: recurrence.type || "weekly",
+        repeat: recurrence.type || "none",
         repeatCount: recurrence.count || editingSeriesTasks.length || DEFAULT_REPEAT_COUNT,
         repeatUntil: recurrence.until || "",
         repeatWeekdays: recurrence.weekdays || [],
@@ -2799,6 +2805,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   useEffect(() => {
     if (!scrollToDay) return;
     const target = dayPanelRef.current;
+    if(dayDetailsRef.current)dayDetailsRef.current.open=true;
     window.setTimeout(() => {
       target?.scrollIntoView({ behavior: "smooth", block: "start" });
       setScrollToDay(false);
@@ -2806,13 +2813,21 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   }, [scrollToDay, selectedEvents.length, selectedKey]);
 
   function moveMonth(amount) {
-    setCursor((current) => new Date(current.getFullYear(), current.getMonth() + amount, 1));
+    if(calendarView==='month'){setCursor(current=>new Date(current.getFullYear(),current.getMonth()+amount,1));return;}
+    const next=new Date(selectedDate);next.setDate(next.getDate()+amount*(calendarView==='week'?7:1));setSelectedDate(next);setCursor(new Date(next.getFullYear(),next.getMonth(),1));
+  }
+  function createAt(day,time){selectDay(day);resetTaskDraft(day);setTaskDraft(current=>({...current,time}));setTaskEditorMode('new');}
+  async function moveCalendarTask(task,dueDate,time,durationMinutes){
+    setSavingTask(true);setError('');
+    try{const r=await api(`/calendar/tasks/${encodeURIComponent(task.id)}`,{method:'PATCH',body:JSON.stringify({...task,dueDate,time,durationMinutes})});setTasks(current=>current.map(t=>t.id===task.id?r.task:t));setSelectedDate(new Date(dueDate+'T12:00:00'));setCursor(new Date(dueDate+'T12:00:00'));if(task.publicationPostId)await load();}
+    catch(e){setError(e.message);}finally{setSavingTask(false);}
   }
 
   function selectDay(day) {
     setSelectedDate(day);
+    if(calendarView!=="month")setCursor(new Date(day.getFullYear(),day.getMonth(),1));
     setSelectedTaskId("");
-    setScrollToDay(true);
+    setScrollToDay(calendarView==="month");
     if (taskEditorMode === "edit") setTaskEditorMode("");
   }
 
@@ -2823,6 +2838,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
       notes: "",
       dueDate: dateKey(day),
       time: DEFAULT_TASK_TIME,
+      durationMinutes:60,
       status: "pending_confirmation",
       project: GENERIC_TASK_PROJECT,
       repeat: "none",
@@ -3068,18 +3084,18 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   ].sort((left, right) => new Date(left.date) - new Date(right.date));
 
   return (
-    <main className="calendar-workspace dashboard-calendar-workspace">
+    <main className="calendar-workspace dashboard-calendar-workspace flow-planner">
       <section className="dashboard-calendar-shell">
         <header className="dashboard-calendar-header">
           <div className="dashboard-calendar-title">
             <div className="dashboard-calendar-title-row">
-              <button type="button" className="calendar-nav-icon" aria-label="Mes anterior" onClick={() => moveMonth(-1)}>‹</button>
-              <button type="button" className="calendar-nav-icon" aria-label="Mes siguiente" onClick={() => moveMonth(1)}>›</button>
-              <h2>{MONTHS[cursor.getMonth()]} de {cursor.getFullYear()}</h2>
+              <button type="button" className="calendar-nav-icon" aria-label={calendarView==="month"?"Mes anterior":calendarView==="week"?"Semana anterior":"Día anterior"} onClick={() => moveMonth(-1)}>‹</button>
+              <button type="button" className="calendar-nav-icon" aria-label={calendarView==="month"?"Mes siguiente":calendarView==="week"?"Semana siguiente":"Día siguiente"} onClick={() => moveMonth(1)}>›</button>
+              <h2>{calendarView==="day"?selectedDate.toLocaleDateString("es-ES",{day:"numeric",month:"long",year:"numeric"}):`${MONTHS[cursor.getMonth()]} de ${cursor.getFullYear()}`}</h2>
             </div>
             <span className="eyebrow">Calendario</span>
           </div>
-          <div className="dashboard-calendar-actions">
+          <div className="dashboard-calendar-actions"><Button kind="primary" onClick={()=>openNewTask('none')}>+ Crear</Button><select aria-label="Vista del calendario" value={calendarView} onChange={e=>setCalendarView(e.target.value)}><option value="day">Día</option><option value="week">Semana</option><option value="month">Mes</option></select>
             <Button onClick={() => {
               setCursor(new Date(today.getFullYear(), today.getMonth(), 1));
               setSelectedDate(today);
@@ -3090,7 +3106,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
         {error && <div className="notice error">{error}</div>}
         {info && <div className="notice success">{info}</div>}
 
-        <div className="calendar-dashboard-layout">
+        <div className={`calendar-dashboard-layout ${calendarView!=="month"?"flow-planner-layout":"flow-month-layout"}`}>
           <section className="dashboard-month panel">
             <div className="dashboard-month-head">
               <strong>{MONTHS[cursor.getMonth()]}</strong>
@@ -3106,6 +3122,17 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 const actionCount = dayEvents.length + dayTasks.length;
                 const currentMonth = cell.getMonth() === cursor.getMonth();
                 const holiday = ASTURIAS_HOLIDAYS[dateKey(cell)];
+                if(calendarView==='month'){
+                  const entries=[...dayTasks.filter(t=>t.status!=='ignored').map(task=>({id:'task:'+task.id,title:task.title,time:task.time,kind:task.publicationPostId?'publication':'task',action:()=>setSelectedTaskId(task.id)})),...dayEvents.filter(e=>!e.postId||!dayTasks.some(t=>t.status!=='ignored'&&t.publicationPostId===e.postId)).map(event=>({id:event.id,title:event.title,time:/^\d{4}-\d{2}-\d{2}$/.test(event.date)?'':new Date(event.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}),kind:event.id.startsWith('brain:')?'idea':event.postId?'publication':'notice',action:event.action}))];
+                  const openDay=()=>{setSelectedDate(cell);setCursor(new Date(cell.getFullYear(),cell.getMonth(),1));setCalendarView('day');setSelectedTaskId('');};
+                  return <div key={dateKey(cell)} className={`flow-month-tile ${currentMonth?'':'outside'} ${holiday||cell.getDay()===0||cell.getDay()===6?'is-holiday':''} ${sameDate(cell,today)?'is-today':''}`}>
+                    <button type="button" className="flow-month-date" aria-label={`Ver el día ${cell.toLocaleDateString('es-ES',{day:'numeric',month:'long'})}`} onClick={openDay}>{cell.getDate()}</button>
+                    <button type="button" className="flow-month-add" aria-label={`Crear tarea el ${cell.toLocaleDateString('es-ES',{day:'numeric',month:'long'})}`} onClick={()=>createAt(cell,DEFAULT_TASK_TIME)}>+</button>
+                    {holiday&&<span className="flow-month-holiday" title={holiday}>{holiday}</span>}
+                    {entries.slice(0,3).map(entry=><button type="button" key={entry.id} className={`flow-month-event group-${entry.kind}`} onClick={()=>{setSelectedDate(cell);entry.action?.();}} title={entry.title}>{entry.time&&<time>{entry.time} </time>}{entry.title}</button>)}
+                    {entries.length>3&&<button type="button" className="flow-month-more" onClick={openDay}>+{entries.length-3} más</button>}
+                  </div>;
+                }
                 return (
                   <button
                     key={dateKey(cell)}
@@ -3123,6 +3150,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
             </div>
           </section>
 
+          {calendarView!=="month"&&<CalendarTimeGrid date={selectedDate} mode={calendarView} tasks={tasks} events={visibleRealEvents.filter(e=>!e.postId||!tasks.some(t=>t.status!=="ignored"&&t.publicationPostId===e.postId))} holidays={ASTURIAS_HOLIDAYS} onCreate={createAt} onEdit={task=>setSelectedTaskId(task.id)} onMove={moveCalendarTask} onEvent={event=>event.action?.()} onSelect={day=>{setSelectedDate(day);}} saving={savingTask}/>}
+          <details className="flow-day-details" ref={dayDetailsRef} hidden={calendarView==="month"}><summary>Agenda y acciones · {selectedTitle}</summary>
           <aside className="dashboard-events panel" ref={dayPanelRef}>
             <header>
               <div>
@@ -3150,7 +3179,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                       </time>
                       <div>
                         <strong>{task.title}</strong>
-                        <p>{task.time || "12:00"} · {taskStatusLabel(task.status)}{task.project ? ` · ${task.project}` : ""}</p>
+                        <p>{task.time ? `${task.time}–${calendarClock((Number(task.time.slice(0,2))*60+Number(task.time.slice(3))+calendarDuration(task.durationMinutes))%1440)}` : "Sin hora"} · {taskStatusLabel(task.status)}{task.project ? ` · ${task.project}` : ""}</p>
                         {task.notes && <p className="dashboard-task-hint">Pista: {task.notes}</p>}
                         {publicationTarget && (
                           <p className="dashboard-task-help">
@@ -3182,7 +3211,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                     </time>
                     <div>
 	                      <strong>{event.title}</strong>
-	                      <p>{new Date(event.date).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })} · {event.kind}</p>
+	                      <p>{/^\d{4}-\d{2}-\d{2}$/.test(event.date)||event.kind==="Propuesta editorial"?"Sin hora":new Date(event.date).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })} · {event.kind}</p>
 	                      {event.groupCount > 1 && <p className="dashboard-task-hint">Seguimiento: {event.groupCount} avisos agrupados del mismo tema.</p>}
 	                      {event.source === "editorial-brain" && (
                         <div className="dashboard-brain-advice">
@@ -3248,6 +3277,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
               })}
             </div>
           </aside>
+          </details>
         </div>
       </section>
 
@@ -3258,7 +3288,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
             setTaskEditorMode("");
           }
         }}>
-          <section className="calendar-task-modal">
+          <section className="calendar-task-modal" role="dialog" aria-modal="true" aria-label={editingTask?"Editar tarea":"Crear tarea"} onKeyDown={e=>{if(e.key==="Escape"){resetTaskDraft();setTaskEditorMode("");}}}>
             <header>
               <button type="button" className="icon-button" aria-label="Mover">≡</button>
               <button type="button" className="icon-button" onClick={() => {
@@ -3269,6 +3299,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
             <form onSubmit={saveTask}>
               <input
                 className="task-title-input"
+                autoFocus
+                aria-label="Título de la tarea"
                 type="text"
                 value={taskDraft.title}
                 onChange={(event) => setTaskDraft((current) => ({ ...current, title: event.target.value }))}
@@ -3285,9 +3317,10 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 </label>
                 <label>
                   Hora
-                  <input type="time" value={taskDraft.time} onChange={(event) => setTaskDraft((current) => ({ ...current, time: event.target.value }))} />
+                  <input type="time" value={taskDraft.time} onChange={(event) => setTaskDraft((current) => ({ ...current, time: event.target.value }))} /><small>Fin: {calendarClock((Number((taskDraft.time||"00:00").slice(0,2))*60+Number((taskDraft.time||"00:00").slice(3))+calendarDuration(taskDraft.durationMinutes))%1440)}</small>
                 </label>
               </div>
+              <label>Duración (minutos)<input type="number" min="5" max="720" step="5" value={taskDraft.durationMinutes} onChange={e=>setTaskDraft(current=>({...current,durationMinutes:e.target.value}))}/><small>La hora indica el inicio; la duración reserva el bloque de tiempo.</small></label>
               {taskDraft.repeat !== "none" && !editingTask && (
                 <>
                   <label>

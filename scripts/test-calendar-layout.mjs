@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {viewDays,dayKey,arrange,dayEntries} from '../src/calendar-layout.mjs';
+import {calendarInstant} from '../calendar-time.mjs';
+assert.deepEqual(viewDays(new Date('2026-12-02T12:00:00'),'week').map(dayKey),['2026-11-30','2026-12-01','2026-12-02','2026-12-03','2026-12-04','2026-12-05','2026-12-06']);
+const entries=arrange([{id:'a',start:540,end:600},{id:'b',start:570,end:660},{id:'c',start:630,end:720},{id:'d',start:720,end:750}]);
+assert.equal(entries.find(e=>e.id==='c').lane,0);assert.equal(entries.find(e=>e.id==='b').lanes,2);assert.equal(entries.find(e=>e.id==='d').lanes,1);
+const night={id:'night',day:'2026-12-02',start:1410,duration:90};assert.equal(dayEntries([night],new Date('2026-12-03T12:00:00'))[0].end,60);assert.equal(dayEntries([night],new Date('2026-12-02T12:00:00'))[0].continues,true);
+assert.equal(dayEntries([{day:'invalid',start:NaN}],new Date('2026-12-02T12:00:00')).length,0);
+assert.equal(calendarInstant('2026-12-05','10:00'),'2026-12-05T09:00:00.000Z');assert.equal(calendarInstant('2026-07-05','10:00'),'2026-07-05T08:00:00.000Z');
+assert.throws(()=>calendarInstant('2026-03-29','02:30'));assert.throws(()=>calendarInstant('2026-12-05','25:00'));
+console.log('PASS: week boundaries, overlapping blocks, overnight durations, Madrid winter/summer and missing DST hour.');

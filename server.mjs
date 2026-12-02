@@ -1,3 +1,4 @@
+import {calendarInstant} from "./calendar-time.mjs";
 import crypto from "node:crypto";
 import {boundedMessages} from "./brain/context.mjs";
 import {finishCutover} from "./brain/cutover.mjs";
@@ -2742,7 +2743,7 @@ async function writeCalendarTasks(tasks) {
     const temporaryFile = `${calendarTasksFile}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(temporaryFile, JSON.stringify({ tasks }, null, 2), { mode: 0o600 });
     await fs.rename(temporaryFile, calendarTasksFile);
-    if(isExecutor())await enqueueFeedback(dataDirectory,{id:crypto.randomUUID(),kind:'calendar_state',tasks:tasks.map(t=>({id:t.id,title:t.title,dueDate:t.dueDate,time:t.time,status:t.status,done:t.done,project:t.project})).slice(0,100)});
+    if(isExecutor())await enqueueFeedback(dataDirectory,{id:crypto.randomUUID(),kind:'calendar_state',tasks:tasks.map(t=>({id:t.id,title:t.title,dueDate:t.dueDate,time:t.time,durationMinutes:t.durationMinutes,status:t.status,done:t.done,project:t.project})).slice(0,100)});
   });
 }
 
@@ -3047,12 +3048,14 @@ function cleanCalendarTask(value, current = {}) {
   const title = String(value?.title ?? current.title ?? "").trim().slice(0, 180);
   if (!title) throw new Error("La tarea necesita título");
   const time = String(value?.time ?? current.time ?? "").trim().slice(0, 5);
+  if(time)calendarInstant(dueDate,time);
   return {
     id: current.id || crypto.randomUUID(),
     title,
     notes: String(value?.notes ?? current.notes ?? "").trim().slice(0, 1400),
     dueDate,
-    time: /^\d{2}:\d{2}$/.test(time) ? time : "",
+    time: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : "",
+    durationMinutes: Math.max(5,Math.min(720,Math.round(Number(value?.durationMinutes ?? current.durationMinutes)||60))),
     status,
     project: String(value?.project ?? current.project ?? "").trim().slice(0, 80),
     publicationPostId: String(value?.publicationPostId ?? current.publicationPostId ?? "").trim().slice(0, 80),
@@ -6352,9 +6355,7 @@ app.post("/api/calendar/tasks", requireAuth, async (req, res) => {
     for (const task of createdTasks) {
       const target = targets.find((item) => item.name === task.project || item.id === task.project);
       if (!target || task.project === "Tarea") continue;
-      const scheduledAt = task.time
-        ? new Date(`${task.dueDate}T${task.time}:00`).toISOString()
-        : new Date(`${task.dueDate}T12:00:00`).toISOString();
+      const scheduledAt = calendarInstant(task.dueDate,task.time||"12:00");
       const payload = cleanPublicationPayload({
         action: "schedule",
         caption: task.notes || task.title,
@@ -6395,10 +6396,8 @@ app.patch("/api/calendar/tasks/:id", requireAuth, async (req, res) => {
     if (task.publicationPostId) {
       const posts = await readPublicationPosts();
       const nextPosts = posts.map((post) => {
-        if (post.id !== task.publicationPostId) return post;
-        const scheduledAt = task.time
-          ? new Date(`${task.dueDate}T${task.time}:00`).toISOString()
-          : new Date(`${task.dueDate}T12:00:00`).toISOString();
+        if (post.id !== task.publicationPostId || post.publishedAt || ["published","published_by_user_confirmation"].includes(post.status)) return post;
+        const scheduledAt = calendarInstant(task.dueDate,task.time||"12:00");
         return {
           ...post,
           caption: task.notes || post.caption,
@@ -6450,6 +6449,7 @@ app.patch("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
         notes: cleaned.notes,
         dueDate: shiftedDate,
         time: cleaned.time,
+        durationMinutes:cleaned.durationMinutes,
         status: cleaned.status,
         project: cleaned.project,
         recurrence,
@@ -6661,7 +6661,7 @@ app.post("/api/calendar/signals/proponer", requireAuth, async (req,res)=>{
   try{
     const hoy=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date());
     const [tasks,posts,targets,vis,signals]=await Promise.all([readCalendarTasks(),readPublicationPosts(),readPublicationTargets(),readDocument('visibilidad.json'),readCalendarSignals()]);
-    const r=await openaiChat({model:openaiTextModel,json:true,maxTokens:4000,messages:[{role:'system',content:'Propón hasta cinco acciones editoriales para los próximos siete días. No programes ni publiques: solo propuestas pendientes de revisión. Prioriza LinkedIn como descubrimiento y newsletter como continuidad, sin forzar un descargable ni un proyecto único. Respeta las tareas ya acordadas y las propuestas existentes. Usa únicamente hechos de las fichas y materiales recibidos; indica qué falta preparar. Cada acción debe incluir texto listo para revisar o brief concreto, motivo y fecha sugerida, sin inventar resultados o mejores horas. '+OPCIONES_EDITORIALES+' Devuelve JSON {acciones:[{titulo,fecha:"YYYY-MM-DD",destino:"id permitido",que,porque,texto}]}.'},{role:'user',content:JSON.stringify({hoy,enfoque:String(req.body?.enfoque||'').slice(0,1200),tareas:tasks.slice(0,60).map(t=>({id:t.id,title:String(t.title||'').slice(0,180),dueDate:t.dueDate,time:t.time,done:t.done,status:t.status,notes:String(t.notes||'').slice(0,600)})),publicado:posts.slice(0,25).map(p=>({id:p.id,caption:String(p.caption||'').slice(0,1200),status:p.status,publishedAt:p.publishedAt,targetId:p.targetId||p.target?.id,url:p.publicUrl})),destinos:[...targets.map(t=>({id:t.id,name:t.name})),{id:'newsletter',name:'Newsletter semanal'}],fichas:vis.fichas,planNewsletter:vis.planSemanal?{tema:vis.planSemanal.tema,promesa:vis.planSemanal.promesa,newsletter:{asunto:vis.planSemanal.newsletter?.asunto,tipo:vis.planSemanal.newsletter?.tipo}}:null,especiales:(vis.especiales||[]).slice(0,5).map(e=>({titulo:e.titulo,formato:e.formato,publico:e.publico})),propuestasExistentes:Object.values(signals).filter(x=>x.status==='pending').slice(0,15)})}]});
+    const r=await openaiChat({model:openaiTextModel,json:true,maxTokens:4000,messages:[{role:'system',content:'Propón hasta cinco acciones editoriales para los próximos siete días. No programes ni publiques: solo propuestas pendientes de revisión. Prioriza LinkedIn como descubrimiento y newsletter como continuidad, sin forzar un descargable ni un proyecto único. Respeta las tareas ya acordadas y las propuestas existentes. Usa únicamente hechos de las fichas y materiales recibidos; indica qué falta preparar. Cada acción debe incluir texto listo para revisar o brief concreto, motivo y fecha sugerida, sin inventar resultados o mejores horas. '+OPCIONES_EDITORIALES+' Devuelve JSON {acciones:[{titulo,fecha:"YYYY-MM-DD",destino:"id permitido",que,porque,texto}]}.'},{role:'user',content:JSON.stringify({hoy,enfoque:String(req.body?.enfoque||'').slice(0,1200),tareas:tasks.slice(0,60).map(t=>({id:t.id,title:String(t.title||'').slice(0,180),dueDate:t.dueDate,time:t.time,durationMinutes:t.durationMinutes,done:t.done,status:t.status,notes:String(t.notes||'').slice(0,600)})),publicado:posts.slice(0,25).map(p=>({id:p.id,caption:String(p.caption||'').slice(0,1200),status:p.status,publishedAt:p.publishedAt,targetId:p.targetId||p.target?.id,url:p.publicUrl})),destinos:[...targets.map(t=>({id:t.id,name:t.name})),{id:'newsletter',name:'Newsletter semanal'}],fichas:vis.fichas,planNewsletter:vis.planSemanal?{tema:vis.planSemanal.tema,promesa:vis.planSemanal.promesa,newsletter:{asunto:vis.planSemanal.newsletter?.asunto,tipo:vis.planSemanal.newsletter?.tipo}}:null,especiales:(vis.especiales||[]).slice(0,5).map(e=>({titulo:e.titulo,formato:e.formato,publico:e.publico})),propuestasExistentes:Object.values(signals).filter(x=>x.status==='pending').slice(0,15)})}]});
     const value=JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g,''));
     const until=new Date(hoy+'T12:00:00Z');until.setUTCDate(until.getUTCDate()+7);const max=until.toISOString().slice(0,10);
     const incoming=(Array.isArray(value.acciones)?value.acciones:[]).slice(0,5).filter(a=>a.titulo&&/^\d{4}-\d{2}-\d{2}$/.test(a.fecha)&&a.fecha>=hoy&&a.fecha<=max&&(a.destino==='newsletter'||targets.some(t=>t.id===a.destino))).map(a=>({id:'plan:'+crypto.createHash('sha256').update(a.fecha+':'+a.titulo).digest('hex').slice(0,20),date:a.fecha,title:String(a.titulo).slice(0,180),subtitle:String(a.porque||'').slice(0,260),fullText:String(a.texto||a.que||'').slice(0,3000),kind:'Propuesta editorial',actionTarget:a.destino,payload:{what:String(a.que||'').slice(0,2000),why:String(a.porque||'').slice(0,2000),targetId:a.destino},source:'flow-brain'}));
