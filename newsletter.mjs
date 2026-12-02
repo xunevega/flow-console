@@ -166,16 +166,16 @@ export async function escribirNumero({ notas = "", persistir = true } = {}) {
     model: d.openaiTextModel,
     json: true,
     temperature: 0.5,
-    maxTokens: 2200,
+    maxTokens: 5000,
     messages: [
       {
         role: "system",
         content: [
           "Escribes la newsletter de Roberto Díaz (Æternal Flow): un correo personal a gente que se ha apuntado porque le interesa lo que hace. Primera persona, como una carta a alguien que te conoce un poco.",
-          "Estructura libre pero corta (300-600 palabras): lo que ha publicado (con su enlace), lo que el autor cuenta en sus notas, y una idea o tema libre que le ronde, si encaja. Nada de «en esta edición», ni secciones de boletín corporativo, ni pedir que compartan.",
+          "Elige estructura y extensión según el tema, sin cuotas de palabras: una lectura editorial, un ejemplo práctico o un especial cuando esté justificado. Usa lo publicado con su enlace y las notas del autor. No fuerces un descargable ni una guía cada semana. Nada de «en esta edición» ni boletín corporativo. Puede cerrar con una pregunta concreta al lector si encaja.",
           "No inventes nada: ni avances, ni cifras, ni fechas. Si hay poco que contar, que sea corto.",
           "Markdown sencillo (## para algún apartado si hace falta, listas, **negritas**, [enlaces](url)). Sin título #. Termina firmando «Roberto».",
-          "Responde solo JSON: {\"asunto\": \"asunto del correo, máx. 70 caracteres, nada de clickbait\", \"cuerpo\": \"markdown\"}.",
+          "Responde solo JSON con asunto, preencabezado, cuerpo (Markdown completo) y bloques de maquetación. Los bloques conservan TODO el contenido, no son un resumen. Tipos: titulo (titulo), texto (texto), imagen (url, alt, pie), destacado (titulo, texto), columnas (texto, derecha), recomendacion (titulo, texto, url), boton (titulo, url), separador. Usa hasta 20 bloques con una jerarquía clara, acento sobrio y respiración; no anides objetos. Solo usa URLs aportadas. Si propones una imagen no disponible, deja url vacía y explica qué preparar en alt, nunca inventes una imagen. No anuncies recursos no terminados. Cada bloque puede tener color (#315e4d, #426b9b, #8b703d, #75658e o #333333), tamano (14,16,18,20), espacio (12,20,28) y alineacion (left,center,right).",
           voz,
         ].filter(Boolean).join("\n"),
       },
@@ -184,7 +184,10 @@ export async function escribirNumero({ notas = "", persistir = true } = {}) {
   });
   const j = JSON.parse(String(r.text).replace(/^```(?:json)?\s*|\s*```$/g, ""));
   const ahora = new Date().toISOString();
-  const numero = { id: crypto.randomUUID(), asunto: texto(j.asunto, 120), cuerpo: texto(j.cuerpo, 20000), original: texto(j.cuerpo, 20000), estado: "borrador", creado: ahora, actualizado: ahora };
+  const bloques=Array.isArray(j.bloques)&&j.bloques.length?normalizarBloques(j.bloques):null;
+  const cuerpo=texto(bloques?bloquesATexto(bloques):j.cuerpo,20000);
+  if(!texto(j.asunto,120)||!cuerpo.trim())throw new Error("El cerebro no devolvió un correo completo. No se ha guardado un borrador vacío.");
+  const numero = { id: crypto.randomUUID(), asunto: texto(j.asunto, 120),preencabezado:texto(j.preencabezado,180), cuerpo, original:cuerpo,...(bloques?{bloques}:{}), estado: "borrador", creado: ahora, actualizado: ahora };
   if(persistir){v.numeros.unshift(numero);
   v.numeros = v.numeros.slice(0, 60);
   await guardar(v);}
