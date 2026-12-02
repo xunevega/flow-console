@@ -7,7 +7,8 @@ import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
 import MiVoz from "./MiVoz.jsx";
 import Newsletter from "./Newsletter.jsx";
-import { Aviso, ETIQUETA } from "./AvisosFlow.jsx";
+import { Aviso } from "./AvisosFlow.jsx";
+import { ETIQUETA } from "./notice-types.mjs";
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
 const GENERATOR_OPTIONS = {
   intencion: ["Crear", "Analizar", "Publicar", "Planificar", "Aprender"],
@@ -2056,6 +2057,7 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
 }
 
 function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "", initialPublicationMode = false, ir }) {
+  const readerRef=useRef(null);
   const [notices, setNotices] = useState([]);
   const [flowNotices, setFlowNotices] = useState([]);
   const [reviewing, setReviewing] = useState(false);
@@ -2191,6 +2193,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 
   async function selectNotice(notice) {
     setSelectedId(notice.id);
+    if (window.matchMedia("(max-width:760px)").matches) requestAnimationFrame(()=>readerRef.current?.scrollIntoView({block:"start"}));
     if (!notice.read) {
       try {
         await patchNoticeGroup(notice, { read: true });
@@ -2387,7 +2390,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
         </div>
       </section>
 
-      <section className="message-reader">
+      <section className="message-reader" ref={readerRef}>
         {!selected ? (
           <div className="reader-empty">Selecciona un aviso para leerlo.</div>
         ) : selected.flow ? (
@@ -5357,6 +5360,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setMediaLoadFailed(false);
   }, [imageUrl]);
 
+  // El análisis se dispara por cambio de imagen/canal, no por cada tecla del texto.
+  const visionCaption=useRef(caption);
+  useEffect(()=>{visionCaption.current=caption;},[caption]);
   useEffect(() => {
     const video = ["youtube", "tiktok"].includes(selectedTarget.id);
     if (publisherScreen !== "editor" || !imageUrl || video) {
@@ -5370,7 +5376,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       method: "POST",
       body: JSON.stringify({
         imageUrl,
-        caption,
+        caption:visionCaption.current,
         targetId: selectedTarget.id,
         aspect: mediaAspect,
       }),
@@ -7473,6 +7479,7 @@ export default function App() {
   const [selectedId, setSelectedId] = useState(null);
   const [connection, setConnection] = useState("loading");
   const [error, setError] = useState("");
+  const [showConnectionError,setShowConnectionError]=useState(false);
   const [view, setView] = useState("calendar");
   const [, setViewHistory] = useState([]);
   const [inboxRefresh, setInboxRefresh] = useState(0);
@@ -7494,6 +7501,7 @@ export default function App() {
 
   const loadWorkflows = useCallback(async () => {
     setConnection("loading");
+    setShowConnectionError(false);
     setError("");
     try {
       const [result, savedGroups] = await Promise.all([api("/workflows"), api("/groups")]);
@@ -7700,7 +7708,7 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <strong>Flow Console</strong>
-          <span className={connection}>{connection === "live" ? "● LIVE" : connection === "error" ? "● ERROR" : "● SYNC"}</span>
+          <button type="button" className={`connection-status ${connection}`} disabled={!error} aria-label={error ? "Ver error de conexión de automatizaciones" : connection === "live" ? "Automatizaciones conectadas" : "Conectando automatizaciones"} aria-expanded={error ? showConnectionError : undefined} onClick={()=>setShowConnectionError(v=>!v)}>{connection === "live" ? "● LIVE" : connection === "error" ? "● SIN CONEXIÓN" : "● SYNC"}</button>
         </div>
         <nav>
           <button
@@ -7762,7 +7770,7 @@ export default function App() {
           <Button onClick={logout}>SALIR</Button>
         </div>
       </header>
-      {error && <div className="global-error">{error}</div>}
+      {error && showConnectionError && <div role="alert" className="global-error">Automatizaciones: {error}<button type="button" className="button compact" onClick={()=>setShowConnectionError(false)}>Cerrar</button></div>}
       {view === "calendar" ? (
         <Calendar
           workflows={workflows}

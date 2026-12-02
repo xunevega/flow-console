@@ -5,13 +5,19 @@
 ```text
 Flow Console
 ├─ Calendario
-├─ Libreta
-├─ Añadir
-├─ Corregir
-├─ Publicaciones
 ├─ Avisos
+├─ Libreta
+├─ Publicación
+├─ Visibilidad
+├─ Mi voz
 └─ Estadísticas
 ```
+
+La memoria y las recomendaciones pertenecen al servicio `flow-brain`. Las reglas,
+los ejemplos, las correcciones y el catálogo del Mac se revisan en **Mi voz → Cerebro**.
+«Añadir» y «Corregir» son herramientas internas heredadas, no pestañas del menú.
+La newsletter se redacta y maqueta en **Publicación → Newsletter**.
+
 
 ## Calendario
 
@@ -25,18 +31,18 @@ Flow Console
 - Confirmar una publicación pendiente (no borra el post).
 - Crear repeticiones semanales, cada 2 semanas, cada 3 semanas o mensuales.
 - Usar hora local por defecto.
-- Ver contador de acciones por día.
+- Ver títulos en la vista mensual y puntos de actividad en el calendario pequeño.
 - Abrir Publicaciones desde una programación.
 - Abrir Avisos desde una señal.
 - Abrir workflows de n8n desde una tarea.
 
 ### Libreta de notas
 
-- Añadir notas por día.
+- Organizar notas independientes del calendario en cuadernos y etiquetas.
 - Editar notas.
-- Ocultar o desplegar notas.
+- Buscar, marcar favoritas y restaurar notas desde la papelera.
 - Subir fotos en una nota.
-- Ver notas sin descontrolar el tamaño del calendario.
+- Editar Markdown con vista previa y abrir las imágenes en una galería ampliable.
 
 ## Avisos
 
@@ -48,7 +54,7 @@ Flow Console
 - Restaurar avisos.
 - Reintentar acciones cuando esté disponible.
 
-## Añadir
+## Herramienta interna: Añadir
 
 - Enviar material de estilo al cerebro.
 - Pegar texto, ideas o referencias.
@@ -58,7 +64,7 @@ Flow Console
 - Definir tags, temas y estilo.
 - Confirmar ingesta. El cerebro lo guarda; Flow no es el cerebro.
 
-## Corregir
+## Herramienta interna: Corregir
 
 - Revisar el estilo que el cerebro ya tiene.
 - Subir o bajar peso.
@@ -70,7 +76,6 @@ Flow Console
 
 - Preparar contenido para canales.
 - Elegir destino. Si eliges un canal, se crea también la publicación programada.
-- Editar texto de publicación.
 - Editar texto de publicación.
 - Añadir imagen o vídeo.
 - Analizar la imagen con ChatGPT al abrirla. Si falta `OPENAI_API_KEY` o falla, se ve.

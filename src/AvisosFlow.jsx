@@ -1,17 +1,11 @@
+import { ETIQUETA } from "./notice-types.mjs";
 import { useEffect, useState } from "react";
 
 // Avisos que genera Flow por su cuenta (avisos-flow.mjs): conversaciones donde aportar, ideas,
 // borradores esperando, enlaces rotos y el robot. Van encima de los avisos de n8n.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleString("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : "nunca");
-export const ETIQUETA = {
-  conversacion: "Conversación",
-  ideas: "Ideas",
-  borradores: "Borradores",
-  web: "Web",
-  robot: "Robot",
-  suscriptor: "Newsletter",
-};
+
 const PESTANA = { visibilidad: "Abrir VISIBILIDAD", mivoz: "Abrir MI VOZ", stats: "Abrir ESTADÍSTICAS" };
 
 export function Aviso({ a, api, recargar, ir, reader = false }) {

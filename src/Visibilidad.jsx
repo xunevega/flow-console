@@ -33,7 +33,8 @@ function Estado({ ok, si, no }) {
 function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, imagen, recargar }) {
   const [texto, setTexto] = useState(textoVersion);
   const [media, setMedia] = useState(articulo.medios?.[red] || "");
-  useEffect(()=>setMedia(articulo.medios?.[red]||""),[articulo.medios?.[red],red]);
+  const savedMedia=articulo.medios?.[red]||"";
+  useEffect(()=>setMedia(savedMedia),[savedMedia]);
   const [enlace, setEnlace] = useState(articulo.enlaces?.[red] || "");
   const [trabajando,setTrabajando] = useState(false);
   useEffect(()=>setTexto(textoVersion),[textoVersion]);

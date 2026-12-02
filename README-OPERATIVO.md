@@ -9,13 +9,19 @@ No es una pagina de reporting decorativo. Es una mesa de trabajo.
 ```text
 Flow Console
 ├─ Calendario
-├─ Libreta
-├─ Añadir
-├─ Corregir
-├─ Publicaciones
 ├─ Avisos
+├─ Libreta
+├─ Publicación
+├─ Visibilidad
+├─ Mi voz
 └─ Estadísticas
 ```
+
+La memoria y las recomendaciones pertenecen al servicio `flow-brain`. Las reglas,
+los ejemplos, las correcciones y el catálogo del Mac se revisan en **Mi voz → Cerebro**.
+«Añadir» y «Corregir» son herramientas internas heredadas, no pestañas del menú.
+La newsletter se redacta y maqueta en **Publicación → Newsletter**.
+
 
 ## Principio de uso
 
@@ -48,7 +54,7 @@ Calendario es el centro operativo.
 
 Sirve para:
 
-- Ver el mes con contador de acciones por dia.
+- Alternar día, semana y mes; el calendario pequeño indica actividad con un punto.
 - Seleccionar un dia y ver sus acciones.
 - Crear tarea puntual.
 - Crear tarea repetitiva.
@@ -80,7 +86,7 @@ Regla operativa:
 - La tarjeta de una nota debe mostrar solo una parte del texto.
 - El contenido completo se abre al pulsar Ver.
 
-## Añadir
+## Herramienta interna: Añadir
 
 Añadir sirve para meter conocimiento nuevo en la memoria.
 
@@ -97,7 +103,7 @@ Regla operativa:
 - Añadir es para material nuevo.
 - No debe usarse para corregir lo que ya existe.
 
-## Corregir
+## Herramienta interna: Corregir
 
 Corregir sirve para ajustar el estilo que el cerebro ya tiene.
 
