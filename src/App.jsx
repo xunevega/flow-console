@@ -432,6 +432,24 @@ async function formatPublicationImage(dataUrl, aspectId) {
   return canvas.toDataURL("image/jpeg", 0.92);
 }
 
+async function fitInstagramImage(dataUrl) {
+  const image = await loadImageFromDataUrl(dataUrl);
+  const width = image.naturalWidth || image.width;
+  const height = image.naturalHeight || image.height;
+  if (!width || !height) throw new Error("La imagen no tiene dimensiones válidas");
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 1080;
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("No se pudo preparar la imagen para Instagram");
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, 1080, 1080);
+  context.imageSmoothingQuality = "high";
+  const scale = 1080 / Math.max(width, height);
+  const w = width * scale, h = height * scale;
+  context.drawImage(image, (1080 - w) / 2, (1080 - h) / 2, w, h);
+  return canvas.toDataURL("image/jpeg", 0.95);
+}
+
 function trainingUrlNotice(value) {
   const trimmed = String(value || "").trim();
   if (!/^https?:\/\/\S+$/i.test(trimmed)) return "";
@@ -5290,6 +5308,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [feedbackOriginal, setFeedbackOriginal] = useState("");
   const [feedbackNote, setFeedbackNote] = useState("");
   const [imageUrl, setImageUrl] = useState("");
+  const [preparedInstagramUrl, setPreparedInstagramUrl] = useState("");
   const [publicationScheduledAt, setPublicationScheduledAt] = useState("");
   const [publicationLinkUrl, setPublicationLinkUrl] = useState("");
   const [linkedinMode, setLinkedinMode] = useState("post");
@@ -5543,7 +5562,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         type: file.type,
         dataUrl,
       };
-      const uploadDataUrl = videoTarget ? dataUrl : await formatPublicationImage(dataUrl, mediaAspect);
+      const uploadDataUrl = videoTarget ? dataUrl : await formatPublicationImage(dataUrl, selectedTarget.id === "instagram" ? "original" : mediaAspect);
       const result = await api("/publications/media", {
         method: "POST",
         body: JSON.stringify({
@@ -5696,7 +5715,35 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
+  async function changeComposeStep(step) {
+    if (busy || mediaBusy || imageBusy) return;
+    if (step === "review" && selectedTarget.id === "instagram" && imageUrl && imageUrl !== preparedInstagramUrl) {
+      setMediaBusy(true); setError("");
+      try {
+        let source;
+        try { source = (await api("/publications/media/edit-source", { method: "POST", body: JSON.stringify({ imageUrl }) })).dataUrl; }
+        catch (error) { if (!mediaSource?.dataUrl) throw error; source = mediaSource.dataUrl; }
+        const dataUrl = await fitInstagramImage(source);
+        const result = await api("/publications/media", { method: "POST", body: JSON.stringify({ name: "instagram-final.jpg", type: "image/jpeg", dataUrl, targetId: "instagram" }) });
+        setImageUrl(result.url); setPreparedInstagramUrl(result.url);
+        setMediaSource({ name: "instagram-final.jpg", type: "image/jpeg", dataUrl });
+        setMediaAspect("1-1"); setMediaFit("contain");
+        setMessage("Imagen completa preparada para Instagram. Esta revisión muestra el archivo que se enviará, con márgenes donde hacen falta.");
+      } catch (error) { setError(error.message); return; }
+      finally { setMediaBusy(false); }
+    }
+    setComposeStep(step);
+  }
+
   async function submit(action, options = {}) {
+    if (action !== "draft" && selectedTarget.id === "instagram" && caption.length > 2200) {
+      setError("El pie de foto supera los 2200 caracteres de Instagram. Acórtalo antes de enviar; no se recortará automáticamente.");
+      setComposeStep("content"); return;
+    }
+    if (action !== "draft" && selectedTarget.id === "instagram" && imageUrl && imageUrl !== preparedInstagramUrl) {
+      await changeComposeStep("review");
+      return;
+    }
     const busyKey = options.busyKey || action;
     const mediaUrl = imageUrl;
     const scheduledAt = action === "schedule" ? fromDatetimeLocalValue(publicationScheduledAt) : null;
@@ -6143,7 +6190,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           />
         ) : (
           <div ref={flowStepsRef} className="publication-editor-layout publication-flow" data-step={composeStep}>
-            <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} onClick={()=>setComposeStep(id)}>{label}</button>)}</nav>
+            <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(id)}>{label}</button>)}</nav>
             {message&&<div className="publication-flow-feedback notice success" role="status">{message}</div>}{error&&<div className="publication-flow-feedback notice error" role="alert">{error}</div>}
             <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Cerebro · generar o revisar texto</summary>
               <Generator
@@ -6374,7 +6421,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </div>
                 )}
                 {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
-                {selectedTarget.id === "instagram" ? <div className="caption-editor"><p>Instagram admite texto, saltos de línea, emojis y hashtags. Los colores, tamaños y estilos del texto no se publican.</p><textarea className="instagram-caption publication-text-document" value={caption} rows={7} placeholder="Escribe el pie de foto para Instagram…" onChange={event => { setCaption(event.target.value); setCaptionHtml(""); }} /></div> : (
+                {selectedTarget.id === "instagram" ? <div className="caption-editor"><p>Instagram admite texto, saltos de línea, emojis y hashtags. Los colores, tamaños y estilos del texto no se publican.</p><textarea className="instagram-caption publication-text-document" value={caption} maxLength={2200} rows={7} placeholder="Escribe el pie de foto para Instagram…" onChange={event => { setCaption(event.target.value); setCaptionHtml(""); }} /></div> : (
                 <FormattedTextarea
                   className="instagram-caption publication-text-document"
                   compact
@@ -6405,7 +6452,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
-                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml((selectedTarget.id === 'instagram' ? '' : captionHtml) || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} /><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}{selectedTarget.id === "instagram" ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}<button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
                 {preflight?.checks?.length ? (
@@ -6500,7 +6547,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
               </section>
             </div>
-            <footer className="publication-flow-navigation"><button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={reset}>Nueva publicación</button><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" onClick={()=>setComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
+            <footer className="publication-flow-navigation"><button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={reset}>Nueva publicación</button><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
           </div>
         )}
       </section>
