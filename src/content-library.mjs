@@ -22,7 +22,16 @@ export function contentStatus(item) {
   return { id: 'registered', label: 'Registrado' };
 }
 function permalink(value) {
-  try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return ''; return url.origin.toLowerCase() + url.pathname.replace(/\/$/, ''); } catch { return ''; }
+  try {
+    const url = new URL(value);
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return '';
+    // Video/article/thread IDs often live in the query. Only known tracking
+    // parameters may be discarded when identifying an actual publication.
+    for (const key of [...url.searchParams.keys()]) if (/^utm_|^(?:fbclid|gclid|dclid|msclkid)$/i.test(key)) url.searchParams.delete(key);
+    url.searchParams.sort();
+    const route = /^#(?:\/|!\/)/.test(url.hash) ? url.hash : '';
+    return url.origin.toLowerCase() + url.pathname.replace(/\/$/, '') + url.search + route;
+  } catch { return ''; }
 }
 function mediaKind(url, video = false) { return video || /\.(mp4|webm|mov)(?:\?|$)/i.test(url) ? 'video' : url ? 'imagen' : 'texto'; }
 function title(text, fallback) { return String(text || '').split('\n').map(s => s.trim()).find(Boolean)?.replace(/^#{1,6}\s+/, '').slice(0, 130) || fallback; }

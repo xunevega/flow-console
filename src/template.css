@@ -2123,6 +2123,23 @@ body {
 @media(max-width:760px){.app-shell .publication-flow-steps{scroll-margin-top:155px}.app-shell .publication-flow-steps button{padding:10px 6px;font-size:11px}.app-shell .publication-flow-navigation button{padding:10px;font-size:12px}}
 .app-shell .publication-flow{scroll-margin-top:12px}
 .app-shell .publication-flow-steps{top:0}
+.app-shell .instagram-header.publication-editor-header{padding:16px 20px;align-items:center;max-width:1120px;width:100%;margin:0 auto 16px;scroll-margin-top:12px}
+.app-shell .publication-editor-header .eyebrow{display:none}
+.app-shell .publication-editor-header h2{font-size:22px;margin:0}
+.app-shell .publication-editor-header-actions,.app-shell .publication-result-actions{display:flex;gap:10px;flex-wrap:wrap}
+.app-shell .publication-recovery{padding:12px 18px;margin:0 0 16px;border:1px solid #dbe3ee;border-radius:10px;background:#fff}
+.app-shell .publication-recovery>summary{cursor:pointer;font-weight:600}
+.app-shell .publication-flow-steps{gap:8px;padding:8px}
+.app-shell .publication-flow-steps button{padding:10px 12px}
+.app-shell .publication-flow-navigation{padding:12px;gap:8px}
+.app-shell .publication-flow-navigation button{padding:9px 13px}
+.app-shell .publication-action-error{flex-basis:100%;margin:0;padding:10px 12px;background:var(--c-bad-soft,#feecec);color:var(--c-bad,#b42318);border-radius:8px;font-size:13px}
+.app-shell .publication-action-hint{flex-basis:100%;margin:0;color:#7a4c10;font-size:13px}.app-shell .publication-action-hint button{min-height:28px;padding:3px 8px;font-size:12px}
+.app-shell .publication-delivery-result{max-width:1120px;margin:0 auto;padding:32px;scroll-margin-top:16px}
+.app-shell .publication-delivery-result h3{margin:12px 0;font-size:26px}
+.app-shell .publication-delivery-result>p{line-height:1.6;overflow-wrap:anywhere}
+.app-shell .publication-result-actions{margin-top:24px}
+@media(max-width:760px){.app-shell .instagram-header.publication-editor-header{padding:12px;align-items:flex-start;gap:12px;flex-direction:column}.app-shell .publication-editor-header h2{font-size:19px}.app-shell .publication-delivery-result{padding:20px}.app-shell .publication-flow-navigation{padding:8px}.app-shell .publication-flow-steps button{padding:9px 5px}}
 .app-shell .publication-flow-navigation .primary{background:#286bd1;color:#fff;border-color:#286bd1;font-weight:650}
 @media(max-width:760px){.app-shell .publication-flow-steps{top:0}.app-shell .publication-flow-navigation .primary{flex:1 0 100%}}
 

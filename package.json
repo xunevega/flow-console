@@ -17,7 +17,7 @@
     "test:ui": "node scripts/test-template.mjs && node scripts/test-report-data.mjs",
     "test:feedback": "node scripts/test-corrections.mjs && node scripts/test-feedback-integration.mjs",
     "test:visibility": "node scripts/test-radar.mjs && node scripts/test-distribucion.mjs && node scripts/test-distribution-feedback.mjs && node scripts/test-manual-delivery.mjs && node scripts/test-stats-content.mjs",
-    "test:publishing": "node scripts/test-publication-history.mjs && node scripts/test-publisher-fields.mjs && node scripts/test-publication-media.mjs && node scripts/test-newsletter-weekly.mjs && node scripts/test-newsletter-accumulative.mjs && node scripts/test-stats-newsletter.mjs"
+    "test:publishing": "node scripts/test-content-library.mjs && node scripts/test-publication-list.mjs && node scripts/test-publication-history.mjs && node scripts/test-publisher-fields.mjs && node scripts/test-publication-media.mjs && node scripts/test-newsletter-weekly.mjs && node scripts/test-newsletter-accumulative.mjs && node scripts/test-stats-newsletter.mjs"
   },
   "dependencies": {
     "basic-ftp": "^6.0.1",

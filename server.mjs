@@ -4,6 +4,7 @@ import {createKnowledgeService,mountKnowledge} from "./brain/knowledge.mjs";
 import {mountBrainSettings,editorialSettingsContext} from "./brain/settings.mjs";
 import {calendarInstant} from "./calendar-time.mjs";
 import {publicationBodyText} from "./publication-content.mjs";
+import {publicationListItem} from "./publication-list.mjs";
 import crypto from "node:crypto";
 import {boundedMessages} from "./brain/context.mjs";
 import {finishCutover} from "./brain/cutover.mjs";
@@ -223,6 +224,7 @@ app.use((req, res, next) => {
     || /^\/api\/publications\/posts\/[^/]+\/media$/.test(pathName)
     // Un artículo pegado con imágenes dentro (captionHtml) pasa de 2 MB y se perdía con un 413.
     || pathName === "/api/publications/post"
+    || pathName === "/api/publications/preflight"
     || pathName === "/api/instagram/post"
   );
   // El robot del Mac no tiene sesión: entra con su propia clave (se comprueba en estadisticas.mjs).
@@ -3730,10 +3732,16 @@ async function publishWithExternalWorker(payload, endpoint) {
   return result;
 }
 
+const publicationWorkerHealthCache = new Map();
 async function externalWorkerHealth(workerUrl = publicationExternalWorkerUrl) {
   if (!workerUrl) {
     return { ok: false, configured: false, error: "PUBLICATION_EXTERNAL_WORKER_URL no configurado" };
   }
+  const cached = publicationWorkerHealthCache.get(workerUrl);
+  if (cached?.pending) return cached.pending;
+  if (cached?.until > Date.now()) return {...cached.value,cached:true};
+  const pending = (async () => {
+  const checkedAt = new Date().toISOString();
   try {
     const response = await fetch(`${workerUrl}/health`, {
       signal: AbortSignal.timeout(10000),
@@ -3744,11 +3752,17 @@ async function externalWorkerHealth(workerUrl = publicationExternalWorkerUrl) {
       configured: true,
       loggedIn: Boolean(result?.loggedIn),
       service: result?.service || "worker",
+      checkedAt, cached:false,
       error: response.ok ? "" : `worker respondió ${response.status}`,
     };
   } catch (error) {
-    return { ok: false, configured: true, error: error.message };
+    return { ok: false, configured: true, error: error.message, checkedAt, cached:false };
   }
+  })();
+  publicationWorkerHealthCache.set(workerUrl,{pending});
+  const value = await pending;
+  publicationWorkerHealthCache.set(workerUrl,{value,until:Date.now() + (value.ok ? 5000 : 2000)});
+  return value;
 }
 
 function youtubeUploadConfigured() {
@@ -4546,6 +4560,7 @@ async function publishPublicationPayload(payload, source = "flow-console") {
 
 async function rememberPublishedCalendarTask(post) {
   if (!post?.id) return;
+  return withJsonFileLock(calendarTasksFile, async () => {
   const publishedAt = post.publishedAt || post.updatedAt || post.createdAt || new Date().toISOString();
   const date = new Date(publishedAt);
   const tasks = await readCalendarTasks();
@@ -4559,8 +4574,12 @@ async function rememberPublishedCalendarTask(post) {
     project: post.target?.name || "Publicaciones",
   }, { id: taskId, createdAt: post.createdAt || publishedAt });
   const scheduledTaskId = `publication-scheduled-${post.id}`;
+  const current = tasks.find(item => item.id === taskId);
+  const comparable = value => JSON.stringify({...value, updatedAt:undefined});
+  if (current && comparable(current) === comparable(task) && !tasks.some(item => item.id === scheduledTaskId)) return;
   const next = [task, ...tasks.filter((item) => item.id !== taskId && item.id !== scheduledTaskId)].slice(0, 300);
   await writeCalendarTasks(next);
+  });
 }
 
 async function rememberScheduledCalendarTask(post) {
@@ -4584,9 +4603,21 @@ async function syncPublishedCalendarTasks(posts) {
   const publishedPosts = (posts || []).filter((post) =>
     post?.publishedAt || confirmedPublicationStatus(post?.status)
   );
+  let complete = true;
   for (const post of publishedPosts) {
-    await rememberPublishedCalendarTask(post).catch(() => {});
+    try { await rememberPublishedCalendarTask(post); } catch { complete = false; }
   }
+  return complete;
+}
+let publicationCalendarRepair = Promise.resolve(), lastPublicationRepair = {signature:"", at:0};
+const queuedPublicationRepairs = new Set();
+function repairPublicationCalendarInBackground(posts) {
+  const signature = crypto.createHash("sha256").update(JSON.stringify(posts.filter(post => post.publishedAt || confirmedPublicationStatus(post.status)).map(post => [post.id,post.publishedAt,post.updatedAt,post.createdAt,post.target?.name,String(post.caption || "").slice(0,900)]))).digest("hex");
+  if (queuedPublicationRepairs.has(signature) || lastPublicationRepair.signature === signature && Date.now() - lastPublicationRepair.at < 60000) return;
+  queuedPublicationRepairs.add(signature);
+  publicationCalendarRepair = publicationCalendarRepair.catch(() => {}).then(async () => {
+    if (await syncPublishedCalendarTasks(posts)) lastPublicationRepair = {signature,at:Date.now()};
+  }).finally(() => queuedPublicationRepairs.delete(signature)).catch(error => console.error("Reparación de calendario pendiente:",error.message));
 }
 
 function normalizePublicOrigin(value) {
@@ -5823,20 +5854,16 @@ app.get("/api/oauth/pinterest/status", requireAuth, (_, res) => {
 });
 
 app.get("/api/publications/channels/status", requireAuth, async (_, res) => {
-  const worker = await externalWorkerHealth();
-  const instagramWorker = await externalWorkerHealth(instagramN8nWorkerUrl);
-  const linkedinStatus = await linkedin.status();
   const youtube = youtubeOAuthConfig();
-  let youtubeAccessOk = false;
-  let youtubeError = "";
-  if (youtube.clientId && youtube.clientSecret && youtube.refreshToken) {
-    try {
-      await youtubeAccessToken();
-      youtubeAccessOk = true;
-    } catch (error) {
-      youtubeError = error.message;
-    }
-  }
+  const [worker,instagramWorker,linkedinStatus,youtubeHealth] = await Promise.all([
+    externalWorkerHealth(),externalWorkerHealth(instagramN8nWorkerUrl),linkedin.status(),
+    (async () => {
+      if (!youtube.clientId || !youtube.clientSecret || !youtube.refreshToken) return {ok:false,error:""};
+      try { await youtubeAccessToken(); return {ok:true,error:""}; }
+      catch (error) { return {ok:false,error:error.message}; }
+    })(),
+  ]);
+  const youtubeAccessOk = youtubeHealth.ok, youtubeError = youtubeHealth.error;
   const channels = [
     {
       id: "instagram",
@@ -5844,6 +5871,7 @@ app.get("/api/publications/channels/status", requireAuth, async (_, res) => {
       level: n8nConfigured() && instagramWorker.ok ? "active" : "attention",
       label: n8nConfigured() && instagramWorker.ok ? "Navegador disponible" : "Revisar conexión",
       delivery: "n8n · navegador",
+      checkedAt:instagramWorker.checkedAt || null, cached:Boolean(instagramWorker.cached),
       detail: !n8nConfigured() ? "Falta la conexión con n8n." : instagramWorker.ok ? "Al publicar se abre Instagram en el Mac. Inicia sesión si te lo pide; después continúa el envío." : instagramWorker.error || "El navegador necesita iniciar sesión en Instagram.",
     },
     publicationExternalWorkerUrl ? {
@@ -5852,6 +5880,7 @@ app.get("/api/publications/channels/status", requireAuth, async (_, res) => {
       level: worker.ok && worker.loggedIn ? "active" : "attention",
       label: worker.ok && worker.loggedIn ? "Sesión OK" : worker.ok ? "Sesión a revisar" : "Worker caído",
       delivery: "Worker navegador",
+      checkedAt:worker.checkedAt || null, cached:Boolean(worker.cached),
       detail: "Artículo con imagen validado; la sesión depende del storage compartido del worker.",
     } : {
       id: "linkedin",
@@ -7598,11 +7627,12 @@ app.post("/api/generator/feedback", requireAuth, async (req, res) => {
   }
 });
 
-async function handlePublicationPosts(_, res) {
+async function handlePublicationPosts(req, res) {
   try {
     const posts = await readPublicationPosts();
-    await syncPublishedCalendarTasks(posts);
-    res.json({ posts });
+    const summary = req.query.view === "summary";
+    res.json({ posts:summary ? posts.map(publicationListItem) : posts, ...(summary ? {projection:"summary",total:posts.length} : {}) });
+    repairPublicationCalendarInBackground(posts);
   } catch (error) {
     res.status(500).json({ error: `No se pudieron leer las publicaciones: ${error.message}` });
   }
@@ -7610,6 +7640,13 @@ async function handlePublicationPosts(_, res) {
 
 app.get("/api/publications/posts", requireAuth, handlePublicationPosts);
 app.get("/api/instagram/posts", requireAuth, handlePublicationPosts);
+app.get("/api/publications/posts/:id", requireAuth, async (req,res) => {
+  try {
+    const post = (await readPublicationPosts()).find(item => item.id === req.params.id);
+    if (!post) return res.status(404).json({error:"Publicación no encontrada"});
+    res.json({post});
+  } catch (error) { res.status(500).json({error:`No se pudo leer la publicación: ${error.message}`}); }
+});
 
 app.get("/api/stats/monthly", requireAuth, async (_, res) => {
   try {
@@ -7861,6 +7898,7 @@ app.delete("/api/publications/posts/:id", requireAuth, async (req, res) => {
 
 app.post("/api/publications/posts/:id/confirm", requireAuth, async (req, res) => {
   try {
+    if (req.body?.confirmedByUser !== true) return res.status(400).json({error:"Confirma expresamente que ya se ha publicado antes de registrarlo en Flow."});
     const posts = await readPublicationPosts();
     const index = posts.findIndex((post) => post.id === req.params.id);
     if (index === -1) return res.status(404).json({ error: "Publicación no encontrada" });
@@ -7886,7 +7924,8 @@ app.post("/api/publications/posts/:id/confirm", requireAuth, async (req, res) =>
     res.json({
       ok: true,
       post: posts[index],
-      posts,
+      posts:req.query.view === "summary" ? posts.map(publicationListItem) : posts,
+      ...(req.query.view === "summary" ? {projection:"summary"} : {}),
       ...publicationTrainingResponse(training),
     });
   } catch (error) {

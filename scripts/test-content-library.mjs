@@ -30,6 +30,31 @@ assert.equal(filterContentSources(sources,{type:'article'}).length,1);
 assert.equal(posts.length,6); assert.equal(posts[0].caption,caption); assert.equal(posts[0].status,'published_by_external_worker');
 assert.equal(buildContentSources({posts:[{...original,id:'no-link',publicUrl:''},{...original,id:'other-link',publicUrl:'https://www.instagram.com/p/otro/'}]}).length,2);
 assert.equal(buildContentSources({posts:[original,{...original,id:'other-channel',target:{id:'linkedin'}}]}).length,2);
+for (const [channel,links] of [
+  ['youtube',['https://www.youtube.com/watch?v=uno','https://www.youtube.com/watch?v=dos']],
+  ['blog',['https://aeternal-flow.es/blog.php?post=uno','https://aeternal-flow.es/blog.php?post=dos']],
+  ['forum',['https://community.example.test/topic?id=11','https://community.example.test/topic?id=12']],
+  ['spa',['https://community.example.test/#/posts/uno','https://community.example.test/#/posts/dos']],
+  ['hashbang',['https://community.example.test/#!/posts/uno','https://community.example.test/#!/posts/dos']],
+]) {
+  const distinct=buildContentSources({posts:links.map((publicUrl,index)=>({...original,id:channel+'-'+index,target:{id:channel},publicUrl}))});
+  assert.equal(distinct.length,2,channel+' identifiers must distinguish actual posts');
+  assert.ok(distinct.every(item=>item.duplicates.length===0));
+}
+const queryVariants=buildContentSources({posts:[
+  {...original,id:'query-original',publicUrl:'https://example.test/article?post=uno&lang=es#apartado'},
+  {...original,id:'query-tracked',publicUrl:'https://example.test/article?utm_source=flow&lang=es&post=uno&fbclid=tracking&gclid=tracking&dclid=tracking&msclkid=tracking#comentarios'},
+]});
+assert.equal(queryVariants.length,1);assert.equal(queryVariants[0].duplicates.length,1);
+assert.equal(queryVariants[0].sourceUrl,'https://example.test/article?post=uno&lang=es#apartado','Grouping never rewrites the real source URL');
+const retainedUnknownParameters=buildContentSources({posts:[{...original,id:'custom-one',publicUrl:'https://example.test/article?ref=one'},{...original,id:'custom-two',publicUrl:'https://example.test/article?ref=two'}]});
+assert.equal(retainedUnknownParameters.length,2,'Unknown query fields are not assumed to be trackers');
+const projectedPost={id:'summary-post',targetId:'linkedin',target:{id:'linkedin',name:'LinkedIn'},caption:'Inicio del texto.\n\n'+'Contenido completo. '.repeat(60)+'Palabra final localizable.',status:'pending_confirmation',createdAt:'2026-12-03T10:00:00Z',imageUrl:'https://example.test/image.jpg',options:{title:'Título del resumen',linkUrl:'https://example.test/article'},detailAvailable:true};
+const projected=buildContentSources({posts:[projectedPost]});
+assert.equal(projected[0].raw,projectedPost);assert.equal(projected[0].raw.detailAvailable,true);assert.equal(projected[0].raw.id,'summary-post');
+assert.equal(projected[0].text,projectedPost.caption);assert.equal(projected[0].status,'pending');assert.equal(projected[0].mediaUrl,projectedPost.imageUrl);
+assert.equal(filterContentSources(projected,{query:'palabra final localizable',status:'pending',channel:'linkedin'}).length,1);
+assert.equal(projected[0].html,'');assert.equal(projected[0].raw.originalCaption,undefined,'The summary must not invent missing full-detail evidence');
 assert.equal(filterContentSources(sources,{status:'scheduled',from:'2026-12-11',to:'2026-12-12'}).length,2);
 assert.equal(filterContentSources(sources,{status:'scheduled',from:'2026-12-12',to:'2026-12-12'}).length,1);
 assert.equal(filterContentSources(sources,{status:'scheduled',from:'2026-12-13'}).length,1);

@@ -5249,7 +5249,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [composeStep,setComposeStep]=useState("content");
   const [composeRevision, setComposeRevision] = useState(0);
   const [imageEditorOpen,setImageEditorOpen]=useState(false);
-  const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null);
+  const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null),preflightRef=useRef(null);
   const [publicationDirty, setPublicationDirty] = useState(false);
   const [caption, setCaptionState] = useState("");
   function setCaption(value) { setPublicationDirty(true); setCaptionState(value); }
@@ -5272,6 +5272,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [linkedinMode, setLinkedinMode] = useState("post");
   const [tiktokMode, setTiktokMode] = useState("draft");
   const [posts, setPosts] = useState([]);
+  const [publicationLoading, setPublicationLoading] = useState({ posts:true, targets:true });
+  const [publicationLoadErrors, setPublicationLoadErrors] = useState({});
+  const [deliveryResult, setDeliveryResult] = useState(null);
+  const [libraryLimit, setLibraryLimit] = useState(12);
   const [editingPostId, setEditingPostId] = useState("");
   const [libraryItems, setLibraryItems] = useState([]);
   const [savedDraft, setSavedDraft] = useState(readPublicationDraft);
@@ -5290,7 +5294,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [channelStatus, setChannelStatus] = useState(null);
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [publisherScreen, setPublisherScreen] = useState("hub");
-  useEffect(()=>{if(publisherScreen==='editor')flowStepsRef.current?.scrollIntoView({block:'start'});},[composeStep,publisherScreen]);
+  useEffect(()=>{if(['editor','result'].includes(publisherScreen))flowStepsRef.current?.scrollIntoView({block:'start'});},[composeStep,publisherScreen]);
 
   const [newsletterBrief,setNewsletterBrief]=useState("");
   const [newsletterOpportunityId,setNewsletterOpportunityId]=useState("");
@@ -5312,6 +5316,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [mediaFit, setMediaFit] = useState("cover");
   const [mediaPosition, setMediaPosition] = useState({ x: 0, y: 0 });
   const [preflight, setPreflight] = useState(null);
+  const [preflightRevision, setPreflightRevision] = useState(0);
   const [visualAnalysis, setVisualAnalysis] = useState(null);
   const [visualBusy, setVisualBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
@@ -5418,16 +5423,26 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     return () => controller.abort();
   }, [publisherScreen, imageUrl, selectedTarget.id, mediaAspect]);
 
-  useEffect(() => {
-    Promise.all([api("/publications/posts"), api("/publication-targets"), api("/publications/channels/status")])
-      .then(([postResult, targetResult, channelResult]) => {
-        const nextTargets = targetResult.targets || [];
-        setPosts(postResult.posts || []);
-        setTargets(nextTargets);
-        setChannelStatus(channelResult);
-      })
-      .catch(error => setError(`No se pudo cargar la biblioteca: ${error.message}`));
+  const loadPublicationResource = useCallback(async (resource, signal) => {
+    setPublicationLoading(current => ({ ...current, [resource]:true }));
+    setPublicationLoadErrors(current => ({ ...current, [resource]:'' }));
+    try {
+      const path = { posts:'/publications/posts?view=summary', targets:'/publication-targets', channels:'/publications/channels/status' }[resource];
+      const result = await api(path, { signal });
+      if (resource === 'posts') setPosts(result.posts || []);
+      if (resource === 'targets') setTargets(result.targets || []);
+      if (resource === 'channels') setChannelStatus(result);
+    } catch (loadError) {
+      if (loadError.name !== 'AbortError') setPublicationLoadErrors(current => ({ ...current, [resource]:loadError.message }));
+    } finally {
+      if (!signal?.aborted) setPublicationLoading(current => ({ ...current, [resource]:false }));
+    }
   }, []);
+  useEffect(() => {
+    const controller = new AbortController();
+    for (const resource of ['posts','targets','channels']) void loadPublicationResource(resource, controller.signal);
+    return () => controller.abort();
+  }, [loadPublicationResource]);
 
   const loadBlogArticles = useCallback(async () => {
     if (selectedTargetId !== "blog") return;
@@ -5445,13 +5460,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   useEffect(() => {
     if (publisherScreen !== "editor") return;
+    setLibraryLimit(12);
     api(`/publications/library?target=${encodeURIComponent(selectedTarget.id)}`)
       .then((result) => setLibraryItems(Array.isArray(result.items) ? result.items : []))
       .catch(() => setLibraryItems([]));
   }, [publisherScreen, selectedTarget.id]);
 
   useEffect(() => {
-    if (publisherScreen !== "editor" || !selectedTarget?.id || selectedTarget.manual || selectedTarget.unavailable) { setPreflight(null); return; }
+    if (publisherScreen !== "editor" || composeStep !== 'review' || !selectedTarget?.id || selectedTarget.manual || selectedTarget.unavailable) { setPreflight(null); return; }
     setPreflight({level:"checking",checks:[]});
     const controller = new AbortController();
     const mediaUrl = imageUrl;
@@ -5487,7 +5503,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [publisherScreen, selectedTarget, caption, captionHtml, imageUrl, linkedinMode, tiktokMode, channelStatus, publicationTitle, publicationLinkUrl, blogArticleDraft]);
+  }, [publisherScreen, composeStep, selectedTarget, caption, captionHtml, imageUrl, linkedinMode, tiktokMode, channelStatus, publicationTitle, publicationLinkUrl, blogArticleDraft, preflightRevision]);
 
   async function createTarget(event) {
     event.preventDefault();
@@ -5647,12 +5663,18 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   async function editBlogArticle(article) {
     const slug = String(article?.slug || "").trim();
     if (!slug) return;
+    if (publicationDirty && !window.confirm('¿Abrir este artículo y sustituir el contenido sin guardar del editor?')) return;
+    const openingSnapshot = latestPublicationSnapshot.current;
     setBusy(`blog-edit-${slug}`);
     setError("");
     setMessage("");
     try {
       const result = await api(`/blog/articles?slug=${encodeURIComponent(slug)}`);
+      if (latestPublicationSnapshot.current !== openingSnapshot) { setMessage('El artículo no se ha abierto porque has seguido editando. Guarda tus cambios y vuelve a abrirlo.'); return; }
       const next = result.article || article;
+      setEditingPostId(''); setPublicationContext(next.url ? {sourceUrl:next.url} : {});
+      setPublicationTitle(''); setPublicationLinkUrl(''); setPublicationScheduledAt('');
+      deletePublicationDraft(); setSavedDraft(null);
       setBlogArticleDraft({
         slug: next.slug || slug,
         title: next.title || "",
@@ -5665,9 +5687,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       });
       setCaption(stripCaptionHtml(next.body || ""));
       setCaptionHtml(sanitizeCaptionHtml(next.body || ""));
+      setFeedbackOriginal(stripCaptionHtml(next.body || '')); setFeedbackNote(''); setFeedbackReceipt(null);
       setImageUrl(next.image_url || "");
       setMediaSource(null);
       setMediaAspect("original");
+      setPublicationDirty(false); clearPublicationPending();
       setMessage(`Editando artículo: ${next.title || slug}`);
     } catch (editError) {
       setError(editError.message);
@@ -5679,6 +5703,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   async function saveBlogArticleEdit() {
     if (!blogArticleDraft.slug) return;
     if (!publicationBodyText(caption)) { setError("Añade el contenido del artículo antes de guardarlo."); return; }
+    const submittedSnapshot = latestPublicationSnapshot.current;
+    const correction = {original:feedbackOriginal.trim(), edited:caption.trim(), context:{targetId:'blog', material:feedbackNote.trim(), origen:'editor-publicacion', ...publicationContext}};
     setBusy("blog-save");
     setError("");
     setMessage("");
@@ -5695,7 +5721,21 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         }),
       });
       await loadBlogArticles();
-      setMessage("Artículo del blog actualizado.");
+      let feedbackMessage = '';
+      if (correction.original && correction.edited && correction.original !== correction.edited) {
+        try {
+          const receipt = await api('/generator/feedback', {method:'POST', body:JSON.stringify(correction)});
+          setFeedbackReceipt(receipt); feedbackMessage = correctionReceiptMessage(receipt);
+          if (receipt.ok && receipt.stored) { setFeedbackOriginal(correction.edited); setFeedbackNote(current => current.trim() === correction.context.material ? '' : current); }
+        } catch (feedbackError) {
+          setFeedbackReceipt(feedbackError.response || {status:'failed', stored:false});
+          feedbackMessage = 'El artículo quedó actualizado. No se pudo registrar el feedback; puedes reintentarlo en «Mis correcciones».';
+        }
+      }
+      const editedWhileSaving = latestPublicationSnapshot.current !== submittedSnapshot;
+      if (!editedWhileSaving) { setPublicationDirty(false); clearPublicationPending(); deletePublicationDraft(); setSavedDraft(null); }
+      onPublicationSaved?.();
+      setMessage([editedWhileSaving ? 'Artículo actualizado con la versión enviada. Tus cambios posteriores siguen pendientes en el editor.' : 'Artículo del blog actualizado.', feedbackMessage].filter(Boolean).join(' '));
     } catch (saveError) {
       setError(saveError.message);
     } finally {
@@ -5750,7 +5790,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setError("");
     setMessage(action === "publish" && selectedTarget.id === "instagram" ? "Se está abriendo Instagram en el Mac publicador. Si te pide entrar, introduce tu clave en esa ventana. Flow espera y continúa después; no cierres esta pantalla." : "");
     try {
-      const result = await api("/publications/post", {
+      const result = await api("/publications/post?view=summary", {
         method: "POST",
         body: JSON.stringify({
           action,
@@ -5802,6 +5842,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             discardPublishedWorkspaceDraft(result.post);
             reset();
           }
+          if (action === 'publish' && !editedWhileSaving) { setDeliveryResult(result.post); setPublisherScreen('result'); }
 	      onPublicationSaved?.();
 	      const learned = Boolean(result.learned);
 
@@ -5824,12 +5865,16 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   async function registerManualPublication() {
     if(!manualPublicUrl.trim()||!caption.trim())return;
+    const submittedSnapshot = latestPublicationSnapshot.current;
     setBusy("manual-register");setError("");setMessage("");
     try {
       const result=await api("/publications/manual-delivery",{method:"POST",body:JSON.stringify({postId:editingPostId||undefined,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,originalCaption:feedbackOriginal,feedbackNote,publicUrl:manualPublicUrl,communityUrl:manualDestination?.communityUrl,rulesUrl:manualDestination?.rulesUrl,participationType:manualDestination?.participationType,...publicationContext})});
       setPosts(current=>[result.post,...current.filter(p=>p.id!==result.post.id)]);
-      reset();setPublisherScreen("hub");onPublicationSaved?.();
-      setMessage(["Publicación manual registrada en Flow.",result.feedback?correctionReceiptMessage(result.feedback):"",result.calendarError?"El enlace está guardado; no se pudo actualizar el calendario: "+result.calendarError:""].filter(Boolean).join(" "));
+      const editedWhileSaving = latestPublicationSnapshot.current !== submittedSnapshot;
+      if (!editedWhileSaving) { reset(); setDeliveryResult(result.post); setPublisherScreen('result'); }
+      else if (editingPostId === result.post.id) setEditingPostId('');
+      onPublicationSaved?.();
+      setMessage(["Publicación manual registrada en Flow.",editedWhileSaving?'Los cambios que has hecho durante el registro siguen pendientes en el editor.':'',result.feedback?correctionReceiptMessage(result.feedback):"",result.calendarError?"El enlace está guardado; no se pudo actualizar el calendario: "+result.calendarError:""].filter(Boolean).join(" "));
     } catch(error){setError(error.message);}finally{setBusy("");}
   }
 
@@ -5942,11 +5987,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   async function confirmPublication(postId) {
+    if (!window.confirm('Confirma solo si has abierto la red y comprobado que esta publicación está publicada. Flow la contará como publicada y la incorporará a estadísticas y newsletter. ¿Ya lo has comprobado?')) return;
+    const post = posts.find(item => item.id === postId);
+    const publicUrl = post?.publicUrl || post?.finalUrl || '';
     setBusy("confirm");
     setError("");
     setMessage("");
     try {
-      const result = await api(`/publications/posts/${encodeURIComponent(postId)}/confirm`, { method: "POST" });
+      const result = await api(`/publications/posts/${encodeURIComponent(postId)}/confirm?view=summary`, { method: "POST", body:JSON.stringify({confirmedByUser:true, publicUrl}) });
       setPosts((current) => current.map((post) => post.id === postId ? result.post : post));
       discardPublishedWorkspaceDraft(result.post);
       if (editingPostId === postId || (caption.trim() === String(result.post.caption || "").trim() && imageUrl === String(result.post.videoUrl || result.post.imageUrl || ""))) reset();
@@ -5964,6 +6012,31 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     } finally {
       setBusy("");
     }
+  }
+
+  async function checkDeliveryResult() {
+    if (!deliveryResult?.id) return;
+    setBusy('delivery-check'); setError('');
+    try {
+      const { post } = await api(`/publications/posts/${encodeURIComponent(deliveryResult.id)}`);
+      setPosts(current => [post, ...current.filter(item => item.id !== post.id)]);
+      if (post.publishedAt || isConfirmedPublicationStatus(post.status)) { discardPublishedWorkspaceDraft(post); reset(); }
+      setDeliveryResult(post);
+      setMessage(publicationResultMessage('publish', post, post.target?.name || selectedTarget.name));
+      onPublicationSaved?.();
+    } catch (checkError) { setError(`No se pudo actualizar el estado: ${checkError.message}`); }
+    finally { setBusy(''); }
+  }
+
+  function startNextPublication() {
+    const targetId = deliveryResult?.targetId || deliveryResult?.target?.id || selectedTarget.id;
+    const manual = manualOf(deliveryResult);
+    reset(); setSelectedTargetId(targetId); setManualDestination(manual);
+    if (targetId === 'linkedin') {
+      const emptyTemplate = withNewsletterFooter('');
+      setCaptionState(emptyTemplate.text); setCaptionHtml(emptyTemplate.html);
+    }
+    setPublisherScreen('editor');
   }
 
   async function saveWorkspaceDraft() {
@@ -6003,6 +6076,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
+    setDeliveryResult(null);
     deletePublicationDraft(); setSavedDraft(null); clearPublicationPending();
     setPublicationTitle(''); setPreparedInstagramUrl('');
     setManualDestination(null);setPublicationContext({});setManualPublicUrl("");
@@ -6043,26 +6117,37 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   async function useLibraryPublication(item) {
-    const post = item.raw;
+    let post = item.raw;
     if (['publishing','robot_publishing','robot_queued'].includes(post.status)) { setError('Esta publicación se está enviando. Espera al resultado antes de abrirla.'); return; }
     if (!post.publishedAt && !isConfirmedPublicationStatus(post.status)) { await resumePublication(post); return; }
     if (publicationDirty && !window.confirm('¿Usar este contenido como una publicación nueva? Sustituye el borrador abierto.')) return;
+    if (post.detailAvailable) {
+      setBusy('open-publication'); setError('');
+      try { post = (await api(`/publications/posts/${encodeURIComponent(post.id)}`)).post; }
+      catch (loadError) { setError(`No se pudo abrir la publicación completa: ${loadError.message}`); return; }
+      finally { setBusy(''); }
+    }
     reset(); setSelectedTargetId(post.target?.id || post.targetId || 'instagram');
     setManualDestination(manualOf(post));setPublicationContext(traceOf(post));
     setCaption(String(post.caption || '')); setCaptionHtml(String(post.captionHtml || ''));
     setFeedbackOriginal(String(post.caption || ''));
     setImageUrl(String(post.videoUrl || post.imageUrl || '')); setPublicationTitle(post.options?.title || '');
-    setPublicationLinkUrl(post.publicUrl || post.finalUrl || post.options?.linkUrl || '');
+    setPublicationLinkUrl(post.options?.linkUrl || post.publicUrl || post.finalUrl || '');
     setLinkedinMode(post.options?.linkedinMode || 'post'); setTiktokMode(post.options?.tiktokMode || 'draft');
     setBlogArticleDraft(current => ({...current,...(post.options?.blogArticleDraft || {}),slug:''}));
     setPublisherScreen('editor'); setMessage('Contenido cargado como pieza nueva. La publicación original se conserva.');
   }
 
   const isVideoTarget = ["youtube", "tiktok"].includes(selectedTarget.id);
+  const deliveryConfirmed = Boolean(deliveryResult?.publishedAt || isConfirmedPublicationStatus(deliveryResult?.status));
+  const deliveryTargetName = deliveryResult?.target?.name || deliveryResult?.targetName || selectedTarget.name;
+  const blockingCheck = preflight?.checks?.find(check => check.level === 'block');
   const supportsRichCaption = selectedTarget.id === 'blog' || (selectedTarget.id === 'linkedin' && linkedinMode === 'article');
   const selectedChannel = (channelStatus?.channels || []).find((channel) => channel.id === selectedTarget.id);
-  const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && ["pinterest", "instagram"].includes(selectedTarget.id);
-  const preflightBlocked = ['block','checking'].includes(preflight?.level)||preflight?.checks?.some((check) => check.level === "block");
+  const selectedConnectionCheck = preflight?.checks?.find(check => check.id === selectedTarget.id);
+  const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && ["pinterest", "instagram"].includes(selectedTarget.id) && selectedConnectionCheck?.level !== 'ok';
+  const preflightChecking = !preflight || preflight.level === 'checking';
+  const preflightBlocked = preflightChecking || preflight?.level === 'block' || preflight?.checks?.some((check) => check.level === "block");
   const previewMediaFit = "contain";
   const publishButtonLabel = (() => {
     if (selectedTarget.unavailable) return "DESTINO NO DISPONIBLE";
@@ -6084,12 +6169,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   <Button
                     type="button"
                     kind="primary"
-                    disabled={disabled || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked}
+                    disabled={disabled || mediaBusy || imageBusy || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked}
                     onClick={() => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit() : submit("publish"))}
                   >
                     {busy === "publish" || busy === "blog-save"
                       ? (selectedTarget.id === "tiktok" && tiktokMode === "draft" ? "PREPARANDO..." : "PUBLICANDO...")
-                      : selectedTarget.id === "blog" && blogArticleDraft.slug ? "ACTUALIZAR BLOG" : publishButtonLabel}
+                      : preflightChecking ? 'COMPROBANDO ENTREGA…' : selectedTarget.id === "blog" && blogArticleDraft.slug ? "ACTUALIZAR BLOG" : publishButtonLabel}
                   </Button>
   );
   const brainTools = (<section className="publication-brain-tools" aria-label="Hashtags y feedback de Cerebro">
@@ -6126,21 +6211,25 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   return (
     <main className="instagram-workspace" onChangeCapture={() => { if (publisherScreen === "editor") setPublicationDirty(true); }} onInputCapture={() => { if (publisherScreen === "editor") setPublicationDirty(true); }}>
       <section className="instagram-shell">
-        <header className="instagram-header">
+        <header ref={publisherScreen === 'editor' ? flowStepsRef : undefined} className={`instagram-header${publisherScreen === 'editor' ? ' publication-editor-header' : ''}`}>
           <div>
             <div className="eyebrow">PUBLICACIONES</div>
-            <h2>Publicaciones</h2>
-            <p>Elige un destino y prepara el contenido, la imagen o el vídeo y la revisión final.</p>
+            <h2>{publisherScreen === 'editor' ? `Preparar para ${selectedTarget.name}` : 'Publicaciones'}</h2>
+            {publisherScreen !== 'editor' && <p>Elige un destino, prepara el contenido y revisa lo que vas a publicar.</p>}
           </div>
           {publisherScreen === "editor" && (
-            <span className="generator-route">{selectedTarget.name}</span>
+            <div className="publication-editor-header-actions"><button type="button" className="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={() => setPublisherScreen('hub')}>← Destinos</button><button type="button" className="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={() => { if (!publicationDirty || window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?')) reset(); }}>Nueva publicación</button></div>
           )}
         </header>
 
-        {savedDraft && (publisherScreen === "hub" || (publisherScreen === "editor" && !caption.trim() && !imageUrl)) && workspaceDraftPanel}
+        {publisherScreen !== 'editor' && publisherScreen !== 'result' && <>{message && <p role="status" className="notice success">{message}</p>}{error && <p role="alert" className="notice error">{error}</p>}</>}
+        {Object.entries(publicationLoadErrors).filter(([,detail]) => detail).map(([resource, detail]) => <p key={resource} role="alert" className="notice error">No se pudo cargar {resource === 'posts' ? 'el historial' : resource === 'targets' ? 'los destinos' : 'el estado de las conexiones'}: {detail} <button type="button" className="button" disabled={publicationLoading[resource]} onClick={() => loadPublicationResource(resource)}>Reintentar</button></p>)}
+
+        {savedDraft && (publisherScreen === "hub" || (publisherScreen === "editor" && !caption.trim() && !imageUrl)) && <details className="publication-recovery"><summary>Continuar el borrador anterior · {savedDraft.targetName || 'Publicaciones'}</summary>{workspaceDraftPanel}</details>}
 
         {publisherScreen === "hub" ? (
           <section className="panel publication-hub">
+            {publicationLoading.targets && <p role="status">Cargando destinos…</p>}
             <div className="panel-heading">
               <div><span className="section-mark blue" />PANTALLAS DE PUBLICACIÓN</div>
               <Button type="button" onClick={() => setTargetEditorOpen((current) => !current)}>
@@ -6223,8 +6312,18 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           </section>
         ) : publisherScreen === "library" ? (
           <section className="panel publication-library-screen"><button type="button" className="button" onClick={() => setPublisherScreen('hub')}>← Destinos de publicación</button>
-            {message && <p role="status" className="notice success">{message}</p>}{error && <p role="alert" className="notice error">{error}</p>}
+            {publicationLoading.posts && <p role="status">Cargando historial…</p>}
             <ContentLibrary posts={posts} busy={Boolean(busy)} onUse={useLibraryPublication} onUseLabel="Abrir en el editor" renderActions={item => <div className="history-row-actions"><button type="button" disabled={Boolean(busy)} onClick={() => removePublication(item.raw)}>Eliminar de Flow</button>{isPublicationAwaitingConfirmation(item.raw.status) && <button type="button" disabled={Boolean(busy)} onClick={() => confirmPublication(item.raw.id)}>Confirmar publicación manual</button>}</div>} />
+          </section>
+        ) : publisherScreen === 'result' && deliveryResult ? (
+          <section ref={flowStepsRef} className="panel publication-delivery-result" aria-labelledby="publication-delivery-title">
+            <span className="eyebrow">{deliveryConfirmed ? 'PUBLICACIÓN CONFIRMADA' : 'ENTREGA PENDIENTE DE CONFIRMAR'}</span>
+            <h3 id="publication-delivery-title">{deliveryConfirmed ? deliveryResult.targetId === 'youtube' || deliveryResult.target?.id === 'youtube' ? 'Subido a ' : 'Publicado en ' : 'Enviado a '}{deliveryTargetName}</h3>
+            <p role="status">{message}</p>
+            {error && <p role="alert" className="notice error">{error}</p>}
+            {deliveryConfirmed && (deliveryResult.publicUrl || deliveryResult.finalUrl) && <a className="button primary" href={deliveryResult.publicUrl || deliveryResult.finalUrl} target="_blank" rel="noreferrer">Ver publicación ↗</a>}
+            <p>{deliveryConfirmed ? 'La entrega queda guardada en el historial. El editor está limpio para la siguiente.' : 'La solicitud está guardada en el historial. No se volverá a enviar al comprobar el estado. Flow aún no tiene confirmación de publicación.'}</p>
+            <div className="publication-result-actions">{!deliveryConfirmed && <button type="button" className="button primary" disabled={Boolean(busy)} onClick={checkDeliveryResult}>{busy === 'delivery-check' ? 'Consultando estado…' : 'Comprobar estado'}</button>}<button type="button" className="button" disabled={Boolean(busy)} onClick={startNextPublication}>Nueva publicación en {deliveryTargetName}</button><button type="button" className="button" disabled={Boolean(busy)} onClick={() => { setMessage(''); setError(''); setPublisherScreen('library'); }}>Ver historial</button><button type="button" className="button" disabled={Boolean(busy)} onClick={() => { setMessage(''); setError(''); setPublisherScreen('hub'); }}>Elegir otro destino</button></div>
           </section>
         ) : publisherScreen === "newsletter" ? (
           <section className="stats-shell est">
@@ -6252,9 +6351,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             <div className="vis-acciones"><button type="button" className="button primary" disabled={Boolean(busy)||!caption.trim()||!/^https?:\/\//i.test(manualPublicUrl)} onClick={registerManualPublication}>{busy==='manual-register'?'Registrando…':'Registrar publicación manual'}</button><button type="button" className="button" disabled={Boolean(busy)} onClick={()=>{if(!publicationDirty||window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?'))reset();}}>Nueva publicación</button></div>
           </section>
         ) : (
-          <div ref={flowStepsRef} className="publication-editor-layout publication-flow" data-step={composeStep}>
+          <div className="publication-editor-layout publication-flow" data-step={composeStep}>
             {selectedTarget.unavailable && <p role="alert" className="publication-flow-feedback notice error">El destino original «{selectedTarget.id}» ya no está configurado. El contenido se conserva en el editor. Vuelve a Destinos y elige dónde continuar.</p>}
-            <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(id)}>{label}</button>)}</nav>
+            <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':['linkedin','blog'].includes(selectedTarget.id)?'2 · Imagen (opcional)':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(id)}>{label}</button>)}</nav>
             {message&&<div className="publication-flow-feedback notice success" role="status">{message}</div>}{error&&<div className="publication-flow-feedback notice error" role="alert">{error}</div>}
             <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Cerebro · generar o revisar texto</summary>
               <Generator
@@ -6284,7 +6383,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             <div className="instagram-layout">
               <section className="instagram-phone panel">
                 <div className="instagram-phone-head">
-                  <Button type="button" onClick={() => setPublisherScreen("hub")}>← DESTINOS</Button>
                   <strong>{targetPending ? `${selectedTarget.name} pendiente` : `Publicar en ${selectedTarget.name}`}</strong>
                 </div>
                 {targetPending && (
@@ -6353,7 +6451,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   <summary>{isVideoTarget?'Elegir otro vídeo de la biblioteca':'Elegir otra imagen de la biblioteca'}</summary>
                   {libraryItems.length ? (
                     <div className="publication-library-list">
-                      {libraryItems.slice(0, 12).map((item) => (
+                      {libraryItems.slice(0, libraryLimit).map((item) => (
                         <button
                           key={item.id}
                           type="button"
@@ -6374,6 +6472,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   ) : (
                     <p>Sin archivos en la biblioteca de este destino.</p>
                   )}
+                  {libraryItems.length > libraryLimit && <button type="button" className="button" onClick={() => setLibraryLimit(current => current + 12)}>Ver más archivos ({libraryItems.length - libraryLimit} restantes)</button>}
                 </details>
                 </div>
                 <div className="publication-flow-text" hidden={composeStep!=="content"}>
@@ -6386,7 +6485,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                         type="button"
                         className={linkedinMode === "post" ? "active" : ""}
                         aria-pressed={linkedinMode === "post"}
-                        onClick={() => setLinkedinMode("post")}
+                        onClick={() => { setLinkedinMode("post"); setPublicationDirty(true); }}
                       >
                         Crear publicación
                       </button>
@@ -6394,7 +6493,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                         type="button"
                         className={linkedinMode === "article" ? "active" : ""}
                         aria-pressed={linkedinMode === "article"}
-                        onClick={() => setLinkedinMode("article")}
+                        onClick={() => { setLinkedinMode("article"); setPublicationDirty(true); }}
                       >
                         Escribir artículo
                       </button>
@@ -6415,7 +6514,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                       type="button"
                       className={tiktokMode === "draft" ? "active" : ""}
                       aria-pressed={tiktokMode === "draft"}
-                      onClick={() => setTiktokMode("draft")}
+                      onClick={() => { setTiktokMode("draft"); setPublicationDirty(true); }}
                     >
                       Dejar listo
                     </button>
@@ -6423,7 +6522,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                       type="button"
                       className={tiktokMode === "publish" ? "active" : ""}
                       aria-pressed={tiktokMode === "publish"}
-                      onClick={() => setTiktokMode("publish")}
+                      onClick={() => { setTiktokMode("publish"); setPublicationDirty(true); }}
                     >
                       Intentar publicar
                     </button>
@@ -6522,13 +6621,15 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   {preflight?.preview?.kind==='blog' && <><p><strong>Resumen de la tarjeta:</strong> {preflight.preview.excerpt}</p><p><strong>Entradilla:</strong> {preflight.preview.lede}</p></>}
                   {imageUrl&&preflight?.preview?.kind!=='blog'&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}
                   {publicationTitle && ['pinterest','youtube'].includes(selectedTarget.id) && <h4>{publicationTitle}</h4>}
+                  {publicationLinkUrl && selectedTarget.id === 'pinterest' && <p>Enlace de destino: <a href={publicationLinkUrl} target="_blank" rel="noreferrer">{publicationLinkUrl}</a></p>}
                   {preflight?.preview ? <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{__html:sanitizeCaptionHtml(preflight.preview.bodyHtml || generatedTextToCaptionHtml(preflight.preview.text || 'Falta el texto de la publicación.'))}}/> : !supportsRichCaption ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}
                   {publishContentMissing && <p role="alert">Falta contenido: el cierre de newsletter es solo la plantilla.</p>}
                   <button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
+                {preflightChecking && <p className="notice publication-checking" role="status">Comprobando texto, archivo y conexión de entrega…</p>}
                 {preflight?.checks?.length ? (
-                  <div className={`panel publication-preflight ${preflight.level || "ok"}`}>
+                  <div ref={preflightRef} tabIndex={-1} className={`panel publication-preflight ${preflight.level || "ok"}`}>
                     <div className="panel-heading compact">
                       <div><span className="section-mark green" />Diagnóstico antes de publicar</div>
                       <span>{preflight.level === "block" ? "BLOQUEADO" : preflight.level === "warn" ? "REVISAR" : "OK"}</span>
@@ -6540,11 +6641,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                           {check.detail ? <p>{check.detail}</p> : null}
                           {check.action?.href ? <a className="publication-upload-action" href={check.action.href}>{check.action.label}</a> : null}
                           {check.id === "youtube" && check.level === "block" && (
-                            <a href="/oauth/youtube/start">Autorizar YouTube</a>
+                            <a href="/oauth/youtube/start" target="_blank" rel="noreferrer">Autorizar YouTube ↗</a>
                           )}
                         </article>
                       ))}
                     </div>
+                    <button type="button" className="button" disabled={Boolean(busy)} onClick={() => { setPreflightRevision(current => current + 1); void loadPublicationResource('channels'); }}>Volver a comprobar</button>
                   </div>
                 ) : null}
 
@@ -6620,7 +6722,16 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
               </section>
             </div>
-            <footer className="publication-flow-navigation"><span className="publication-save-status" role="status">{busy === 'draft' ? 'Guardando en Flow…' : publicationDirty ? 'Cambios sin guardar · recuperación local' : editingPostId ? 'Guardado en Flow' : 'Nueva publicación'}</span><button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={() => { if (!publicationDirty || window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?')) reset(); }}>Nueva publicación</button><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
+            <footer className="publication-flow-navigation" aria-label="Acciones de la publicación">
+              {error && <p className="publication-action-error" role="alert">{error}</p>}
+              {composeStep === 'review' && !preflightChecking && blockingCheck && <p className="publication-action-hint">{blockingCheck.label}. <button type="button" onClick={() => { preflightRef.current?.scrollIntoView({block:'center'}); preflightRef.current?.focus({preventScroll:true}); }}>Ver comprobaciones</button></p>}
+              <span className="publication-save-status" role="status">{busy === 'draft' ? 'Guardando en Flow…' : mediaBusy ? 'Preparando el archivo final…' : publicationDirty ? 'Cambios sin guardar · recuperación local' : editingPostId ? 'Guardado en Flow' : blogArticleDraft.slug ? 'Artículo del blog cargado' : 'Nueva publicación'}</span>
+              <button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button>
+              {composeStep!=='content' && <button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}
+              {composeStep==='content' && ['linkedin','blog'].includes(selectedTarget.id) && !imageUrl && <button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep('media')}>Añadir imagen (opcional)</button>}
+              {composeStep==='review' && finalPublishAction}
+              {composeStep!=='review' && <button type="button" className="publication-next-step" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='content' && !(['linkedin','blog'].includes(selectedTarget.id)&&!imageUrl)?'media':'review')}>{mediaBusy ? 'Preparando imagen…' : composeStep==='content' && !(['linkedin','blog'].includes(selectedTarget.id)&&!imageUrl) ? (isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen') : 'Revisar publicación'}</button>}
+            </footer>
           </div>
         )}
       </section>
