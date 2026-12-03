@@ -40,7 +40,7 @@ function History({ rows }) {
   const y = value => 190 - (Number(value) - low) / (high - low) * 145;
   const ticks = [...new Set([0, Math.floor((rows.length - 1) / 2), rows.length - 1])].map(index => rows[index]);
   return <section className="lr-panel nls-history">
-    <header><div><h3>Evolución observada de suscriptores</h3><small>{date(first.fecha)} – {date(last.fecha)} · {rows.length} {rows.length === 1 ? 'observación' : 'observaciones'} reales</small></div>{rows.length < 2 && <span className="nls-badge">Primera observación</span>}</header>
+    <header><div><h3>Evolución observada de suscriptores</h3><small>{date(first.fecha)} – {date(last.fecha)} · {rows.length} {rows.length === 1 ? 'observación real' : 'observaciones reales'}</small></div>{rows.length < 2 && <span className="nls-badge">Primera observación</span>}</header>
     <p className="nls-point" role="status">{point ? `${date(point.fecha)}: ${number(point.suscriptores)} suscriptores` : 'Selecciona un punto para consultar la lista en esa fecha.'}</p>
     <svg viewBox="0 0 760 242" role="img" aria-label="Observaciones reales del número de suscriptores">
       <title>Suscriptores registrados al consultar la lista. No se rellenan días sin observaciones.</title>

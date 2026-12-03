@@ -7,8 +7,8 @@ export function sortRows(rows,key,ascending){return [...rows].sort((a,b)=>{if(a[
 export const CONTENT_METRICS = [['visualizaciones','Vistas / lecturas'],['impresiones','Impresiones'],['clics','Clics'],['comentarios','Comentarios'],['visitasWeb','Visitas a la web']];
 export function reportContents(rows = []) {
   return rows.map(row => {
-    const youtube=String(row.canal||'').toLowerCase()==='youtube', metrics=row.metricas||{};
-    return {...row,
+    const youtube=String(row.canal||'').toLowerCase()==='youtube', metrics=row.sinDatos?{}:row.metricas||{};
+    return {...row,metricas:metrics,
       titulo:row.titulo||row.texto||row.url||'Sin título',
       visualizaciones:youtube?numeric(metrics.visualizacionesMes):numeric(metrics.visualizacionesMes??metrics.visualizaciones??metrics.lecturas),
       visitasWeb:numeric(row.visitasWeb),impresiones:numeric(metrics.impresiones),

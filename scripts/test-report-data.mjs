@@ -15,3 +15,8 @@ console.log('PASS: totales conservan ausencia y cero; porcentajes exigen compara
 const youtube=reportContents([{canal:'YouTube',metricas:{visualizaciones:1000,visualizacionesMes:0,comentarios:80,likes:200}},{canal:'YouTube',metricas:{visualizaciones:9000,comentarios:90}}]);
 assert.equal(youtube[0].visualizaciones,0);assert.equal(youtube[0].visualizacionesHistoricas,1000);assert.equal(youtube[0].comentarios,null);assert.equal(youtube[0].comentariosHistoricos,80);assert.equal(youtube[1].visualizaciones,null);assert.equal(youtube[1].comentarios,null);
 console.log('PASS: YouTube usa vistas del periodo, conserva ceros observados y separa acumulados históricos.');
+
+const notMeasured=reportContents([{canal:'Pinterest',sinDatos:true,metricas:{impresiones:0,clics:0,guardados:0}}])[0];
+assert.equal(notMeasured.impresiones,null);assert.equal(notMeasured.clics,null);assert.deepEqual(notMeasured.metricas,{});
+assert.equal(reportContents([{canal:'Pinterest',sinDatos:false,metricas:{impresiones:0}}])[0].impresiones,0);
+console.log('PASS: la marca sinDatos impide presentar ceros de relleno como mediciones de Pinterest.');
