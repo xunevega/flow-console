@@ -3708,7 +3708,7 @@ async function publicationPreflight(payload, workerHealth = null) {
     if (!n8nConfigured()) block("instagram", "n8n sin conectar", "La entrega de Instagram usa el flujo de n8n.");
     else {
       const instagramWorker = await externalWorkerHealth(instagramN8nWorkerUrl);
-      if (instagramWorker.ok && instagramWorker.loggedIn) ok("instagram", "Instagram por n8n", "Publicador de navegador disponible con sesión guardada.");
+      if (instagramWorker.ok) ok("instagram", "Instagram por n8n", "Se abre Instagram en el Mac publicador; puedes iniciar sesión allí y el envío continúa.");
       else warn("instagram", "Revisar publicador de Instagram", instagramWorker.error || "El navegador necesita iniciar sesión.");
     }
     if (safeUrl(payload.imageUrl || payload.videoUrl)) ok("media", "Media OK");
@@ -4538,7 +4538,7 @@ async function publishPublicationPayload(payload, source = "flow-console") {
       source,
       requestedAt: new Date().toISOString(),
     }),
-    signal: AbortSignal.timeout(150000),
+    signal: AbortSignal.timeout(externalInstagramFlow ? 720000 : 150000),
   });
   const text = await response.text();
   let flowResult = null;
@@ -5879,10 +5879,10 @@ app.get("/api/publications/channels/status", requireAuth, async (_, res) => {
     {
       id: "instagram",
       name: "Instagram",
-      level: n8nConfigured() && instagramWorker.ok && instagramWorker.loggedIn ? "active" : "attention",
-      label: n8nConfigured() && instagramWorker.ok && instagramWorker.loggedIn ? "Sesión OK" : "Revisar conexión",
+      level: n8nConfigured() && instagramWorker.ok ? "active" : "attention",
+      label: n8nConfigured() && instagramWorker.ok ? "Navegador disponible" : "Revisar conexión",
       delivery: "n8n · navegador",
-      detail: !n8nConfigured() ? "Falta la conexión con n8n." : instagramWorker.ok && instagramWorker.loggedIn ? "Publicación por n8n con tu sesión del navegador. El Mac debe estar encendido." : instagramWorker.error || "El navegador necesita iniciar sesión en Instagram.",
+      detail: !n8nConfigured() ? "Falta la conexión con n8n." : instagramWorker.ok ? "Al publicar se abre Instagram en el Mac. Inicia sesión si te lo pide; después continúa el envío." : instagramWorker.error || "El navegador necesita iniciar sesión en Instagram.",
     },
     publicationExternalWorkerUrl ? {
       id: "linkedin",

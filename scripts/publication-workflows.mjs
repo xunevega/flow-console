@@ -180,7 +180,7 @@ const workflow = {
         specifyBody: "json",
         jsonBody: "={{ JSON.stringify($json.workerPayload) }}",
         options: {
-          timeout: 180000,
+          timeout: 700000,
         },
       },
       id: "instagram-worker-http",
