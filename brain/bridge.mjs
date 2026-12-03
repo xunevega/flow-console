@@ -41,12 +41,18 @@ let draining=false;
 export async function drainFeedback(directory){
  if(!isExecutor()||draining)return;draining=true;
  try{await feedbackQueue;const dir=path.join(directory,'brain-outbox');const files=await native.readdir(dir).catch(e=>{if(e.code==='ENOENT')return [];throw e;});
- for(const name of files.filter(n=>n.endsWith('.json')).slice(0,50)){const file=path.join(dir,name);const event=JSON.parse(await native.readFile(file,'utf8'));await remote('/api/brain/events',{method:'POST',body:event});await native.unlink(file);}
+ let firstError;
+ for(const name of files.filter(n=>n.endsWith('.json')).slice(0,50)){
+  try{const file=path.join(dir,name);const event=JSON.parse(await native.readFile(file,'utf8'));await remote('/api/brain/events',{method:'POST',body:event});await native.unlink(file);}
+  catch(error){firstError ||= error;} // Una corrección fallida no bloquea el resto de entregas.
+ }
+ if(firstError)throw firstError;
  }finally{draining=false;}
 }
-export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,requestAeternalBlogArticles,knowledge}){
+export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,registrarCorreccion,requestAeternalBlogArticles,knowledge}){
  app.use((req,res,next)=>brainScope.run(new Map(),next));
- const handle=fn=>async(req,res)=>{try{res.json(await fn(req));}catch(e){res.status(e.status||503).json({error:e.message});}};
+ const handle=fn=>async(req,res)=>{try{res.json(await fn(req));}catch(e){res.status(e.status||503).json(e.receipt||{error:e.message});}};
+ const correction=async input=>{const receipt=await registrarCorreccion(input);if(!receipt.ok)throw Object.assign(new Error(receipt.error||receipt.message),{status:receipt.stored?502:400,receipt});return receipt;};
  const internal=(req,res,next)=>bridgeAuthorized(req)?next():res.status(401).json({error:'No autorizado'});
  app.get('/api/internal/brain/export',internal,handle(async()=>{
   if(isBrain()||isExecutor())throw Object.assign(new Error('La migración inicial ya está cerrada.'),{status:409});
@@ -77,7 +83,7 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
    const catalogSync=req.path==='/api/brain/catalog/sync'&&req.method==='POST'&&safeEqual(process.env.FLOW_CATALOG_SYNC_TOKEN||'',String(req.headers.authorization||'').replace(/^Bearer\s+/i,''));
    if(!bridgeAuthorized(req)&&!robot&&!catalogSync){let allowed=false;requireAuth(req,res,()=>{allowed=true;});if(!allowed)return;}
    try{const value=await remote(req.path==='/api/mivoz/robot'?'/api/mivoz/ejemplos':req.originalUrl,{method:req.method,...(['GET','HEAD'].includes(req.method)?{}:{body:req.body||{}})});if(req.path==='/api/generator'&&req.method==='POST'&&Array.isArray(value.variantes))return res.json({...value,source:'flow-brain',editorial_brain:{...(value.editorial_brain||{}),configured:true,live:true,applied:true,wroteText:true,source:'flow-brain'}});return res.json(value);}
-   catch(e){return res.status(e.status||503).json({error:`Cerebro: ${e.message}`,brainUnavailable:true});}
+   catch(e){return res.status(e.status||503).json(e.receipt||{error:`Cerebro: ${e.message}`,brainUnavailable:true});}
   }
   next();
  });
@@ -92,14 +98,16 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
  app.post('/api/brain/events',internal,handle(async req=>{
   const event=req.body;await saveEvent(event);
   if(knowledge)await knowledge.event(event);
-  if(event.kind==='correction'&&event.before&&event.after){
-    // La lección se guarda con el evento: un reintento no vuelve a aprender lo mismo.
-    const key='learned:'+event.id;
-    if(!(await (await database()).query('SELECT 1 FROM flow_brain_events WHERE id=$1',[key])).rows.length){await aprenderDeCorreccion({antes:event.before,despues:event.after,donde:event.where||'editor'});await saveEvent({id:key,kind:'correction_learned',at:new Date().toISOString(),source:event.id});}
-  }return {ok:true};
+  if(event.kind==='correction'&&(!String(event.before||'').trim()||!String(event.after||'').trim()))return {ok:true,stored:true,status:'no_lessons',lessons:[],lessonCount:0,reason:'Evidencia guardada sin comparación de estilo: falta una de las versiones de texto.'};
+  if(event.kind==='correction')return correction({antes:event.before,despues:event.after,donde:event.where||'editor',context:event.context||{}});
+  return {ok:true};
  }));
  app.post('/api/brain/chat',internal,handle(req=>openaiChat(req.body)));
  app.post('/api/brain/newsletter',internal,handle(req=>escribirNumero({...req.body,persistir:false})));
- app.post('/api/brain/correction',internal,handle(async req=>{await knowledge?.event({id:identity(req.body),kind:'correction',before:req.body.antes,after:req.body.despues,where:req.body.donde});return {lecciones:await aprenderDeCorreccion(req.body)};}));
- app.post('/api/brain/feedback',internal,handle(async req=>{await saveEvent({id:crypto.randomUUID(),kind:'feedback',at:new Date().toISOString(),...req.body});return {ok:true};}));
+ app.post('/api/brain/correction',internal,handle(req=>correction(req.body)));
+ app.post('/api/brain/feedback',internal,handle(async req=>{
+  const body=req.body||{};
+  if(body.original!==undefined||body.antes!==undefined||body.before!==undefined)return correction({antes:body.original??body.antes??body.before,despues:body.edited??body.despues??body.after,donde:body.where||body.donde||'Generador',context:body.context||{}});
+  await saveEvent({...body,id:body.id||crypto.randomUUID(),kind:'feedback',at:new Date().toISOString()});return {ok:true,stored:true};
+ }));
 }

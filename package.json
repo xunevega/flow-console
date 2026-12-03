@@ -14,7 +14,8 @@
     "youtube:oauth-url": "node scripts/youtube-oauth.mjs url",
     "youtube:oauth-token": "node scripts/youtube-oauth.mjs token",
     "test:brain": "node scripts/test-brain-boundaries.mjs && node scripts/test-brain-context.mjs && node scripts/test-newsletter-draft.mjs && node scripts/test-brain-knowledge.mjs && node scripts/test-brain-sources.mjs",
-    "test:ui": "node scripts/test-template.mjs && node scripts/test-report-data.mjs"
+    "test:ui": "node scripts/test-template.mjs && node scripts/test-report-data.mjs",
+    "test:feedback": "node scripts/test-corrections.mjs && node scripts/test-feedback-integration.mjs"
   },
   "dependencies": {
     "basic-ftp": "^6.0.1",

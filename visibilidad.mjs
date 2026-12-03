@@ -14,7 +14,7 @@ import crypto from "node:crypto";
 import { montarDistribucion, OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import fs from "./brain/storage.mjs";
 import path from "node:path";
-import { instruccionVoz, aprenderDeCorreccion } from "./mivoz.mjs";
+import { instruccionVoz, registrarCorreccion } from "./mivoz.mjs";
 
 let d = null; // dependencias que pasa server.mjs
 let archivo = "";
@@ -525,8 +525,12 @@ export async function publicarBorrador(id, origen = "") {
   Object.assign(borrador, { estado: "publicado", url: blog.url, slug: blog.slug, publicado: new Date().toISOString(), actualizado: new Date().toISOString() });
   await guardar(datos);
   // Lo que viene después no deshace la publicación si falla: se apunta y se puede repetir.
-  if (borrador.original && borrador.original !== borrador.cuerpo) {
-    borrador.lecciones = (await aprenderDeCorreccion({ antes: borrador.original, despues: borrador.cuerpo, donde: borrador.titulo }).catch(() => [])).map((l) => l.texto);
+  if (typeof borrador.original === "string" && borrador.original.trim() && borrador.original.trim() !== borrador.cuerpo.trim()) {
+    borrador.feedback = await registrarCorreccion({ antes: borrador.original, despues: borrador.cuerpo, donde: `artículo: ${borrador.titulo}` }).catch(error => ({
+      ok: false, stored: false, correctionId: null, status: "failed", lessons: [], lessonCount: 0, retryable: true,
+      error: error.message, message: "El artículo se publicó, pero no se pudo registrar su corrección en Cerebro.",
+    }));
+    borrador.lecciones = borrador.feedback.ok ? borrador.feedback.lessons.map(l => l.texto) : [];
   }
   borrador.aviso = await avisarBuscadores([blog.url, `${SITIO}blog.php`]).catch((e) => ({ estado: "error", detalle: e.message }));
   try {

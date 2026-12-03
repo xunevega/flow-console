@@ -16,7 +16,7 @@ import {normalizarBloques, bloquesATexto, renderBloques} from "./newsletter-layo
 import fs from "./brain/storage.mjs";
 import path from "node:path";
 import express from "express";
-import { instruccionVoz, aprenderDeCorreccion } from "./mivoz.mjs";
+import { instruccionVoz, registrarCorreccion } from "./mivoz.mjs";
 import { markdownAHtml } from "./visibilidad.mjs";
 import { avisoExterno } from "./avisos-flow.mjs";
 
@@ -234,13 +234,25 @@ export async function enviarNumero(id, { prueba = false } = {}) {
     const cid = await campana(n, v);
     await brevo("POST", `/emailCampaigns/${cid}/sendNow`);
     Object.assign(n, { estado: "enviado", enviado: new Date().toISOString() });
-    if (n.original && n.original !== n.cuerpo) {
-      n.lecciones = (await aprenderDeCorreccion({ antes: n.original, despues: n.cuerpo, donde: `newsletter: ${n.asunto}` }).catch(() => [])).map((l) => l.texto);
+    // Keep the completed delivery durable before a slower, fallible analysis.
+    await guardar(v);
+    if (typeof n.original === "string" && n.original.trim() && n.original.trim() !== n.cuerpo.trim()) {
+      n.feedback = await registrarCorreccion({ antes: n.original, despues: n.cuerpo, donde: `newsletter: ${n.asunto}` }).catch(error => ({
+        ok: false, stored: false, correctionId: null, status: "failed", lessons: [], lessonCount: 0, retryable: true,
+        error: error.message, message: "La newsletter se envió, pero no se pudo registrar su corrección en Cerebro.",
+      }));
+      n.lecciones = n.feedback.ok ? n.feedback.lessons.map(l => l.texto) : [];
     }
   }
   n.campanaActualizada = n.actualizado;
   await guardar(v);
-  await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null}});
+  try {
+    await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null}});
+  } catch (error) {
+    n.feedbackResultado = { ok:false, stored:false, status:"failed", retryable:true, error:error.message,
+      message:`${prueba ? "La prueba" : "La newsletter"} se envió, pero no se pudo registrar el resultado en Cerebro.` };
+    await guardar(v).catch(persistenceError => { n.feedbackResultado.persistenceError = persistenceError.message; });
+  }
   return n;
 }
 

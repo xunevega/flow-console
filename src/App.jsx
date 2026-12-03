@@ -576,10 +576,19 @@ function api(path, options = {}) {
     if (!response.ok) {
       const message = cleanErrorMessage(body.error || body.message || `HTTP ${response.status}`);
       const area = body.area ? `${body.area}: ` : "";
-      throw new Error(`${area}${message}`);
+      throw Object.assign(new Error(`${area}${message}`), { response:body, status:response.status });
     }
     return body;
   });
+}
+
+function correctionReceiptMessage(receipt) {
+  if (receipt?.status === "queued" && receipt.stored) return "Corrección guardada en la cola de Cerebro. El análisis está pendiente; puedes consultar su resultado en Mi voz.";
+  if (receipt?.status === "learned" && receipt.stored) return `Corrección guardada: ${receipt.lessonCount} ${receipt.lessonCount === 1 ? "lección extraída" : "lecciones extraídas"}. Puedes revisarlas en Mi voz.`;
+  if (receipt?.status === "no_lessons" && receipt.stored) return `Corrección guardada, sin lecciones nuevas. ${receipt.reason || "El cambio no aporta una regla general de estilo."}`;
+  if (receipt?.status === "unchanged") return "No hay cambios entre el texto original y el corregido.";
+  if (receipt?.stored) return "La corrección se guardó, pero el análisis no se completó. Reintenta el feedback para obtener un resultado.";
+  return "No se pudo confirmar el registro de la corrección en Cerebro.";
 }
 
 function relativeTime(value) {
@@ -4767,82 +4776,6 @@ function originalResultValue(result) {
   return typeof result === "object" && result !== null ? result.original : String(result || "");
 }
 
-function textStats(value) {
-  const text = String(value || "").trim();
-  const paragraphs = text.split(/\n{2,}/).map((line) => line.trim()).filter(Boolean).length;
-  return {
-    chars: text.length,
-    lines: text ? text.split(/\n+/).filter((line) => line.trim()).length : 0,
-    paragraphs,
-    hashtags: (text.match(/#[\p{L}\p{N}_-]+/gu) || []).length,
-    questions: (text.match(/[?¿]/g) || []).length,
-    ctas: /\b(comenta|escr[ií]beme|prueba|descubre|entra|reserva|contacta|guarda|comparte|lee|publica|abre)\b/i.test(text),
-    bullets: (text.match(/(^|\n)\s*(?:[-*•]|\d+[.)])\s+/g) || []).length,
-    bold: (text.match(/\*\*[^*]+\*\*/g) || []).length,
-    links: (text.match(/https?:\/\/\S+/g) || []).length,
-    quotes: (text.match(/[«»"]/g) || []).length,
-    exclamations: (text.match(/[!¡]/g) || []).length,
-  };
-}
-
-function learningSignalsFromEdit(original, edited, context = {}) {
-  const before = textStats(original);
-  const after = textStats(edited);
-  const originalLower = String(original || "").toLowerCase();
-  const editedLower = String(edited || "").toLowerCase();
-  const signals = [];
-  if (!after.chars) return signals;
-  if (!before.chars) {
-    signals.push("Guardar esta versión final como patrón preferido.");
-  } else {
-    const ratio = after.chars / Math.max(before.chars, 1);
-    if (ratio < 0.82) signals.push("Prefieres una versión más corta y directa.");
-    else if (ratio > 1.18) signals.push("Prefieres desarrollar más el argumento.");
-    if (after.paragraphs > before.paragraphs) signals.push("Prefieres separar ideas en bloques más claros.");
-    if (after.paragraphs < before.paragraphs) signals.push("Prefieres compactar cuando la estructura se dispersa.");
-    if (after.bullets > before.bullets) signals.push("Añades listas cuando ayudan a ordenar la explicación.");
-    if (after.bullets < before.bullets) signals.push("Eliminas listas cuando suenan mecánicas.");
-  }
-  if (after.hashtags > before.hashtags) signals.push("Añades más hashtags al cierre.");
-  if (after.hashtags < before.hashtags) signals.push("Reduces hashtags.");
-  if (after.questions > before.questions) signals.push("Usas más preguntas para abrir conversación.");
-  if (after.ctas && !before.ctas) signals.push("Añades llamada a la acción.");
-  if (!after.ctas && before.ctas) signals.push("Quitas llamadas a la acción cuando empujan demasiado.");
-  if (after.bold < before.bold) signals.push("Reduces énfasis visual y marcas de formato.");
-  if (after.links < before.links) signals.push("Quitas enlaces que no son necesarios para la pieza.");
-  if (after.quotes > before.quotes) signals.push("Añades citas o referencias cuando ayudan a precisar.");
-  if (after.exclamations < before.exclamations) signals.push("Rebajas énfasis emocional o promocional.");
-  if (/ficci[oó]n|inventad|pel[ií]cula|real/i.test(editedLower) && !/ficci[oó]n|inventad|pel[ií]cula|real/i.test(originalLower)) {
-    signals.push("Añades verificación entre realidad, ficción y fuente.");
-  }
-  if (/matiz|exact|precis|no es|sí es|depende/i.test(editedLower) && !/matiz|exact|precis|no es|sí es|depende/i.test(originalLower)) {
-    signals.push("Corriges hacia más precisión y matiz conceptual.");
-  }
-  if (/ejemplo|caso|por ejemplo/i.test(editedLower) && !/ejemplo|caso|por ejemplo/i.test(originalLower)) {
-    signals.push("Añades ejemplos concretos para aterrizar ideas abstractas.");
-  }
-  if (/clickbait|viral|última oportunidad|haz clic|compra ya/i.test(originalLower) && !/clickbait|viral|última oportunidad|haz clic|compra ya/i.test(editedLower)) {
-    signals.push("Eliminas tono de clickbait o venta agresiva.");
-  }
-  if (context.formato || context.objetivo || context.tono) {
-    signals.push(`Aplicar en contexto similar: ${[context.formato, context.objetivo, context.tono].filter(Boolean).join(" · ")}.`);
-  }
-  return [...new Set(signals)].slice(0, 8);
-}
-
-function publicationLearningSignals(post) {
-  const caption = String(post?.caption || "");
-  const targetName = post?.target?.name || post?.targetId || "Publicaciones";
-  const stats = textStats(caption);
-  return [
-    `Canal confirmado: ${targetName}.`,
-    stats.chars ? `Longitud final: ${stats.chars.toLocaleString("es-ES")} caracteres en ${stats.lines || 1} bloque${stats.lines === 1 ? "" : "s"}.` : "",
-    stats.hashtags ? `Hashtags usados: ${stats.hashtags}.` : "",
-    stats.ctas ? "Incluye llamada a la acción." : "",
-    "Se guarda como ejemplo real para futuras publicaciones del mismo canal.",
-  ].filter(Boolean).slice(0, 5);
-}
-
 function Generator({ embedded = false, onBack, onUseText, targetFormat = "", targetId = "", seedText = "" }) {
   const [form, setForm] = useState({
     intencion: "Crear",
@@ -5020,36 +4953,20 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
     setMessage("Búsqueda añadida al material del generador.");
   }
 
-	  async function learnEdit(result, index) {
-	    const original = originalResultValue(result);
-	    const edited = editableResultValue(result).trim();
-	    if (!edited) {
-	      setError("No hay texto que aprender.");
-	      return;
-	    }
-    setError("");
-    setMessage("");
+  async function learnEdit(result, index) {
+    const original = originalResultValue(result).trim();
+    const edited = editableResultValue(result).trim();
+    if (!original || !edited || original === edited) return;
+    setBusy(true); setError(""); setMessage("");
     try {
-	      const response = await api("/generator/feedback", {
-	        method: "POST",
-	        body: JSON.stringify({ original: original === edited ? "" : original, edited, context: form }),
-	      });
-      if (response.memory) {
-        setRagMemory(response.memory);
-        setGenerationMemory(response.memory);
-      }
-      setLearned(index);
-	      setMessage(original === edited
-	        ? (response.externalBrain
-              ? "Versión final aprendida en el cerebro editorial."
-              : "Versión final guardada en la memoria local.")
-	        : (response.externalBrain
-              ? "Edición aprendida en el cerebro editorial."
-              : "Edición guardada en la memoria local."));
-      setTimeout(() => setLearned(null), 1600);
+      const receipt = await api("/generator/feedback", { method:"POST", body:JSON.stringify({ original, edited, context:{ ...form, targetId, material:String(form.material || "").slice(0,2000), instrucciones:String(form.instrucciones || "").slice(0,2000) } }) });
+      if (!receipt.ok || !receipt.stored) throw new Error(correctionReceiptMessage(receipt));
+      setLearned(receipt.status === "learned" ? index : null);
+      setMessage(correctionReceiptMessage(receipt));
+      setResults(current => current.map((item, itemIndex) => itemIndex === index && originalResultValue(item).trim() === original && editableResultValue(item).trim() === edited ? { ...item, original:edited } : item));
     } catch (feedbackError) {
-      setError(feedbackError.message);
-    }
+      setError(feedbackError.response?.stored ? `${correctionReceiptMessage(feedbackError.response)} ${feedbackError.message}` : feedbackError.message);
+    } finally { setBusy(false); }
   }
 
   const fileMaterial = ["Imagen", "PDF"].includes(form.materialTipo);
@@ -5203,11 +5120,8 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
                   onChange={(event) => updateResult(index, event.target.value)}
                   rows={Math.max(5, Math.min(14, editableResultValue(result).split("\n").length + 3))}
                 />
-	                <LearningPreview
-	                  title="Qué aprenderá"
-	                  signals={learningSignalsFromEdit(originalResultValue(result), editableResultValue(result), form)}
-	                  empty="Puede aprender esta versión final como patrón preferido."
-	                />
+                <p className="muted">Borrador para revisar. Sus afirmaciones no se han verificado.</p>
+                <p className="muted">{originalResultValue(result).trim() === editableResultValue(result).trim() ? "Corrige esta variante para enviar un antes y un después a Cerebro." : "Hay una edición pendiente de analizar. Cerebro puede extraer lecciones o conservarla sin añadir reglas."}</p>
                 <div className="result-actions">
                   <Button type="button" className="result-copy-button" onClick={() => copy(editableResultValue(result), index)}>
                     {copied === index ? "COPIADO" : "COPIAR"}
@@ -5215,17 +5129,17 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
 	                  <Button
 	                    type="button"
 	                    className="result-copy-button"
+	                    disabled={busy || originalResultValue(result).trim() === editableResultValue(result).trim()}
 	                    onClick={() => learnEdit(result, index)}
 	                  >
 	                    {learned === index
-	                      ? "APRENDIDO"
-	                      : originalResultValue(result) === editableResultValue(result)
-	                        ? "APRENDER VERSIÓN"
-	                        : "APRENDER EDICIÓN"}
+	                      ? "LECCIÓN GUARDADA"
+	                      : "ENVIAR CORRECCIÓN"}
 	                  </Button>
                   {onUseText && (
                     <Button type="button" className="result-copy-button" onClick={() => onUseText({
                       text: editableResultValue(result),
+                      original: originalResultValue(result),
                       html: generatedTextToCaptionHtml(editableResultValue(result)),
                       hashtags: captionHashtags(editableResultValue(result)),
                     })}>
@@ -5345,6 +5259,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [brainHashtags, setBrainHashtags] = useState([]);
   const [feedbackOriginal, setFeedbackOriginal] = useState("");
   const [feedbackNote, setFeedbackNote] = useState("");
+  const [feedbackReceipt, setFeedbackReceipt] = useState(null);
   const [imageUrl, setImageUrlState] = useState("");
   function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); }
   const [publicationTitle, setPublicationTitle] = useState("");
@@ -5413,7 +5328,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   );
 
   const clearPublicationPending = useUnsavedChanges(publisherScreen === 'editor' && publicationDirty, 'la publicación');
-  const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
+  const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,feedbackOriginal,feedbackNote,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
   const latestPublicationSnapshot = useRef(recoveryJson);
   useEffect(() => { latestPublicationSnapshot.current = recoveryJson; }, [recoveryJson]);
   useEffect(() => {
@@ -5434,7 +5349,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setEditingPostId(!draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status) ? (draftCaption.id || draftCaption.postId || '') : '');
     setPublicationTitle(draftCaption.options?.title || draftCaption.publicationTitle || '');
     setCaption(String(draftCaption.caption || draftCaption.text || ""));
-    setFeedbackOriginal(String(draftCaption.caption || draftCaption.text || "")); setBrainHashtags([]); setFeedbackNote("");
+    setFeedbackOriginal(String(draftCaption.originalCaption ?? draftCaption.caption ?? draftCaption.text ?? "")); setBrainHashtags([]); setFeedbackNote(String(draftCaption.feedbackNote || "")); setFeedbackReceipt(null);
     setCaptionHtml(String(draftCaption.captionHtml || ""));
     const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
     setImageUrl(nextMediaUrl);
@@ -5830,6 +5745,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           target: selectedTarget,
           caption,
           captionHtml,
+          originalCaption: feedbackOriginal,
+          feedbackNote,
           imageUrl: mediaUrl,
           videoUrl: ["youtube", "tiktok"].includes(selectedTarget.id) ? mediaUrl : "",
           location: "",
@@ -5860,6 +5777,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           const editedWhileSaving = latestPublicationSnapshot.current !== submittedSnapshot;
           if (!editedWhileSaving) {
             setPublicationDirty(false); clearPublicationPending();
+            if (!feedbackOriginal.trim()) setFeedbackOriginal(result.post.originalCaption || result.post.caption || "");
+            setFeedbackReceipt(result.feedback || null);
             deletePublicationDraft(); setSavedDraft(null);
           }
           if (confirmed && !editedWhileSaving) {
@@ -5868,14 +5787,15 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           }
 	      onPublicationSaved?.();
 	      const learned = Boolean(result.learned);
-	      const learnedSignals = learned ? publicationLearningSignals(result.post) : [];
+
 	      const n8nBrain = result.result?.editorial_brain || result.post?.result?.editorial_brain;
 	      setMessage([
 	        editedWhileSaving ? 'Se guardó la versión enviada. Los cambios que hiciste mientras tanto siguen pendientes en el editor.' : action === "draft" ? "Cambios guardados en Flow. La entrega sigue sin publicar." : publicationResultMessage(action, result.post, selectedTarget.name),
 	        learned
-            ? (learnedSignals.length ? `Aprendido: ${learnedSignals.join(" ")}` : "Aprendido.")
+            ? "Publicación conservada como referencia en la memoria editorial."
             : "",
           n8nBrain?.sentToN8n ? "Memoria del cerebro enviada a n8n. No se afirma que n8n la usara." : "",
+          result.feedback ? correctionReceiptMessage(result.feedback) : "",
 	      ].filter(Boolean).join(" "));
 	    } catch (submitError) {
       setMessage("");
@@ -5925,18 +5845,22 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   async function teachEditorCorrection() {
-    const edited = caption.trim();
-    if (!edited || edited === feedbackOriginal.trim()) return;
-    setBusy("brain-feedback"); setError("");
+    const original = feedbackOriginal.trim(), edited = caption.trim(), note = feedbackNote.trim();
+    if (!original || !edited || original === edited) return;
+    setBusy("brain-feedback"); setError(""); setMessage("");
     try {
-      await api("/generator/feedback", { method: "POST", body: JSON.stringify({
-        original: feedbackOriginal.trim(), edited,
-        context: { formato: selectedTarget.name, targetId: selectedTarget.id, intencion: "Corregir", material: feedbackNote.trim(), postId: editingPostId || undefined, origen: "editor-publicacion" },
+      const receipt = await api("/generator/feedback", { method:"POST", body:JSON.stringify({
+        original, edited, context:{ targetId:selectedTarget.id, material:note, origen:"editor-publicacion" },
       }) });
-      setFeedbackOriginal(edited); setFeedbackNote("");
-      setMessage("Correcciones guardadas en Cerebro para próximas generaciones.");
-    } catch (error) { setError(error.message); }
-    finally { setBusy(""); }
+      setFeedbackReceipt(receipt);
+      if (!receipt.ok || !receipt.stored) throw new Error(correctionReceiptMessage(receipt));
+      setFeedbackOriginal(edited);
+      setFeedbackNote(current => current.trim() === note ? "" : current);
+      setMessage(correctionReceiptMessage(receipt));
+    } catch (error) {
+      if (error.response) setFeedbackReceipt(error.response);
+      setError(error.response?.stored ? `${correctionReceiptMessage(error.response)} ${error.message}` : error.message);
+    } finally { setBusy(""); }
   }
 
   async function resumePublication(post) {
@@ -5947,7 +5871,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       const draft = result.post;
       setEditingPostId(draft.id);
       setSelectedTargetId(draft.target?.id || draft.targetId || selectedTarget.id);
-      setFeedbackOriginal(String(draft.caption || "")); setBrainHashtags([]); setFeedbackNote("");
+      setFeedbackOriginal(String(draft.originalCaption ?? draft.caption ?? "")); setBrainHashtags([]); setFeedbackNote(String(draft.feedbackNote || "")); setFeedbackReceipt(null);
       setCaption(String(draft.caption || "")); setCaptionHtml(String(draft.captionHtml || ""));
       setImageUrl(String(draft.videoUrl || draft.imageUrl || draft.media?.url || "")); setMediaSource(null); setImageEditorOpen(false);
       setPublicationScheduledAt(toDatetimeLocalValue(draft.scheduledAt || draft.options?.draftScheduledAt || ''));
@@ -6023,7 +5947,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setEditingPostId(draft.postId || "");
     setSelectedTargetId(draft.targetId || "instagram");
     setCaption(String(draft.caption || ""));
-    setFeedbackOriginal(String(draft.caption || "")); setBrainHashtags([]); setFeedbackNote("");
+    setFeedbackOriginal(String(draft.feedbackOriginal ?? draft.caption ?? "")); setBrainHashtags([]); setFeedbackNote(String(draft.feedbackNote || "")); setFeedbackReceipt(null);
     setCaptionHtml(String(draft.captionHtml || ""));
     setImageUrl(String(draft.imageUrl || ""));
     setPublicationTitle(draft.publicationTitle || '');
@@ -6053,7 +5977,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setPublicationTitle(''); setPreparedInstagramUrl('');
     setComposeRevision(current => current + 1);
     setComposeStep("content"); setImageEditorOpen(false);
-    setFeedbackOriginal(""); setBrainHashtags([]); setFeedbackNote("");
+    setFeedbackOriginal(""); setBrainHashtags([]); setFeedbackNote(""); setFeedbackReceipt(null);
     setEditingPostId(""); setPublicationLinkUrl(""); setPublicationScheduledAt("");
     setCaption(""); setCaptionHtml(""); setImageUrl(""); setMediaSource(null);
     setMediaAspect("original"); setMediaFit("contain"); setMediaPosition({ x: 0, y: 0 });
@@ -6088,6 +6012,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (publicationDirty && !window.confirm('¿Usar este contenido como una publicación nueva? Sustituye el borrador abierto.')) return;
     reset(); setSelectedTargetId(post.target?.id || post.targetId || 'instagram');
     setCaption(String(post.caption || '')); setCaptionHtml(String(post.captionHtml || ''));
+    setFeedbackOriginal(String(post.caption || ''));
     setImageUrl(String(post.videoUrl || post.imageUrl || '')); setPublicationTitle(post.options?.title || '');
     setPublicationLinkUrl(post.publicUrl || post.finalUrl || post.options?.linkUrl || '');
     setLinkedinMode(post.options?.linkedinMode || 'post'); setTiktokMode(post.options?.tiktokMode || 'draft');
@@ -6277,7 +6202,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     ? withNewsletterFooter(nextText, nextHtml)
                     : { text: String(nextText || ""), html: nextHtml };
                   setCaption(formatted.text);
-                  setFeedbackOriginal(formatted.text); setFeedbackNote("");
+                  const original = typeof value === "object" && value !== null ? String(value.original ?? nextText ?? "") : String(nextText || "");
+                  setFeedbackOriginal(selectedTarget.id === "linkedin" ? withNewsletterFooter(original).text : original); setFeedbackNote(""); setFeedbackReceipt(null);
                   setBrainHashtags(captionHashtags(formatted.text));
                   setCaptionHtml(sanitizeCaptionHtml(formatted.html || generatedTextToCaptionHtml(formatted.text)));
                   setMessage(`Texto aplicado al editor de ${selectedTarget.name}. Puedes revisarlo aquí.`);
@@ -6509,7 +6435,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 <section className="publication-brain-tools" aria-label="Hashtags y feedback de Cerebro">
                   <div><h4>Hashtags de Cerebro</h4><button type="button" disabled={Boolean(busy)||!caption.trim()} onClick={requestBrainHashtags}>{busy==="brain-hashtags"?"Consultando Cerebro…":"Pedir hashtags a Cerebro"}</button></div>
                   {brainHashtags.length>0&&<><p>{brainHashtags.join(" ")}</p><button type="button" disabled={Boolean(busy)} onClick={addBrainHashtags}>Añadir hashtags al texto</button></>}
-                  <details><summary>Feedback · enseñar mis correcciones a Cerebro</summary><p>Compara la versión recibida con lo que has corregido en este editor. Solo se envía al pulsar el botón.</p><label>Qué debe aprender (opcional)<textarea rows={2} value={feedbackNote} onChange={event=>setFeedbackNote(event.target.value)} placeholder="Por ejemplo: menos promoción y cierres más concretos" /></label><button type="button" disabled={Boolean(busy)||!caption.trim()||caption.trim()===feedbackOriginal.trim()} onClick={teachEditorCorrection}>{busy==="brain-feedback"?"Guardando en Cerebro…":feedbackOriginal?"Enviar correcciones a Cerebro":"Enseñar esta versión a Cerebro"}</button></details>
+                  <details><summary>Feedback · mis correcciones</summary>
+                    <p>Al guardar, programar o publicar se envían a Cerebro las diferencias respecto a la versión original. Puedes analizarlas ahora con este botón y revisar el resultado en Mi voz.</p>
+                    {!feedbackOriginal.trim() && <p>Esta pieza aún no tiene una versión anterior. Guarda un primer borrador o usa un texto generado para poder comparar tus correcciones.</p>}
+                    <label>Contexto de la corrección (opcional)<textarea rows={2} maxLength={2000} value={feedbackNote} onChange={event=>{setFeedbackNote(event.target.value);setPublicationDirty(true);}} placeholder="Explica el motivo de tus cambios" /></label>
+                    <button type="button" disabled={Boolean(busy)||!feedbackOriginal.trim()||!caption.trim()||caption.trim()===feedbackOriginal.trim()} onClick={teachEditorCorrection}>{busy==="brain-feedback"?"Analizando en Cerebro…":feedbackReceipt?.status==="failed"?"Reintentar análisis":"Enviar correcciones a Cerebro"}</button>
+                    {feedbackReceipt && <p role="status">{correctionReceiptMessage(feedbackReceipt)}</p>}
+                  </details>
                 </section>
                 <div className="instagram-caption-meta">
                   <button type="button" onClick={() => {

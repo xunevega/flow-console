@@ -1,0 +1,65 @@
+.app-shell .mivoz-workspace .stats-shell.est.mv-shell{display:flex;flex-direction:column;gap:20px;max-width:1380px;min-width:0;align-items:stretch}
+.app-shell .mivoz-workspace .stats-shell.mv-shell .est-panel h3::before{content:none;display:none}
+.app-shell .mivoz-workspace .stats-shell.mv-shell .mv-setup-body>.est-panel{grid-row:auto;grid-column:auto}
+.app-shell .mivoz-workspace .stats-shell.mv-shell .mv-setup-body>.mv-manual-lesson{grid-column:1/-1}
+.mivoz-workspace .mv-shell>header,.mivoz-workspace .mv-shell>.est-frase{margin:0}
+.mivoz-workspace .mv-shell .est-frase{font-size:14px;line-height:1.75;color:#566b83}
+.mivoz-workspace .mv-shell .panel{min-width:0}
+.mivoz-workspace .mv-connection{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.mivoz-workspace .mv-connection strong{font-size:15px;color:#2d465f}
+.mivoz-workspace .mv-connection p{font-size:12px;line-height:1.65;color:#64788e;margin:7px 0 0}
+.mivoz-workspace .mv-connection button{flex:none}
+.mivoz-workspace .mv-error{color:#a73535;font-size:13px;line-height:1.7;overflow-wrap:anywhere}
+.mivoz-workspace .mv-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(190px,.45fr);gap:16px;margin:18px 0}
+.mivoz-workspace .mv-filters label,.mivoz-workspace .mv-lesson-filter{display:grid;gap:7px;font-size:12px;color:#546a83}
+.mivoz-workspace .mv-filters input,.mivoz-workspace .mv-filters select,.mivoz-workspace .mv-lesson-filter select{width:100%;min-width:0;margin:0;font:inherit}
+.mivoz-workspace .mv-lesson-filter{max-width:220px;margin:16px 0}
+.mivoz-workspace .mv-corrections{display:grid;gap:12px}
+.mivoz-workspace .mv-correction{border:1px solid #dce5ee;border-radius:10px;background:#fff;overflow:hidden}
+.mivoz-workspace .mv-correction>summary{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:17px 20px;cursor:pointer;list-style:revert;background:#f7f9fc}
+.mivoz-workspace .mv-correction>summary>span:first-child{min-width:0;display:grid;gap:5px}
+.mivoz-workspace .mv-correction summary strong{font-size:14px;color:#2d465f;overflow-wrap:anywhere}
+.mivoz-workspace .mv-correction summary small{font-size:11px;color:#64788e}
+.mivoz-workspace .mv-state{display:inline-block;flex:none;border-radius:5px;padding:5px 8px;font-size:11px;color:#536c85;background:#eaf0f7}
+.mivoz-workspace .mv-state-learned{background:#e8f5ee;color:#23714c}
+.mivoz-workspace .mv-state-failed{background:#faeaea;color:#a23838}
+.mivoz-workspace .mv-state-processing{background:#fff3dc;color:#805e21}
+.mivoz-workspace .mv-correction-body{padding:20px}
+.mivoz-workspace .mv-explanation{font-size:12px;line-height:1.7;color:#62768d;margin:8px 0 15px;overflow-wrap:anywhere}
+.mivoz-workspace .mv-receipt{padding:16px;background:#f3f6fa;border:1px solid #dfe7ef;border-radius:8px;margin:14px 0;font-size:12px;line-height:1.6}
+.mivoz-workspace .mv-receipt p{margin:8px 0}.mivoz-workspace .mv-receipt dl{display:grid;gap:7px}.mivoz-workspace .mv-receipt dl>div{display:flex;justify-content:space-between;gap:16px}.mivoz-workspace .mv-receipt dd{margin:0;font-weight:600}
+.mivoz-workspace .mv-comparison{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin:14px 0 22px}
+.mivoz-workspace .mv-comparison>section{min-width:0;background:#f3f6fa;padding:16px;border:1px solid #e0e7f0;border-radius:8px}
+.mivoz-workspace .mv-correction-body h4{font-size:13px;color:#344f6d;margin:0 0 10px}
+.mivoz-workspace .mv-comparison p{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.75;color:#354c65;margin:0;max-height:360px;overflow:auto}
+.mivoz-workspace .mv-correction-body>small{font-size:11px;color:#64788e;display:block;margin-top:16px}
+.mivoz-workspace .mv-lesson-list{display:grid;gap:10px}
+.mivoz-workspace .mv-lesson{display:flex;align-items:flex-start;justify-content:space-between;gap:18px;border:1px solid #e0e7ef;border-radius:8px;padding:16px;background:#fff;margin:10px 0 0}
+.mivoz-workspace .mv-lesson>div:first-child{min-width:0}
+.mivoz-workspace .mv-lesson p{font-size:13px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere;margin:0 0 7px;color:#314b65}
+.mivoz-workspace .mv-lesson small{font-size:11px;line-height:1.6;color:#677c92}
+.mivoz-workspace .mv-lesson-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;flex-shrink:0;max-width:350px}
+.mivoz-workspace .mv-inactive{background:#f6f7f9;border-style:dashed}
+.mivoz-workspace .mv-inactive p{color:#64758a}
+.mivoz-workspace .mv-lesson .button{font-size:12px;padding:9px 12px;white-space:normal}
+.mivoz-workspace .mv-lesson .mv-delete{color:#9e4444}
+.mivoz-workspace .mv-pagination{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:10px;margin-top:18px;font-size:12px;color:#64788e}
+.mivoz-workspace .mv-pagination>span{margin-right:auto}
+.mivoz-workspace .mv-shell>.mv-setup{padding:0;overflow:hidden}
+.mivoz-workspace .mv-setup>summary{display:grid;gap:6px;cursor:pointer;list-style:revert;padding:22px;background:#f5f8fc}
+.mivoz-workspace .mv-setup>summary strong{font-size:16px;color:#314a65}
+.mivoz-workspace .mv-setup>summary span{font-size:12px;color:#64788e}
+.mivoz-workspace .mv-setup-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px;padding:20px}
+.mivoz-workspace .mv-setup-body>.panel{padding:18px;margin:0;box-shadow:none}
+.mivoz-workspace .mv-setup textarea,.mivoz-workspace .mv-setup input{width:100%;min-width:0;font-size:13px}
+.mivoz-workspace .mv-setup fieldset{margin:14px 0 0;padding:0;border:0;min-width:0}
+.mivoz-workspace .mv-manual-lesson{grid-column:1/-1}
+.mivoz-workspace .mv-add-example>summary,.mivoz-workspace .mv-example>summary{cursor:pointer;list-style:revert;font-size:13px;color:#385778;overflow-wrap:anywhere}
+.mivoz-workspace .mv-example{border:1px solid #e0e7ef;border-radius:8px;padding:14px;margin:10px 0;background:#f9fbfe}
+.mivoz-workspace .mv-example p{white-space:pre-wrap;overflow-wrap:anywhere;max-height:350px;overflow:auto;font-size:13px;line-height:1.7}
+.mivoz-workspace .mv-example small{font-size:11px;color:#64788e}
+.mivoz-workspace .mv-example .button{font-size:12px;margin:12px 0 0;display:block}
+.mivoz-workspace .mv-advanced>.brain-config{margin:0}
+.mivoz-workspace summary:focus-visible{outline:2px solid #4285f4;outline-offset:3px}
+@media(max-width:900px){.mivoz-workspace .mv-setup-body{grid-template-columns:minmax(0,1fr)}.mivoz-workspace .mv-lesson{flex-direction:column}.mivoz-workspace .mv-lesson-actions{max-width:none;justify-content:flex-start}}
+@media(max-width:650px){.mivoz-workspace .mv-connection{align-items:flex-start;flex-direction:column}.mivoz-workspace .mv-filters,.mivoz-workspace .mv-comparison{grid-template-columns:minmax(0,1fr)}.mivoz-workspace .mv-correction>summary{align-items:flex-start;flex-direction:column;padding:15px}.mivoz-workspace .mv-correction-body,.mivoz-workspace .mv-setup-body{padding:14px}.mivoz-workspace .mv-setup>summary{padding:18px}.mivoz-workspace .mv-setup .vis-tema{flex-wrap:wrap}.mivoz-workspace .mv-setup .vis-tema>.button{width:100%}.mivoz-workspace .mv-lesson-actions{width:100%;flex-direction:column}.mivoz-workspace .mv-lesson-actions>.button{width:100%}}

@@ -38,12 +38,18 @@ export async function saveEvent(event) {
   await (await database()).query('INSERT INTO flow_brain_events(id,kind,value) VALUES($1,$2,$3::jsonb) ON CONFLICT(id) DO NOTHING',[String(event.id).slice(0,200),String(event.kind).slice(0,100),JSON.stringify(event)]);
 }
 export async function recentEvents(limit=30) {return (await (await database()).query("SELECT value FROM flow_brain_events WHERE kind <> 'model_usage' ORDER BY created_at DESC LIMIT $1",[Math.min(100,limit)])).rows.map(r=>r.value);}
+function failedCorrectionReceipt(value) {
+  return value&&value.ok===false&&value.status==='failed'&&typeof value.stored==='boolean'
+    &&(value.correctionId===null||typeof value.correctionId==='string')
+    &&Array.isArray(value.lessons)&&Number.isInteger(value.lessonCount)&&value.lessonCount>=0
+    &&value.lessonCount===value.lessons.length&&typeof value.retryable==='boolean';
+}
 export async function remote(pathname,{method='GET',body,toFlow=false}={}) {
   const base=(toFlow?process.env.FLOW_CONSOLE_URL:process.env.FLOW_BRAIN_URL)||'';
   if (!base || !process.env.FLOW_BRAIN_TOKEN) throw Object.assign(new Error('El cerebro no está conectado.'),{status:503});
   const r=await fetch(base.replace(/\/$/,'')+pathname,{method,headers:{authorization:'Bearer '+process.env.FLOW_BRAIN_TOKEN,'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(180000)});
   const value=await r.json();
-  if(!r.ok)throw Object.assign(new Error(value.error||`Servicio no disponible (${r.status}).`),{status:r.status,...(r.status===404?{code:'ENOENT'}:{})});
+  if(!r.ok)throw Object.assign(new Error(value.error||`Servicio no disponible (${r.status}).`),{status:r.status,...(r.status===404?{code:'ENOENT'}:{}),...(failedCorrectionReceipt(value)?{receipt:value,response:value}:{})});
   return value;
 }
 export const identity = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
