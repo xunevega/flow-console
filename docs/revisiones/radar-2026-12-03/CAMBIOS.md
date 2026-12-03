@@ -29,6 +29,10 @@ No se añaden cuentas, tokens ni planes de pago. Las consultas y la redacción e
 
 Las fuentes pueden fallar, devolver resultados poco pertinentes o carecer de fecha. La cobertura muestra estos casos y conserva el historial. No se fabrican oportunidades para rellenar un fallo del modelo. Los borradores siguen necesitando revisión de hechos, tono, pertinencia y normas.
 
+El descubrimiento de comunidades descarta diccionarios, enciclopedias, vídeos y entradas sin indicios de foro o conversación. Se registra cuántas se omiten. Una señal histórica descartada conserva el motivo y deja de alimentar nuevas propuestas. El filtro no acredita la pertinencia temática ni la actividad de las restantes.
+
+La comprobación con el modelo real detectó ambigüedad entre identificadores de señales y destinos y entre acciones técnicas y sus descripciones. Se añadió un contrato explícito con valores permitidos y ejemplo válido; la misma ruta de Cerebro devolvió después cinco propuestas válidas en una prueba sin persistirlas ni publicarlas. La validación no remapea identificadores inventados. Google Trends identifica los temas por título y fecha además del enlace, para conservar los temas distintos de su RSS aunque compartan página de destino.
+
 ## Validación
 
 Pasaron lint, build, `test:visibility`, `test:brain`, `test:feedback`, `test:ui` y revisión de diferencias. Las pruebas cubren rutas autenticadas, separación Cerebro/ejecutor, recopilación con proveedores controlados, fechas desconocidas, tipos de evidencia, recuperación diaria, límites de contexto, procedencia, original/corrección, concurrencia, idempotencia, calendario, cola de feedback y métricas ausentes frente a cero.
