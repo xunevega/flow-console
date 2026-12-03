@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';import {spawn} from 'node:child_process';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';import {fileURLToPath} from 'node:url';
 const repo=fileURLToPath(new URL('../',import.meta.url)),dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-media-test-'));
-const child=spawn('node',['server.mjs'],{cwd:repo,env:{...process.env,PORT:'14412',NODE_ENV:'production',DATA_DIRECTORY:dir,CONSOLE_PASSWORD:'test',SESSION_SECRET:'test-secret',FLOW_ROLE:'test',FLOW_EXECUTOR_ONLY:'false',FLOW_BRAIN_MIGRATE_FROM_LOCAL:'false',FLOW_SIN_TEMPORIZADORES:'1',OPENAI_API_KEY:'',N8N_URL:'',N8N_API_KEY:'',DATABASE_URL:'',EDITORIAL_BRAIN_URL:'',EDITORIAL_BRAIN_API_TOKEN:'',BREVO_API_KEY:'',PUBLICATION_MEDIA_FTP_HOST:''},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);const base='http://127.0.0.1:14412';
+const child=spawn('node',['server.mjs'],{cwd:repo,env:{...process.env,PORT:'14412',NODE_ENV:'production',DATA_DIRECTORY:dir,CONSOLE_PASSWORD:'test',SESSION_SECRET:'test-secret',FLOW_ROLE:'test',FLOW_EXECUTOR_ONLY:'false',FLOW_BRAIN_MIGRATE_FROM_LOCAL:'false',FLOW_SIN_TEMPORIZADORES:'1',OPENAI_API_KEY:'',N8N_URL:'',N8N_API_KEY:'',DATABASE_URL:'',EDITORIAL_BRAIN_URL:'',EDITORIAL_BRAIN_API_TOKEN:'',BREVO_API_KEY:'',PUBLICATION_MEDIA_FTP_HOST:'',INSTAGRAM_ACCESS_TOKEN:'',INSTAGRAM_EXTERNAL_WORKER_URL:''},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);const base='http://127.0.0.1:14412';
 try{for(let i=0;i<60;i++){try{if((await fetch(base+'/health')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===59)throw Error(logs);}
 assert.equal((await fetch(base+'/api/publications/media/edit-source',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,401);
 const login=await fetch(base+'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'test'})});const headers={cookie:login.headers.getSetCookie().map(s=>s.split(';')[0]).join('; '),'content-type':'application/json'};
@@ -12,6 +12,18 @@ const library=await call('/api/publications/library',{target:'instagram',name:'f
 const files=JSON.parse(await (await fetch(base+'/api/publications/library?target=instagram',{headers})).text());const item=files.items.find(i=>i.url.includes('/publication-library/'));assert.ok(item);
 const stored=await call('/api/publications/media/edit-source',{imageUrl:item.url});assert.equal(stored.status,200);assert.equal(stored.dataUrl,dataUrl);
 const denied=await call('/api/publications/media/edit-source',{imageUrl:'https://example.test/does-not-exist.png'});assert.equal(denied.status,400);
-const prepared=await call('/api/publications/post',{action:'publish',targetId:'instagram',caption:'Prueba de entrega manual',imageUrl:media.url,options:{mediaAspect:'4-5'}});assert.equal(prepared.status,200);assert.equal(prepared.post.status,'pending_confirmation');assert.equal(prepared.post.imageUrl,media.url);assert.equal(prepared.post.options.mediaAspect,'4-5');
-console.log('PASS: edición autenticada desde archivo y biblioteca, bytes originales conservados, sin proxy de URLs arbitrarias y preparación manual con imagen y formato correctos. Sin publicaciones externas.');
+const prepared=await call('/api/publications/post',{action:'publish',targetId:'instagram',caption:'Prueba sin conexión',imageUrl:media.url,options:{mediaAspect:'4-5'}});assert.equal(prepared.status,409);assert.match(prepared.error,/sin conectar/i);
+assert.equal((await fetch(base+'/api/publications/instagram/connect',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,401);
+assert.equal((await call('/api/publications/instagram/connect',{token:'bad'})).status,400);
+const fixturePosts=[{id:'scheduled',action:'schedule',status:'scheduled',calendarTaskId:'linked',caption:'fixture',target:{id:'instagram'}},{id:'published',action:'publish',status:'published_to_instagram',publishedAt:new Date().toISOString(),target:{id:'instagram'}},{id:'working',status:'publishing',target:{id:'instagram'}}];
+await fs.writeFile(path.join(dir,'instagram-posts.json'),JSON.stringify({posts:fixturePosts}));
+await fs.writeFile(path.join(dir,'calendar-tasks.json'),JSON.stringify({tasks:[{id:'linked',publicationPostId:'scheduled'},{id:'unrelated',title:'fixture'}]}));
+assert.equal((await fetch(base+'/api/publications/posts/scheduled',{method:'DELETE'})).status,401);
+assert.equal((await fetch(base+'/api/publications/posts/working',{method:'DELETE',headers})).status,409);
+assert.equal((await fetch(base+'/api/publications/posts/scheduled',{method:'DELETE',headers})).status,200);
+assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'calendar-tasks.json'),'utf8')).tasks.map(t=>t.id),['unrelated']);
+assert.equal((await fetch(base+'/api/publications/posts/published',{method:'DELETE',headers})).status,200);
+assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'instagram-posts.json'),'utf8')).posts.map(p=>p.id),['working']);
+assert.equal((await fetch(base+'/api/publications/posts/missing',{method:'DELETE',headers})).status,404);
+console.log('PASS: edición y biblioteca, autenticación, bloqueo sin conexión, eliminación de historial y cancelación de programación; no se borran otras tareas ni se interrumpe una publicación en curso. Sin publicaciones externas.');
 }finally{child.kill('SIGTERM');await new Promise(r=>child.once('exit',r));await fs.rm(dir,{recursive:true,force:true});}

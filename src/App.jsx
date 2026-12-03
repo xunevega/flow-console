@@ -5297,6 +5297,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   });
   const [targets, setTargets] = useState([]);
   const [channelStatus, setChannelStatus] = useState(null);
+  const [instagramToken, setInstagramToken] = useState("");
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [publisherScreen, setPublisherScreen] = useState("hub");
   useEffect(()=>{if(publisherScreen==='editor')flowStepsRef.current?.scrollIntoView({block:'start'});},[composeStep,publisherScreen]);
@@ -5466,7 +5467,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [publisherScreen, selectedTarget, caption, imageUrl, linkedinMode, tiktokMode]);
+  }, [publisherScreen, selectedTarget, caption, imageUrl, linkedinMode, tiktokMode, channelStatus]);
 
   async function createTarget(event) {
     event.preventDefault();
@@ -5755,6 +5756,34 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
+  async function connectInstagramAccount() {
+    setBusy("instagram-connect"); setError("");
+    try {
+      const result = await api("/publications/instagram/connect", { method: "POST", body: JSON.stringify({ token: instagramToken }) });
+      setInstagramToken("");
+      setChannelStatus(await api("/publications/channels/status"));
+      setPreflight(null);
+      setMessage(`Instagram conectado: @${result.account.username}. Ya puedes publicar o programar desde Flow.`);
+    } catch (error) { setInstagramToken(""); setError(error.message); }
+    finally { setBusy(""); }
+  }
+
+  async function removePublication(post) {
+    const scheduled = post.action === "schedule" && ["schedule", "scheduled"].includes(post.status);
+    if (!window.confirm(scheduled
+      ? "¿Eliminar esta entrega y cancelar su programación? No se podrá deshacer."
+      : "¿Eliminar esta entrada de Flow? No se podrá deshacer. Lo ya publicado en la red se conserva.")) return;
+    setBusy(`delete-${post.id}`);
+    setError("");
+    try {
+      await api(`/publications/posts/${encodeURIComponent(post.id)}`, { method: "DELETE" });
+      setPosts(current => current.filter(item => item.id !== post.id));
+      setMessage(scheduled ? "Entrega eliminada y programación cancelada." : "Entrada eliminada de Flow.");
+      onPublicationSaved?.();
+    } catch (error) { setError(error.message); }
+    finally { setBusy(""); }
+  }
+
   async function confirmPublication(postId) {
     setBusy("confirm");
     setError("");
@@ -5861,19 +5890,18 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   const isVideoTarget = ["youtube", "tiktok"].includes(selectedTarget.id);
   const selectedChannel = (channelStatus?.channels || []).find((channel) => channel.id === selectedTarget.id);
-  const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && selectedTarget.id === "pinterest";
+  const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && ["pinterest", "instagram"].includes(selectedTarget.id);
   const preflightBlocked = preflight?.level==='block'||preflight?.checks?.some((check) => check.level === "block");
   const previewMediaFit = "contain";
   const publishButtonLabel = (() => {
     if (!selectedTarget.webhookPath) return "CONFIGURA ENTREGA";
-    if (targetPending) return "PENDIENTE CONFIG";
+    if (targetPending) return selectedTarget.id === "instagram" ? "CONECTA INSTAGRAM PARA PUBLICAR" : "PENDIENTE CONFIG";
     if (selectedTarget.id === "tiktok" && tiktokMode === "draft") return "PREPARAR PARA REVISAR";
     if (selectedTarget.id === "tiktok" && tiktokMode === "publish") return "INTENTAR PUBLICAR";
     if (selectedTarget.id === "youtube") return "PUBLICAR EN YOUTUBE";
     if (selectedTarget.id === "pinterest") return "PUBLICAR EN PINTEREST";
     if (selectedTarget.id === "linkedin" && linkedinMode === "article") return "PUBLICAR ARTÍCULO";
     if (selectedTarget.id === "linkedin") return "PUBLICAR EN LINKEDIN";
-    if (selectedTarget.id === "instagram" && selectedChannel?.delivery === "App de Instagram") return "PREPARAR PAQUETE PARA INSTAGRAM";
     if (selectedTarget.id === "instagram") return "PUBLICAR EN INSTAGRAM";
     if (selectedTarget.id === "blog") return "PUBLICAR EN BLOG";
     return `ENVIAR A ${selectedTarget.name.toUpperCase()}`;
@@ -5887,7 +5915,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     onClick={() => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit() : submit("publish"))}
                   >
                     {busy === "publish" || busy === "blog-save"
-                      ? (selectedTarget.id === "tiktok" && tiktokMode === "draft" ? "PREPARANDO..." : selectedTarget.id==='instagram'&&selectedChannel?.delivery==='App de Instagram'?"PREPARANDO PAQUETE...":"PUBLICANDO...")
+                      ? (selectedTarget.id === "tiktok" && tiktokMode === "draft" ? "PREPARANDO..." : "PUBLICANDO...")
                       : selectedTarget.id === "blog" && blogArticleDraft.slug ? "ACTUALIZAR BLOG" : publishButtonLabel}
                   </Button>
   );
@@ -5994,7 +6022,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     {target.id === "youtube"
                       ? "Publicación directa por YouTube API."
                       : target.id === "instagram"
-                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.delivery==='App de Instagram'?"Prepara imagen y texto para publicarlos en la app de Instagram.":"Prepara y entrega la publicación a Instagram.")
+                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.delivery==='Sin conexión'?"Conecta Instagram para publicar y programar desde Flow.":"Prepara y entrega la publicación a Instagram.")
                         : target.id === "tiktok"
                           ? "Prepara el vídeo para revisarlo en TikTok."
                         : target.id === "pinterest"
@@ -6053,6 +6081,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     {selectedChannel?.detail || "Este destino necesita credenciales antes de publicar."}
                   </div>
                 )}
+                {selectedTarget.id === "instagram" && selectedChannel?.delivery === "Sin conexión" && <section className="publication-instagram-connect panel"><h3>Conectar Instagram para publicar</h3><p>Flow necesita autorizar tu cuenta. Conecta el token de la API de Instagram con permiso de publicación; se comprueba la cuenta antes de guardarlo.</p><label>Token de Instagram<input type="password" autoComplete="off" value={instagramToken} onChange={event => setInstagramToken(event.target.value)} placeholder="Pega aquí el token de Instagram" /></label><button type="button" className="publication-upload-action" disabled={Boolean(busy)||!instagramToken.trim()} onClick={connectInstagramAccount}>{busy==="instagram-connect"?"Comprobando…":"Conectar cuenta"}</button><p>Después, «Publicar en Instagram» publica directamente. Las programadas se envían a su hora.</p></section>}
                 <div className="publication-flow-media" hidden={composeStep!=="media"}>
                 <h3>{isVideoTarget?'Vídeo de la publicación':'Imagen de la publicación'}</h3><p>Este archivo acompaña al texto. El material del generador solo se utiliza como referencia.</p>
                 <input
@@ -6271,7 +6300,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
-                {selectedTarget.id==='instagram'&&selectedChannel?.delivery==='App de Instagram'&&<section className="panel publication-manual-delivery"><h3>Cómo publicarlo en Instagram</h3><ol><li>Descarga la imagen final.</li><li>Copia el texto y abre Instagram para crear la publicación.</li><li>Cuando la publiques, marca «Ya publicado» en el historial.</li></ol>{imageUrl?<a className="publication-upload-action" href={imageUrl} download target="_blank" rel="noreferrer">Descargar imagen final</a>:<p>Añade una imagen en el paso 2 para preparar la entrega.</p>}<button type="button" disabled={!caption.trim()} onClick={()=>copyPostCaption({caption})}>Copiar texto final</button><p>«Preparar paquete para Instagram» guarda la entrega y los archivos. La publicación se completa en Instagram.</p></section>}
                 <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} /><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
@@ -6325,7 +6353,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 <details ref={historyRef} className="instagram-history panel"><summary>Historial de entregas de {selectedTarget.name}</summary>
                   <div className="panel-heading compact">
                     <div><span className="section-mark" />Historial reciente</div>
-                    <span>Sin borrar posts</span>
+                    <span>Eliminar una entrega cancela su programación</span>
                   </div>
                   {posts.length ? posts.filter(post=>(post.target?.id||post.targetId)===selectedTarget.id).slice(0, 12).map((post) => (
                     <article key={post.id}>
@@ -6335,6 +6363,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                           <span>{publicationStatusLabel(post.status, post.action, post.target?.id || post.targetId)}{publicationDateLabel(post)}</span>
                         </div>
                         <div className="history-row-actions">
+                          <button type="button" className="publication-delete-action" disabled={Boolean(busy)||["publishing","robot_publishing"].includes(post.status)} onClick={() => removePublication(post)}>{busy===`delete-${post.id}`?"Eliminando…":"Eliminar"}</button>
                           {post.deliveryMode === "a mano" && isPublicationAwaitingConfirmation(post.status) && (post.videoUrl || post.imageUrl) && (
                             <a href={post.videoUrl || post.imageUrl} download target="_blank" rel="noreferrer">Descargar</a>
                           )}

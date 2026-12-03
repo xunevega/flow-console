@@ -21,7 +21,7 @@ import pg from "pg";
 import { PDFParse } from "pdf-parse";
 import { createLinkedIn, LINKEDIN_POST_MAX, linkedinVaAMano } from "./linkedin.mjs";
 import { montarRobotLinkedin, ROBOT_QUEUED } from "./robot-linkedin.mjs";
-import { publicarEnInstagram, instagramApiConfigurada } from "./instagram-api.mjs";
+import { publicarEnInstagram, instagramApiConfigurada, conectarInstagram } from "./instagram-api.mjs";
 import { OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import { montarVisibilidad } from "./visibilidad.mjs";
 import { montarMiVoz, instruccionVoz, aprenderDeCorreccion } from "./mivoz.mjs";
@@ -344,7 +344,7 @@ function jsonMutationFilesForRequest(req) {
   if (
     pathName === "/api/publications/post"
     || pathName === "/api/instagram/post"
-    || /^\/api\/publications\/posts\/[^/]+\/confirm$/.test(pathName)
+    || /^\/api\/publications\/posts\/[^/]+(?:\/confirm)?$/.test(pathName)
     || /^\/api\/publications\/posts-robot\/linkedin\/[^/]+$/.test(pathName)
     || /^\/api\/calendar\/tasks\/[^/]+\/prepare-instagram$/.test(pathName)
   ) {
@@ -3705,10 +3705,10 @@ async function publicationPreflight(payload, workerHealth = null) {
     else warn("linkedin", "LinkedIn sesión a revisar", worker.error || "Worker sin sesión confirmada.");
     if (payload?.options?.linkedinMode === "article") ok("mode", "Artículo LinkedIn", payload.imageUrl ? "Con imagen de portada." : "Sin imagen de portada.");
   } else if (targetId === "instagram") {
-    if (instagramApiConfigurada()) {
+    if (instagramApiConfigurada(dataDirectory)) {
       ok("instagram", "Instagram API oficial", "Publica directamente con la API de Instagram.");
     } else if (!publicationExternalWorkerUrl) {
-      ok("instagram", "Instagram a mano", "Flow lo deja listo: descargas la imagen, copias el texto y lo publicas en la app.");
+      block("instagram", "Instagram sin conectar", "Conecta la cuenta en Publicación para publicar automáticamente.");
     } else {
       const worker = workerHealth || await externalWorkerHealth();
       if (worker.ok && worker.loggedIn) ok("instagram", "Instagram sesión OK", "Worker disponible.");
@@ -4496,15 +4496,15 @@ async function publishToPinterest(payload) {
 
 async function publishPublicationPayload(payload, source = "flow-console") {
   marcarEnlaces(payload);
-  if (payload?.target?.id === "instagram" && instagramApiConfigurada()) {
+  if (payload?.target?.id === "instagram" && instagramApiConfigurada(dataDirectory)) {
     return publicarEnInstagram(payload, { dataDirectory });
   }
   if (payload?.target?.id === "instagram" && publicationExternalWorkerUrl) {
     return publishWithExternalWorker(payload, "/instagram/publish");
   }
   if (payload?.target?.id === "instagram") {
-    // Sin API ni worker: Flow lo deja listo y Roberto lo publica en la app de Instagram.
-    return { ok: true, status: "manual_pending_confirmation", deliveryMode: "manual" };
+    // Never report a prepared package as an actual Instagram delivery.
+    throw new Error("Instagram sin conectar. Conecta la cuenta en Publicación para publicar automáticamente.");
   }
   if (payload?.target?.id === "linkedin" && publicationExternalWorkerUrl) {
     return publishWithExternalWorker(payload, "/linkedin/publish");
@@ -5873,6 +5873,15 @@ app.get("/api/oauth/pinterest/status", requireAuth, (_, res) => {
   });
 });
 
+app.post("/api/publications/instagram/connect", requireAuth, async (req, res) => {
+  try {
+    const account = await conectarInstagram(req.body?.token, { dataDirectory });
+    res.json({ ok: true, account });
+  } catch {
+    res.status(400).json({ error: "Instagram no ha aceptado la conexión. Comprueba el token y los permisos de publicación. La conexión anterior se conserva." });
+  }
+});
+
 app.get("/api/publications/channels/status", requireAuth, async (_, res) => {
   const worker = await externalWorkerHealth();
   const linkedinStatus = await linkedin.status();
@@ -5891,10 +5900,10 @@ app.get("/api/publications/channels/status", requireAuth, async (_, res) => {
     {
       id: "instagram",
       name: "Instagram",
-      ...(instagramApiConfigurada()
+      ...(instagramApiConfigurada(dataDirectory)
         ? { level: "active", label: "API oficial", delivery: "API de Instagram", detail: "Publica directamente con la API oficial de Instagram." }
         : !publicationExternalWorkerUrl
-        ? { level: "active", label: "A mano", delivery: "App de Instagram", detail: "Flow deja la imagen y el texto listos; se publica desde la app de Instagram." }
+        ? { level: "attention", label: "Sin conectar", delivery: "Sin conexión", detail: "Conecta la cuenta de Instagram para publicar y programar directamente desde Flow." }
         : {
           level: worker.ok && worker.loggedIn ? "active" : "attention",
           label: worker.ok && worker.loggedIn ? "Sesión OK" : worker.ok ? "Sesión a revisar" : "Worker caído",
@@ -7862,6 +7871,25 @@ montarVisibilidad(app, {
   feedback:event=>enqueueFeedback(dataDirectory,event),
 });
 
+app.delete("/api/publications/posts/:id", requireAuth, async (req, res) => {
+  try {
+    await withJsonFileLocks([publicationPostsFile, calendarTasksFile], async () => {
+      const posts = await readPublicationPosts();
+      const post = posts.find(item => item.id === req.params.id);
+      if (!post) return res.status(404).json({ error: "Entrega no encontrada" });
+      if (["publishing", "robot_publishing"].includes(post.status)) return res.status(409).json({ error: "Está publicándose. Espera al resultado antes de eliminarla." });
+      const tasks = await readCalendarTasks();
+      const linked = task => task.publicationPostId === post.id || task.id === post.calendarTaskId;
+      await writePublicationPosts(posts.filter(item => item.id !== post.id));
+      // Remove only the exact calendar link, never other tasks with similar text.
+      if (!post.publishedAt && !confirmedPublicationStatus(post.status)) await writeCalendarTasks(tasks.filter(task => !linked(task)));
+      res.json({ ok: true, id: post.id });
+    });
+  } catch (error) {
+    res.status(500).json({ error: `No se pudo eliminar la entrega: ${error.message}` });
+  }
+});
+
 app.post("/api/publications/posts/:id/confirm", requireAuth, async (req, res) => {
   try {
     const posts = await readPublicationPosts();
@@ -8186,6 +8214,10 @@ async function handlePublicationSubmit(req, res) {
     }
     if (["schedule", "publish"].includes(payload.action) && !payload.target.webhookPath) {
       return res.status(400).json({ error: `El destino ${payload.target.name} no tiene webhook n8n configurado` });
+    }
+
+    if (["publish", "schedule"].includes(payload.action) && payload.target.id === "instagram" && !instagramApiConfigurada(dataDirectory) && !publicationExternalWorkerUrl) {
+      return res.status(409).json({ error: "Instagram sin conectar. Conecta la cuenta en Publicación para publicar automáticamente." });
     }
 
     const posts = await readPublicationPosts();
