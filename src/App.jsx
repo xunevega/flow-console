@@ -6086,6 +6086,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           )}
         </header>
 
+        {savedDraft && (publisherScreen === "hub" || (publisherScreen === "editor" && !caption.trim() && !imageUrl)) && workspaceDraftPanel}
+
         {publisherScreen === "hub" ? (
           <section className="panel publication-hub">
             <div className="panel-heading">
@@ -6336,7 +6338,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                         {caption.includes(NEWSLETTER_SIGNUP_URL) ? "Enlace a la newsletter incluido" : "Añadir cierre de newsletter"}
                       </button>
                     </div>
-                    {workspaceDraftPanel}
                   </div>
                 )}
                 {selectedTarget.id === "tiktok" && (

@@ -24,6 +24,12 @@ El editor de publicaciones, artículos y newsletters usan el mismo registro de c
 
 Fixture local aislado: estados con/sin lecciones, fallo y texto sin cambios; consulta fallida inicial y reintento; descartar/reactivar con evidencia; siete ejemplos iniciales; recuperación de reglas y edición mientras se guardan; pantalla de 390 px sin desbordamiento horizontal. Las capturas son de datos de prueba, no del perfil real.
 
+El publicador también se probó generando una variante, editándola y usando el texto: el feedback conservó exactamente el original. Tras recargar, recuperar y reenviar, original, editado y nota coincidieron con la petición anterior. Se hizo visible la recuperación local fuera del adaptador de LinkedIn, donde antes quedaba oculta para Instagram y otros destinos.
+
+## Conexión desplegada
+
+Flow → Cerebro confirmó `ready:true`, almacenamiento PostgreSQL, siete ejemplos y 3055 caracteres de reglas conservados. Una petición inválida sin original devolvió HTTP 400, `stored:false` y no alteró el perfil. No se crearon lecciones ni correcciones de prueba en producción.
+
 ## Límite observado
 
 Las dos pruebas reales confirmaron almacenamiento y entrega de instrucciones. **No confirmaron cumplimiento fiable por el modelo**: incluso tras reforzar el contrato del prompt, aparecieron beneficios no acreditados y una petición de 2–3 frases produjo seis. Por ello, las variantes se presentan como borradores para revisar y el registro no las declara verificadas ni convierte «guardado» en «aplicado».
