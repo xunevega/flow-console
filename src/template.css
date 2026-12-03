@@ -2083,7 +2083,7 @@ body {
 .app-shell .publication-flow .embedded-generator .generator-header{padding:18px}
 .app-shell .publication-flow .embedded-generator .generator-layout{display:block}
 .app-shell .publication-flow .embedded-generator .generator-results{margin-top:20px}
-.app-shell .publication-flow .embedded-generator .generated-hashtags-panel{display:none}
+.app-shell .publication-flow .embedded-generator .generated-hashtags-panel{display:block}
 .app-shell .publication-flow .generator-file-dropzone{min-height:110px;padding:20px}
 .app-shell .publication-flow .generator-file-dropzone strong{font-size:14px;overflow-wrap:anywhere;letter-spacing:0}
 .app-shell .publication-flow-media>p,.app-shell .publication-flow-text>p{font-size:13px;color:#60728a;line-height:1.6}
@@ -2110,7 +2110,7 @@ body {
 .app-shell .publication-image-editor footer{display:flex;justify-content:flex-end}
 @media(max-width:760px){.app-shell .publication-flow-steps{top:144px;gap:5px;padding:8px}.app-shell .publication-flow-steps button{font-size:11px;padding:10px 6px}.app-shell .publication-image-editor-grid{grid-template-columns:1fr}.app-shell .publication-image-editor{padding:12px}.app-shell .publication-flow-navigation{padding:10px;gap:8px}.app-shell .publication-flow-navigation button{font-size:12px}.app-shell .publication-flow .instagram-preview{height:280px}.app-shell .publication-flow .generator-layout .panel{padding:16px}}
 .app-shell .publication-flow-steps{scroll-margin-top:76px}
-.app-shell .publication-flow-steps button,.app-shell .publication-flow-navigation button,.app-shell .publication-image-edit-actions button,.app-shell .publication-image-editor button,.app-shell .publication-final-preview button,.app-shell .publication-manual-delivery button{font:inherit;border:1px solid #cbd7e6;border-radius:8px;padding:11px 16px;min-height:42px;background:#fff;color:#2d4968;box-shadow:0 1px 2px #173a5810;cursor:pointer}
+.app-shell .publication-flow-steps button,.app-shell .publication-flow-navigation button,.app-shell .publication-image-edit-actions button,.app-shell .publication-image-editor button,.app-shell .publication-final-preview button,.app-shell .publication-manual-delivery button,.app-shell .publication-brain-tools button{font:inherit;border:1px solid #cbd7e6;border-radius:8px;padding:11px 16px;min-height:42px;background:#fff;color:#2d4968;box-shadow:0 1px 2px #173a5810;cursor:pointer}
 .app-shell .publication-flow-navigation .publication-next-step,.app-shell .publication-image-editor footer button{background:#286bd1;color:#fff;border-color:#286bd1;font-weight:600}
 .app-shell .publication-flow button:disabled{opacity:.5;cursor:default}
 .app-shell .publication-flow .publication-upload-action{color:#fff;background:#23384d}
@@ -2134,3 +2134,11 @@ body {
 .app-shell .publication-flow .publication-text-document :is(ul,ol){padding-inline-start:1.5em;margin:0 0 1em}
 .app-shell .publication-flow .publication-text-document img{max-width:100%;height:auto}
 .app-shell .publication-flow .publication-text-document :is(h1,h2,h3,h4){line-height:1.25;margin:1em 0 .5em}
+
+.app-shell .publication-brain-tools{margin:18px 0;padding:16px;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.app-shell .publication-brain-tools>div{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.app-shell .publication-brain-tools h4{margin:0}
+.app-shell .publication-brain-tools details{margin-top:16px}
+.app-shell .publication-brain-tools summary{cursor:pointer;font-weight:600}
+.app-shell .publication-brain-tools p{overflow-wrap:anywhere;line-height:1.6}
+.app-shell .publication-brain-tools textarea{width:100%;min-height:72px;margin:8px 0}

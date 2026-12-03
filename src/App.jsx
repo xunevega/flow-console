@@ -4562,6 +4562,10 @@ function FormattedTextarea({
   );
 }
 
+function captionHashtags(text) {
+  return [...new Set(String(text || "").match(/#[\p{L}\p{N}_-]+/gu) || [])];
+}
+
 function hashtagToken(value) {
   const normalized = String(value || "")
     .normalize("NFD")
@@ -4994,7 +4998,7 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
   const hasMaterial = fileMaterial ? Boolean(materialFilePayload) : Boolean(form.material.trim() || String(seedText || "").trim());
   const generatorDisabled = busy || !hasMaterial;
   const GeneratorWrapper = embedded ? "div" : "main";
-  const generatedHashtags = hashtagsFromGeneratedResults(results.map(editableResultValue), form, generationMemory || ragMemory);
+  const generatedHashtags = embedded ? captionHashtags(results.map(editableResultValue).join("\n")) : hashtagsFromGeneratedResults(results.map(editableResultValue), form, generationMemory || ragMemory);
 
   return (
     <GeneratorWrapper className={`generator-workspace ${embedded ? "embedded-generator" : ""}`}>
@@ -5104,7 +5108,7 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
               {resultSource ? <small>{generatorSourceLabel(resultSource, brainReport)}</small> : null}
             </div>
             <div className="generated-hashtags-panel">
-              <label>{(generationMemory || ragMemory) ? "Hashtags del estilo y del texto" : "Hashtags generados"}</label>
+              <label>{embedded ? "Hashtags incluidos en el texto generado" : (generationMemory || ragMemory) ? "Hashtags del estilo y del texto" : "Hashtags generados"}</label>
               <div>
                 {generatedHashtags.length ? generatedHashtags.join(" ") : "Se generan del estilo guardado y del texto."}
               </div>
@@ -5165,6 +5169,7 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
                     <Button type="button" className="result-copy-button" onClick={() => onUseText({
                       text: editableResultValue(result),
                       html: generatedTextToCaptionHtml(editableResultValue(result)),
+                      hashtags: captionHashtags(editableResultValue(result)),
                     })}>
                       USAR
                     </Button>
@@ -5276,6 +5281,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null);
   const [caption, setCaption] = useState("");
   const [captionHtml, setCaptionHtml] = useState("");
+  const [brainHashtags, setBrainHashtags] = useState([]);
+  const [feedbackOriginal, setFeedbackOriginal] = useState("");
+  const [feedbackNote, setFeedbackNote] = useState("");
   const [imageUrl, setImageUrl] = useState("");
   const [publicationScheduledAt, setPublicationScheduledAt] = useState("");
   const [publicationLinkUrl, setPublicationLinkUrl] = useState("");
@@ -5344,6 +5352,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (draftCaption?.source !== "publication") return;
     if(draftCaption.targetId==='newsletter'){setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
     setCaption(String(draftCaption.caption || draftCaption.text || ""));
+    setFeedbackOriginal(String(draftCaption.caption || draftCaption.text || "")); setBrainHashtags([]); setFeedbackNote("");
     setCaptionHtml(String(draftCaption.captionHtml || ""));
     const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
     setImageUrl(nextMediaUrl);
@@ -5758,6 +5767,50 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
+  async function requestBrainHashtags() {
+    const text = caption.trim();
+    if (!text) return;
+    setBusy("brain-hashtags"); setError("");
+    try {
+      const result = await api("/generator", { method: "POST", body: JSON.stringify({
+        intencion: "Crear", formato: selectedTarget.name, destino: selectedTarget.name, targetId: selectedTarget.id,
+        variantes: 1, materialTipo: "Texto", material: text, currentCaption: text,
+        instrucciones: "Esta petición es SOLO de hashtags para el texto proporcionado. Devuelve una variante con entre 3 y 8 hashtags pertinentes, separados por espacios. No reescribas el texto, no añadas explicación ni etiquetas genéricas por defecto. Respeta las correcciones y el estilo guardados en Cerebro.",
+      }) });
+      if (!/brain/i.test(String(result.source || ""))) throw new Error("No se ha recibido una respuesta de Cerebro. No se añadirán hashtags de otra fuente.");
+      const tags = captionHashtags(normalizeGeneratedVariants(result.variantes || []).join("\n"));
+      setBrainHashtags(tags);
+      setMessage(tags.length ? "Hashtags propuestos por Cerebro. Revísalos y añádelos al texto si encajan." : "Cerebro no ha propuesto hashtags para este texto.");
+    } catch (error) { setError(error.message); }
+    finally { setBusy(""); }
+  }
+
+  function addBrainHashtags() {
+    const existing = new Set(captionHashtags(caption).map(tag => tag.toLowerCase()));
+    const tags = brainHashtags.filter(tag => !existing.has(tag.toLowerCase()));
+    if (!tags.length) { setMessage("Estos hashtags ya están en el texto."); return; }
+    const next = `${caption.trim()}\n\n${tags.join(" ")}`;
+    setCaption(next);
+    setCaptionHtml(sanitizeCaptionHtml(`${captionHtml || generatedTextToCaptionHtml(caption)}${generatedTextToCaptionHtml(tags.join(" "))}`));
+    if (caption.trim() === feedbackOriginal.trim()) setFeedbackOriginal(next);
+    setMessage("Hashtags añadidos al texto. Puedes corregirlos antes de publicar.");
+  }
+
+  async function teachEditorCorrection() {
+    const edited = caption.trim();
+    if (!edited || edited === feedbackOriginal.trim()) return;
+    setBusy("brain-feedback"); setError("");
+    try {
+      await api("/generator/feedback", { method: "POST", body: JSON.stringify({
+        original: feedbackOriginal.trim(), edited,
+        context: { formato: selectedTarget.name, targetId: selectedTarget.id, intencion: "Corregir", material: feedbackNote.trim(), postId: editingPostId || undefined, origen: "editor-publicacion" },
+      }) });
+      setFeedbackOriginal(edited); setFeedbackNote("");
+      setMessage("Correcciones guardadas en Cerebro para próximas generaciones.");
+    } catch (error) { setError(error.message); }
+    finally { setBusy(""); }
+  }
+
   async function resumePublication(post) {
     if (caption.trim() && !window.confirm("¿Abrir esta entrega en el editor? Se sustituirá el contenido que tienes abierto.")) return;
     setBusy(`resume-${post.id}`); setError("");
@@ -5766,6 +5819,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       const draft = result.post;
       setEditingPostId(draft.id);
       setSelectedTargetId(draft.target?.id || draft.targetId || selectedTarget.id);
+      setFeedbackOriginal(String(draft.caption || "")); setBrainHashtags([]); setFeedbackNote("");
       setCaption(String(draft.caption || "")); setCaptionHtml(String(draft.captionHtml || ""));
       setImageUrl(String(draft.videoUrl || draft.imageUrl || draft.media?.url || "")); setMediaSource(null); setImageEditorOpen(false);
       setPublicationScheduledAt(draft.scheduledAt ? toDatetimeLocalValue(draft.scheduledAt) : "");
@@ -5855,6 +5909,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setEditingPostId(draft.postId || "");
     setSelectedTargetId(draft.targetId || "instagram");
     setCaption(String(draft.caption || ""));
+    setFeedbackOriginal(String(draft.caption || "")); setBrainHashtags([]); setFeedbackNote("");
     setCaptionHtml(String(draft.captionHtml || ""));
     setImageUrl(String(draft.imageUrl || ""));
     setPublicationLinkUrl(draft.publicationLinkUrl || "");
@@ -5879,6 +5934,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
+    setFeedbackOriginal(""); setBrainHashtags([]); setFeedbackNote("");
     setEditingPostId("");
     setPublicationLinkUrl("");
     setCaption(selectedTarget.id === "linkedin" ? withNewsletterFooter("").text : "");
@@ -6067,7 +6123,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           <div ref={flowStepsRef} className="publication-editor-layout publication-flow" data-step={composeStep}>
             <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} onClick={()=>setComposeStep(id)}>{label}</button>)}</nav>
             {message&&<div className="publication-flow-feedback notice success" role="status">{message}</div>}{error&&<div className="publication-flow-feedback notice error" role="alert">{error}</div>}
-            <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Ayuda para redactar · opcional</summary>
+            <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Cerebro · generar o revisar texto</summary>
               <Generator
                 embedded
                 targetFormat={selectedTarget.name}
@@ -6080,6 +6136,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     ? withNewsletterFooter(nextText, nextHtml)
                     : { text: String(nextText || ""), html: nextHtml };
                   setCaption(formatted.text);
+                  setFeedbackOriginal(formatted.text); setFeedbackNote("");
+                  setBrainHashtags(captionHashtags(formatted.text));
                   setCaptionHtml(sanitizeCaptionHtml(formatted.html || generatedTextToCaptionHtml(formatted.text)));
                   setMessage(`Texto aplicado al editor de ${selectedTarget.name}. Puedes revisarlo aquí.`);
                   if(generatorDetailsRef.current)generatorDetailsRef.current.open=false;
@@ -6304,6 +6362,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   onChange={setCaption}
                   onHtmlChange={setCaptionHtml}
                 />
+                <section className="publication-brain-tools" aria-label="Hashtags y feedback de Cerebro">
+                  <div><h4>Hashtags de Cerebro</h4><button type="button" disabled={Boolean(busy)||!caption.trim()} onClick={requestBrainHashtags}>{busy==="brain-hashtags"?"Consultando Cerebro…":"Pedir hashtags a Cerebro"}</button></div>
+                  {brainHashtags.length>0&&<><p>{brainHashtags.join(" ")}</p><button type="button" disabled={Boolean(busy)} onClick={addBrainHashtags}>Añadir hashtags al texto</button></>}
+                  <details><summary>Feedback · enseñar mis correcciones a Cerebro</summary><p>Compara la versión recibida con lo que has corregido en este editor. Solo se envía al pulsar el botón.</p><label>Qué debe aprender (opcional)<textarea rows={2} value={feedbackNote} onChange={event=>setFeedbackNote(event.target.value)} placeholder="Por ejemplo: menos promoción y cierres más concretos" /></label><button type="button" disabled={Boolean(busy)||!caption.trim()||caption.trim()===feedbackOriginal.trim()} onClick={teachEditorCorrection}>{busy==="brain-feedback"?"Guardando en Cerebro…":feedbackOriginal?"Enviar correcciones a Cerebro":"Enseñar esta versión a Cerebro"}</button></details>
+                </section>
                 <div className="instagram-caption-meta">
                   <button type="button" onClick={() => {
                     setCaption((current) => `${current}${current ? " " : ""}✨`);

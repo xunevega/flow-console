@@ -183,3 +183,5 @@ El editor de imágenes permite formato, mostrar completa o recortar, zoom, posic
 Pruebas aisladas: `node scripts/test-publication-media.mjs` y `node scripts/test-instagram-connection.mjs` (API simulada, sin envíos externos).
 
 Las entregas pendientes incluyen «Editar y retomar»: recupera texto, HTML, imagen y opciones. Retomar una programada la convierte en borrador y retira su tarea exacta para impedir un envío durante la edición. Guardar cambios, reprogramar o publicar reutiliza el mismo identificador. Las confirmadas y los envíos en curso no se pueden retomar. «Descargar imagen» solo obtiene el archivo y no reabre la edición.
+
+En el paso Contenido se reutiliza el generador de Cerebro, con sus hashtags visibles. El editor pide hashtags al mismo `/api/generator` y permite añadirlos sin repetir los existentes. El feedback del editor usa `/api/generator/feedback` con la versión recibida, la versión corregida, el canal y una explicación opcional. Se envía al pulsar el botón; no se aprende por cada tecla. No se crean servicios nuevos ni se guarda aprendizaje en Flow.
