@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Publica ya en LinkedIn los artículos que Flow tiene en cola (sin esperar al aviso de cada 10 min).
+# Recoge solo artículos autorizados expresamente en Flow. Ejecutar este archivo no los autoriza.
 # Se abre un Chrome: si te pide entrar en LinkedIn, inicia sesión tú y el robot sigue solo.
 export PATH="/usr/local/bin:/opt/homebrew/bin:$HOME/.npm-global/bin:$PATH"
 cd "$(dirname "$0")" || exit 1

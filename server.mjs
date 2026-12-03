@@ -3,6 +3,10 @@ import {createSemanticSearch} from './brain/semantic.mjs';
 import {createKnowledgeService,mountKnowledge} from "./brain/knowledge.mjs";
 import {mountBrainSettings,editorialSettingsContext} from "./brain/settings.mjs";
 import {calendarInstant} from "./calendar-time.mjs";
+import {mountSupervision} from './supervision.mjs';
+import {createOutboundApproval,guardN8nFetch} from './outbound-approval.mjs';
+import {assertOutboundNotQuarantined} from './supervision.mjs';
+import {mountPublicationJobs,deliverApprovedInstagram} from './publication-jobs.mjs';
 import {calendarWorkError,calendarWorkMoment,calendarWorkParts,assertCalendarWorkVersion,calendarCompletion,reopenCalendarWork,addCalendarRelation,retainCalendarWork} from "./calendar-work.mjs";
 import {publicationBodyText} from "./publication-content.mjs";
 import {publicationListItem} from "./publication-list.mjs";
@@ -28,7 +32,7 @@ import { montarRobotLinkedin, ROBOT_QUEUED, tituloYCuerpo, htmlSinTitulo } from 
 import { OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import { montarVisibilidad } from "./visibilidad.mjs";
 import { montarMiVoz, instruccionVoz, aprenderDeCorreccion, registrarCorreccion } from "./mivoz.mjs";
-import { montarAvisosFlow } from "./avisos-flow.mjs";
+import { montarAvisosFlow,registrarAtasco } from "./avisos-flow.mjs";
 import {noticeStableId,noticeConversationUrl,noticeCacheView,mergeNoticeCache,resolveCachedNotice,noticeDraftText,noticeTextHash} from "./notices-cache.mjs";
 import { montarNewsletter, escribirNumero } from "./newsletter.mjs";
 import { montarEstadisticas, tokenPinterest, refreshTokenYoutube, guardarRefreshYoutube, marcarEnlaces, conMarca, YOUTUBE_SCOPES } from "./estadisticas.mjs";
@@ -73,6 +77,7 @@ const sessionSecret = process.env.SESSION_SECRET || "";
 const publicationExternalWorkerUrl = String(process.env.PUBLICATION_EXTERNAL_WORKER_URL || "").replace(/\/+$/, "");
 const publicationExternalWorkerToken = process.env.PUBLICATION_EXTERNAL_WORKER_TOKEN || "";
 const instagramN8nWorkerUrl = String(process.env.INSTAGRAM_EXTERNAL_WORKER_URL || "").replace(/\/instagram\/publish\/?$/, "").replace(/\/+$/, "");
+const browserJobToken=String(process.env.FLOW_BROWSER_JOB_TOKEN||'');
 const dataDirectory = process.env.DATA_DIRECTORY || path.join(root, "data");
 const groupsFile = path.join(dataDirectory, "groups.json");
 const noticesFile = path.join(dataDirectory, "notices.json");
@@ -95,6 +100,13 @@ const configuredPublicOrigin = normalizePublicOrigin(
   || process.env.RAILWAY_PUBLIC_DOMAIN
   || ""
 );
+const outbound=createOutboundApproval({directory:dataDirectory,secret:sessionSecret,humanSession:validSession,sessionToken:req=>readCookies(req).flow_console_session,expectedOrigin:req=>configuredPublicOrigin||`${req.protocol}://${req.get('host')}`,isBrain,onBlocked:registrarAtasco,assertSafety:()=>assertOutboundNotQuarantined(dataDirectory),jobEnvelope:async(post,record)=>{const envelope=await approvedPublicationEnvelope({payload:{...post,postId:record.resourceId||''},req:{protocol:'https',get:()=>new URL(configuredPublicOrigin||'https://flow.local').host}});if(post.probe||post.synthetic||post.provenance?.probe||post.provenance?.synthetic)envelope.provenance={probe:true};return envelope;}});
+const fetch=guardN8nFetch({fetchImpl:globalThis.fetch,n8nUrl,policy:outbound,onBlocked:registrarAtasco,verifyJobDispatch:async(current,body,url)=>{
+  if(current.envelope?.target!=='instagram'||!current.job||body?.protocol!=='flow-browser-job-v1'||body.postId!==current.job.postId||body.jobId!==current.job.postId||body.jobHash!==current.job.jobHash||body.approvalId!==current.id)return false;
+  if(Object.keys(body).some(key=>!['postId','jobId','jobHash','approvalId','protocol'].includes(key)))return false;
+  const expected=new URL(`${n8nUrl}${current.envelope.payload.target.webhookPath}`);if(url.href!==expected.href)return false;
+  const post=(await readPublicationPosts()).find(p=>p.id===body.postId);return Boolean(post&&post.status==='authorized_job_ready'&&post.approvalId===current.id&&await outbound.canDispatch(post));
+}});
 const aeternalBlogApiUrl = String(process.env.AETERNAL_BLOG_API_URL || "https://aeternal-flow.es/api/publicar.php").trim();
 const aeternalBlogApiToken = String(process.env.AETERNAL_BLOG_API_TOKEN || process.env.BLOG_API_TOKEN || "").trim();
 const aeternalBlogArticlesApiUrl = String(process.env.AETERNAL_BLOG_ARTICLES_API_URL || deriveBlogArticlesApiUrl(aeternalBlogApiUrl)).trim();
@@ -228,6 +240,8 @@ app.use((req, res, next) => {
     || pathName === "/api/publications/post"
     || pathName === "/api/publications/preflight"
     || pathName === "/api/instagram/post"
+    || pathName === "/api/outbound/check"
+    || pathName === "/api/outbound/authorize"
   );
   // El robot del Mac no tiene sesión: entra con su propia clave (se comprueba en estadisticas.mjs).
   if (req.method === "POST" && pathName === "/api/estadisticas/robot") return robotJsonParser(req, res, next);
@@ -269,6 +283,7 @@ async function newsletterFeedback(event) {
   if (event.kind === "newsletter_result" && newsletterWeekly) { await newsletterWeekly.sent(event); return {ok:true,stored:true,status:"recorded"}; }
   throw new Error("No hay un registro disponible para este feedback de newsletter.");
 }
+mountSupervision(app,{dataDirectory,registerIncident:registrarAtasco});
 mountBrainBridge(app, {knowledge,newsletterWeekly,requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,registrarCorreccion,requestAeternalBlogArticles});
 mountBrainSettings(app,{requireAuth});
 mountKnowledge(app,{requireAuth,service:knowledge});
@@ -358,6 +373,9 @@ async function withJsonFileLocks(files, action) {
 function jsonMutationFilesForRequest(req) {
   if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return [];
   const pathName = String(req.path || req.url || "").split("?")[0];
+  // Instagram callbacks must acquire the post lock while the dispatch request
+  // waits on n8n. Its dedicated handler takes short locks around each mutation.
+  if(req.method==='POST'&&['/api/publications/post','/api/instagram/post'].includes(pathName)&&req.body?.action==='publish'&&String(req.body.targetId||req.body.target?.id||'instagram')==='instagram')return [];
   const files = [];
   const add = (file) => files.push(file);
   if (pathName.startsWith("/api/groups")) add(groupsFile);
@@ -2688,7 +2706,7 @@ async function removeCalendarTasks(tasks, removedTasks) {
   const linked = post => removedTasks.some(task => task.publicationPostId === post.id
     || post.calendarTaskId === task.id || task.id === `publication-scheduled-${post.id}`);
   const pending = posts.filter(post => linked(post) && !post.publishedAt && !confirmedPublicationStatus(post.status));
-  if (pending.some(post => ["publishing", "robot_publishing", "robot_queued"].includes(post.status))) {
+  if (pending.some(post => ["publishing", "robot_publishing", "robot_queued", "authorized_job_ready", "external_publishing"].includes(post.status))) {
     throw Object.assign(new Error("Una publicación vinculada se está enviando. Espera al resultado antes de borrar su tarea."), { status: 409 });
   }
   const cancelledIds = new Set(pending.filter(post => post.action === "schedule" || ["schedule", "scheduled"].includes(post.status)).map(post => post.id));
@@ -3646,6 +3664,12 @@ async function publicationPreflight(payload, workerHealth = null) {
   const block = (id, label, detail = "") => add(id, label, "block", detail);
   if (!publicationBodyText(payload?.caption)) block("caption", "Falta contenido", "Escribe la publicación: el cierre de newsletter es solo la plantilla.");
   else ok("caption", "Texto OK", `${String(payload.caption || "").length} caracteres.`);
+  try { await assertOutboundNotQuarantined(dataDirectory); }
+  catch(error) { block('audit-hold','Salidas retenidas por Auditoría',error.message); }
+  if(!['instagram','linkedin','youtube','pinterest','blog'].includes(targetId)||(targetId==='linkedin'&&publicationExternalWorkerUrl)) {
+    block('outbound-contract','Entrega bloqueada por contrato','Este transporte aún no acredita autorización, contenido y archivo exactos en su último paso. Puedes conservar y editar el borrador.');
+    return {ok:false,level:'block',checks};
+  }
   if (targetId === "youtube") {
     if (youtubeUploadConfigured()) ok("youtube", "YouTube OK", `Publica como ${youtubePrivacyStatus}.`);
     else block("youtube", "YouTube sin OAuth", "Faltan credenciales o refresh token. Autoriza en /oauth/youtube/start.");
@@ -3689,10 +3713,11 @@ async function publicationPreflight(payload, workerHealth = null) {
     if (payload?.options?.linkedinMode === "article") ok("mode", "Artículo LinkedIn", payload.imageUrl ? "Con imagen de portada." : "Sin imagen de portada.");
   } else if (targetId === "instagram") {
     if (!n8nConfigured()) block("instagram", "n8n sin conectar", "La entrega de Instagram usa el flujo de n8n.");
+    else if(browserJobToken.length<32)block('instagram','Publicador sin permiso limitado','Falta configurar la credencial aislada del publicador.');
     else {
       const instagramWorker = await externalWorkerHealth(instagramN8nWorkerUrl);
-      if (instagramWorker.ok) ok("instagram", "Instagram por n8n", "Se abre Instagram en el Mac publicador; puedes iniciar sesión allí y el envío continúa.");
-      else warn("instagram", "Revisar publicador de Instagram", instagramWorker.error || "El navegador necesita iniciar sesión.");
+      if(instagramWorker.ok&&instagramWorker.publicationJobProtocol==='flow-browser-job-v1'&&instagramWorker.accountId)ok('instagram','Instagram por n8n con entrega autorizada',`Cuenta acreditada: ${instagramWorker.accountId}. Se abre Instagram en el Mac para esta pieza concreta; el último clic requiere el permiso de Flow.`);
+      else block('instagram','Revisar publicador de Instagram',instagramWorker.error||'El publicador todavía no acredita el protocolo de entrega autorizada.');
     }
     if (safeUrl(payload.imageUrl || payload.videoUrl)) ok("media", "Media OK");
     else block("media", "Falta media", "Instagram necesita imagen o vídeo.");
@@ -3759,6 +3784,8 @@ async function externalWorkerHealth(workerUrl = publicationExternalWorkerUrl) {
       configured: true,
       loggedIn: Boolean(result?.loggedIn),
       service: result?.service || "worker",
+      publicationJobProtocol:result?.publicationJobProtocol||null,
+      accountId:/^\d+$/.test(String(result?.accountId||''))?String(result.accountId):null,
       checkedAt, cached:false,
       error: response.ok ? "" : `worker respondió ${response.status}`,
     };
@@ -4488,6 +4515,7 @@ async function publishToPinterest(payload) {
 }
 
 async function publishPublicationPayload(payload, source = "flow-console") {
+  outbound.assert('publication.publish');
   marcarEnlaces(payload);
   if (payload?.target?.id === "linkedin" && publicationExternalWorkerUrl) {
     return publishWithExternalWorker(payload, "/linkedin/publish");
@@ -4598,7 +4626,7 @@ async function completeCalendarTask(id,body,{legacy=false,edit=null}={}) {
   assertCalendarWorkVersion(task,body,{required:!legacy});
   if(calendarActivity(task))throw calendarWorkError('Este registro ya acredita una publicación real; úsalo como fuente de otra tarea.',409,{task});
   const linked=posts.filter(post=>calendarPostLinked(post,task));
-  if(linked.some(post=>['publishing','robot_publishing','robot_queued'].includes(post.status)))throw calendarWorkError('La publicación vinculada se está enviando. Espera al resultado.',409,{task});
+  if(linked.some(post=>['publishing','robot_publishing','robot_queued','authorized_job_ready','external_publishing'].includes(post.status)))throw calendarWorkError('La publicación vinculada se está enviando. Espera al resultado.',409,{task});
   const pending=linked.filter(post=>!calendarPostDelivered(post));
   const scheduled=pending.filter(post=>post.action==='schedule'||['scheduled','schedule'].includes(post.status));
   if(scheduled.length&&body.cancelScheduledPublication!==true)throw calendarWorkError('La tarea tiene una publicación programada. Confirma su cancelación para evitar una entrega duplicada.',409,{task,needsCancellation:true,publicationIds:scheduled.map(p=>p.id)});
@@ -4883,6 +4911,10 @@ function cleanGroups(value) {
 }
 
 async function n8n(pathname, options = {}) {
+  if(!['GET','HEAD'].includes(String(options.method||'GET').toUpperCase())){
+    const approval=outbound.assert('workflow.deactivate');
+    if(pathname!==`/workflows/${encodeURIComponent(approval.envelope.resourceId)}/deactivate`)throw Object.assign(new Error('La autorización no permite este cambio de workflow.'),{status:403,code:'OUTBOUND_APPROVAL_REQUIRED'});
+  }
   const response = await fetch(`${n8nUrl}/api/v1${pathname}`, {
     ...options,
     headers: {
@@ -5838,6 +5870,57 @@ app.head("/healthz", healthcheckResponse);
 app.get("/api/health", healthcheckResponse);
 app.head("/api/health", healthcheckResponse);
 
+async function frozenOutboundMedia(values,req) {
+  const media=[];
+  for(const value of [...new Set(values.filter(Boolean))]){
+    const inline=String(value).match(/^data:image\/(?:png|jpe?g|webp|gif);base64,([A-Za-z0-9+/=\r\n]+)$/i);
+    if(inline){const bytes=Buffer.from(inline[1],'base64');media.push({inline:true,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});continue;}
+    const expected=publicOrigin(req),url=new URL(value,expected||'http://flow.local');
+    if(/^https?:/i.test(value)&&url.origin!==expected)throw Object.assign(new Error('Importa el medio a Flow antes de autorizar: una URL externa mutable no identifica sus bytes.'),{status:403,code:'OUTBOUND_MEDIA_UNPROVEN'});
+    let file;const library=url.pathname.match(/^\/media\/publication-library\/([^/]+)\/([^/]+)$/);
+    if(library)file=(await findPublicationLibraryFile(safeLibraryName(library[1]),path.basename(library[2])))?.fullPath;
+    else if(/^\/media\/(?:publications|instagram)\//.test(url.pathname))file=path.join(publicationMediaDirectory,path.basename(url.pathname));
+    if(!file)throw Object.assign(new Error('El medio no está congelado en Flow para autorizarlo.'),{status:403,code:'OUTBOUND_MEDIA_UNPROVEN'});
+    const bytes=await fs.readFile(file);media.push({url:value,sha256:crypto.createHash('sha256').update(bytes).digest('hex'),bytes:bytes.length});
+  }
+  return media;
+}
+function outboundHtmlMedia(html){
+  if(/<\s*(?:script|iframe|object)\b|\bsrcset\s*=|background[^;>]*url\s*\(/i.test(html))throw Object.assign(new Error('El HTML contiene recursos externos que no se pueden congelar para esta autorización.'),{status:403,code:'OUTBOUND_MEDIA_UNPROVEN'});
+  return [...String(html||'').matchAll(/<(?:img|video|source)\b[^>]*src=["']([^"']+)["']/gi)].map(m=>m[1]);
+}
+async function approvedPublicationEnvelope({payload,req}) {
+  const targets=await readPublicationTargets(),id=String(payload.targetId||payload.target?.id||'instagram'),target=targets.find(t=>t.id===id);
+  if(!target)throw Object.assign(new Error('El destino no está configurado.'),{status:400});
+  if(!['instagram','linkedin','youtube','pinterest','blog'].includes(id)||(id==='linkedin'&&publicationExternalWorkerUrl))throw Object.assign(new Error('Este transporte aún no valida el permiso y el contenido exacto antes del último clic. Se mantiene bloqueado; no se ha enviado nada.'),{status:403,code:'OUTBOUND_TRANSPORT_UNPROVEN'});
+  let instagramAccountId=null;
+  if(id==='instagram'){
+    if(browserJobToken.length<32||!n8nConfigured())throw Object.assign(new Error('La entrega externa no tiene configuradas sus credenciales limitadas.'),{status:403,code:'OUTBOUND_TRANSPORT_UNPROVEN'});
+    const worker=await externalWorkerHealth(instagramN8nWorkerUrl);if(!worker.ok||worker.publicationJobProtocol!=='flow-browser-job-v1')throw Object.assign(new Error('El publicador externo aún no acredita la validación final de esta entrega.'),{status:403,code:'OUTBOUND_TRANSPORT_UNPROVEN'});
+    if(!worker.accountId)throw Object.assign(new Error('El publicador no acredita qué cuenta de Instagram recibiría esta pieza. Revisa la sesión antes de autorizarla.'),{status:403,code:'OUTBOUND_ACCOUNT_UNPROVEN'});instagramAccountId=worker.accountId;
+    if(String(payload.caption||'').length>2200)throw Object.assign(new Error('Instagram admite hasta 2200 caracteres. Corrige el texto antes de autorizarlo.'),{status:400});
+  }
+  const cleaned=cleanPublicationPayload({...payload,target});
+  if(cleaned.action!=='publish')throw Object.assign(new Error('Una programación o borrador no autoriza un envío.'),{status:403});
+  marcarEnlaces(cleaned);
+  if(!cleaned.originalCaption?.trim())cleaned.originalCaption=cleaned.caption;
+  const media=await frozenOutboundMedia([cleaned.imageUrl,cleaned.videoUrl,...outboundHtmlMedia(cleaned.captionHtml)],req);
+  const ancestors=[];
+  if(payload.postId){const stored=(await readPublicationPosts()).find(post=>post.id===payload.postId);if(!stored)throw Object.assign(new Error('La pieza guardada no existe; no se puede acreditar su procedencia.'),{status:403,code:'OUTBOUND_LINEAGE_UNKNOWN'});ancestors.push(stored);}
+  if(payload.sourcePieceId){const saved=JSON.parse(await fs.readFile(path.join(dataDirectory,'distribucion.json'),'utf8')),piece=(saved.piezas||[]).find(p=>p.id===payload.sourcePieceId);if(!piece)throw Object.assign(new Error('La fuente editorial no está acreditada.'),{status:403,code:'OUTBOUND_LINEAGE_UNKNOWN'});ancestors.push(piece);}
+  const synthetic=value=>Boolean(value?.probe||value?.synthetic||value?.isProbe||value?.provenance?.probe||value?.provenance?.synthetic||/^(?:ivan|iván|probe|synthetic)$/i.test(String(value?.provenance?.origin||value?.origin||value?.source||'')));
+  const probe=ancestors.some(value=>synthetic(value)||(value.ancestors||value.provenance?.ancestors||[]).some(synthetic));
+  const delivery=id==='pinterest'?{...pinterestTitleAndDescription(cleaned.caption,cleaned.options?.title),boardId:pinterestBoardId,defaultLink:pinterestLinkUrl}:id==='youtube'?{...youtubeTitleAndDescription(cleaned.caption,cleaned.options?.title),privacyStatus:youtubePrivacyStatus,categoryId:youtubeCategoryId}:id==='blog'?aeternalBlogPayload(cleaned):null;
+  return{operation:'publication.publish',resourceId:String(payload.postId||''),target:id,payload:cleaned,media,delivery,...(id==='instagram'?{transport:{protocol:'flow-browser-job-v1',webhookPath:cleaned.target.webhookPath,worker:instagramN8nWorkerUrl,accountId:instagramAccountId}}:{}),provenance:{probe}};
+}
+outbound.register('publication.publish',approvedPublicationEnvelope);
+for(const operation of ['workflow.run','workflow.retry','workflow.activate'])outbound.register(operation,()=>{throw Object.assign(new Error('Este workflow no tiene efectos, contenido y destinatarios congelados bajo el contrato de autorización. No se puede ejecutarlo o activarlo.'),{status:403,code:'OUTBOUND_SCOPE_UNPROVEN'});});
+outbound.register('workflow.deactivate',({resourceId,payload})=>({operation:'workflow.deactivate',resourceId,target:resourceId,payload}));
+outbound.register('blog.update',async({resourceId,payload,req})=>({operation:'blog.update',resourceId,target:resourceId,payload,media:await frozenOutboundMedia([payload.image_url,payload.media_url,payload.imageUrl,payload.videoUrl,...outboundHtmlMedia([payload.body,payload.content,payload.html,payload.captionHtml,payload.htmlContent].filter(Boolean).join('\n'))],req)}));
+app.get('/api/outbound/session',requireAuth,(req,res)=>{try{res.json(outbound.session(req));}catch(error){res.status(error.status||403).json({error:error.message});}});
+app.post('/api/outbound/check',requireAuth,async(req,res)=>{try{res.json(await outbound.check(req,req.body||{}));}catch(error){res.status(error.status||403).json({eligible:false,error:error.message,code:error.code});}});
+app.post('/api/outbound/authorize',requireAuth,async(req,res)=>{try{res.json(await outbound.authorize(req,req.body||{}));}catch(error){res.status(error.status||403).json({error:error.message,code:error.code});}});
+
 app.post("/api/login", (req, res) => {
   if (!configured()) {
     return res.status(503).json({ error: "Faltan variables de entorno del servidor" });
@@ -6083,7 +6166,7 @@ app.get("/oauth/linkedin/callback", async (req, res) => {
   }
 });
 
-montarRobotLinkedin(app, {
+montarRobotLinkedin(app, { outbound, onStalled:registrarAtasco,
   readPublicationPosts,
   writePublicationPosts,
   publicOrigin,
@@ -6461,7 +6544,7 @@ app.patch("/api/calendar/tasks/:id", requireAuth, async (req, res) => {
     if(activity&&(cleaned.status!=='done'||cleaned.dueDate!==task.dueDate||cleaned.time!==task.time||cleaned.project!==task.project))throw calendarWorkError('Este registro acredita una publicación real; puedes corregir su título o notas, pero no mover la fecha ni reabrirla.',409,{task});
     if(task.status!=='done'&&cleaned.status==='done')return res.json(await completeCalendarTask(task.id,{...req.body,source:{kind:'manual'}},{legacy:true,edit:req.body}));
     const allLinked=posts.filter(post=>calendarPostLinked(post,task));
-    if(allLinked.some(post=>['publishing','robot_publishing','robot_queued'].includes(post.status))&&(cleaned.status!==task.status||['dueDate','time','notes','title','project'].some(key=>cleaned[key]!==task[key])))throw calendarWorkError('La publicación vinculada se está enviando. Espera al resultado antes de editar la tarea.',409,{task});
+    if(allLinked.some(post=>['publishing','robot_publishing','robot_queued','authorized_job_ready','external_publishing'].includes(post.status))&&(cleaned.status!==task.status||['dueDate','time','notes','title','project'].some(key=>cleaned[key]!==task[key])))throw calendarWorkError('La publicación vinculada se está enviando. Espera al resultado antes de editar la tarea.',409,{task});
     const linked=allLinked.filter(post=>!calendarPostDelivered(post));
     let next=cleaned;
     if(task.status==='done'&&cleaned.status!=='done'){const reopened=reopenCalendarWork(task);next={...cleaned,completion:null,completionHistory:reopened.completionHistory};}
@@ -7382,6 +7465,7 @@ app.patch('/api/notices/:id',requireAuth,async(req,res)=>{
 
 app.post("/api/workflows/:id/run", requireAuth, async (req, res) => {
   try {
+    await outbound.consume(req,{operation:'workflow.run',resourceId:req.params.id,payload:req.body||{}});
     const pathName = await resolveWorkflowWebhook(req.params.id);
     const context = req.body && typeof req.body === "object" ? req.body : {};
     const subject = String(context.subject || context.title || "").trim();
@@ -7465,11 +7549,10 @@ app.post("/api/workflows/:id/:action", requireAuth, async (req, res) => {
     return res.status(404).json({ error: "Acción no disponible" });
   }
   try {
-    const workflow = await n8n(
-      `/workflows/${encodeURIComponent(req.params.id)}/${action}`,
-      { method: "POST", body: "{}" },
-    );
-    res.json({ active: Boolean(workflow?.active || workflow?.activeVersionId) });
+    const approval=await outbound.consume(req,{operation:'workflow.'+action,resourceId:req.params.id,payload:req.body||{}});
+    if(approval.duplicate)return res.json(approval.receipt.result);
+    const workflow=await outbound.run(approval,()=>n8n(`/workflows/${encodeURIComponent(req.params.id)}/${action}`,{method:'POST',body:'{}'}));
+    const result={active:Boolean(workflow?.active||workflow?.activeVersionId)};await outbound.finish(approval,result);res.json(result);
   } catch (error) {
     res.status(error.status || 502).json({ error: error.message });
   }
@@ -7477,6 +7560,7 @@ app.post("/api/workflows/:id/:action", requireAuth, async (req, res) => {
 
 app.post("/api/executions/:id/retry", requireAuth, async (req, res) => {
   try {
+    await outbound.consume(req,{operation:'workflow.retry',resourceId:req.params.id,payload:req.body||{}});
     const execution = await n8n(
       `/executions/${encodeURIComponent(req.params.id)}/retry`,
       { method: "POST", body: JSON.stringify({ loadWorkflow: true }) },
@@ -7931,8 +8015,9 @@ montarEstadisticas(app, {
 
 montarMiVoz(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
 montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, registrarCorreccion:noticeCorrection });
-montarNewsletter(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin, weekly:isExecutor()?{load:()=>remote("/api/brain/newsletter/weekly"),sync:()=>remote("/api/brain/newsletter/weekly/sync",{method:"POST",body:{}})}:newsletterWeekly, ...(isExecutor()?{redactarNumero:body=>remote("/api/brain/newsletter",{method:"POST",body})}:{}), feedback:newsletterFeedback });
+montarNewsletter(app, { outbound, onStalled:registrarAtasco, requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin, weekly:isExecutor()?{load:()=>remote("/api/brain/newsletter/weekly"),sync:()=>remote("/api/brain/newsletter/weekly/sync",{method:"POST",body:{}})}:newsletterWeekly, ...(isExecutor()?{redactarNumero:body=>remote("/api/brain/newsletter",{method:"POST",body})}:{}), feedback:newsletterFeedback });
 montarVisibilidad(app, {
+  outbound,
   readPublicationPosts,
   readPublicationTargets,
   requireAuth,
@@ -7955,7 +8040,7 @@ app.post("/api/publications/posts/:id/resume", requireAuth, async (req, res) => 
       const index = posts.findIndex(post => post.id === req.params.id);
       if (index < 0) return res.status(404).json({ error: "Entrega no encontrada" });
       const current = posts[index];
-      if (current.publishedAt || confirmedPublicationStatus(current.status) || ["publishing", "robot_publishing", "robot_queued"].includes(current.status)) return res.status(409).json({ error: "Esta entrega ya está publicada o se está enviando; no se puede retomar." });
+      if (current.publishedAt || confirmedPublicationStatus(current.status) || ["publishing", "robot_publishing", "robot_queued", "authorized_job_ready", "external_publishing"].includes(current.status)) return res.status(409).json({ error: "Esta entrega ya está publicada o se está enviando; no se puede retomar." });
       const wasScheduled = current.action === "schedule" && ["schedule", "scheduled"].includes(current.status);
       posts[index] = { ...current, action: "draft", status: "draft", updatedAt: new Date().toISOString() };
       await writePublicationPosts(posts);
@@ -7974,7 +8059,7 @@ app.delete("/api/publications/posts/:id", requireAuth, async (req, res) => {
       const posts = await readPublicationPosts();
       const post = posts.find(item => item.id === req.params.id);
       if (!post) return res.status(404).json({ error: "Entrega no encontrada" });
-      if (["publishing", "robot_publishing", "robot_queued"].includes(post.status)) return res.status(409).json({ error: "Está enviándose. Espera al resultado antes de eliminarla." });
+      if (["publishing", "robot_publishing", "robot_queued", "authorized_job_ready", "external_publishing"].includes(post.status)) return res.status(409).json({ error: "Está enviándose. Espera al resultado antes de eliminarla." });
       const tasks = await readCalendarTasks();
       const linked = task => task.publicationPostId === post.id || task.id === post.calendarTaskId;
       await writePublicationPosts(posts.filter(item => item.id !== post.id));
@@ -8263,11 +8348,14 @@ app.get("/api/blog/articles", requireAuth, async (req, res) => {
 
 app.put("/api/blog/articles/:slug", requireAuth, async (req, res) => {
   try {
+    const approval=await outbound.consume(req,{operation:'blog.update',resourceId:req.params.slug,payload:req.body||{}});
+    if(approval.duplicate)return res.json(approval.receipt.result);
     const slug = String(req.params.slug || "").trim();
-    const result = await requestAeternalBlogArticles(`?slug=${encodeURIComponent(slug)}`, {
+    const result = await outbound.run(approval,()=>requestAeternalBlogArticles(`?slug=${encodeURIComponent(slug)}`, {
       method: "PUT",
       body: req.body || {},
-    });
+    }));
+    await outbound.finish(approval,result);
     res.json(result);
   } catch (error) {
     res.status(error.status || 502).json({ error: `No se pudo actualizar el artículo: ${error.message}` });
@@ -8351,8 +8439,39 @@ app.post('/api/publications/manual-delivery',requireAuth,async(req,res)=>{
   try{res.json(await registerManualDelivery(req.body));}catch(error){res.status(error.status||500).json({error:error.message});}
 });
 
+async function updatePublicationJob(id,change){
+  return withJsonFileLock(publicationPostsFile,async()=>{
+    const posts=await readPublicationPosts(),index=posts.findIndex(post=>post.id===id),current=index<0?null:posts[index];
+    const next=await change(current);if(next&&next!==current){if(index<0)posts.unshift(next);else posts[index]=next;await writePublicationPosts(posts);}return next;
+  });
+}
+mountPublicationJobs(app,{outbound,workerToken:()=>browserJobToken,updatePost:updatePublicationJob,onBlocked:registrarAtasco,onConfirmed:async post=>{
+  let calendarError=null;await rememberPublishedCalendarTask(post).catch(error=>{calendarError=error.message;});
+  const training=await rememberPublicationInTraining(post).catch(error=>({learned:false,error:error.message}));
+  const feedback=await registerPublicationCorrection(post).catch(error=>error.receipt||{ok:false,stored:false,status:'failed',error:error.message,retryable:true});
+  try{return await updatePublicationJob(post.id,current=>current?{...current,training:publicationTrainingRecord(training),feedback,...(calendarError?{calendarError}:{})}:null);}
+  catch(error){return{...post,training:publicationTrainingRecord(training),feedback,feedbackPersistenceError:error.message,...(calendarError?{calendarError}:{})};}
+}});
+async function deliverInstagramFromOwner(req){
+  return deliverApprovedInstagram(req,{outbound,onBlocked:registrarAtasco,load:async id=>(await readPublicationPosts()).find(post=>post.id===id),markUncertain:async(id,error)=>updatePublicationJob(id,current=>!current||current.publishedAt||current.workerReceipt?current:{...current,status:'publication_uncertain',lastError:error.message,updatedAt:new Date().toISOString()}),
+    stage:async(payload,approval)=>withJsonFileLock(publicationPostsFile,async()=>{
+      const posts=await readPublicationPosts(),id=String(req.body?.postId||'')||crypto.randomUUID(),existing=posts.find(post=>post.id===id);
+      if(existing&&(existing.publishedAt||confirmedPublicationStatus(existing.status)||['publishing','robot_publishing','robot_queued','authorized_job_ready','external_publishing'].includes(existing.status)))throw Object.assign(new Error('La pieza ya está publicada o se está entregando.'),{status:409});
+      const now=new Date().toISOString(),post={...existing,...payload,id,status:'authorized_job_ready',approvalId:approval.id,approvalScopeHash:approval.scopeHash,createdAt:existing?.createdAt||now,updatedAt:now,publishedAt:null,result:null,lastError:null,deliveryMode:'external_flow_authorized'};
+      Object.assign(post,await outbound.bindJob(approval,post));await writePublicationPosts([post,...posts.filter(item=>item.id!==id)]);return post;
+    }),
+    transport:async references=>{
+      outbound.assert('publication.publish');const current=outbound.current(),webhookPath=cleanWebhookPath(current.envelope.payload.target.webhookPath);
+      const response=await fetch(`${n8nUrl}${webhookPath}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(references),signal:AbortSignal.timeout(720000)});
+      const text=await response.text();let result;try{result=JSON.parse(text);}catch{result={};}
+      if(!response.ok||result?.ok===false)throw Object.assign(new Error(result?.error||result?.message||`n8n respondió ${response.status}`),{status:502});
+      return result;
+    }
+  });
+}
+
 async function handlePublicationSubmit(req, res) {
-  let payload;
+  let payload,approval;
   try {
     const targets = await readPublicationTargets();
     const requestedTargetId = String(req.body?.targetId || req.body?.target?.id || "instagram");
@@ -8380,7 +8499,7 @@ async function handlePublicationSubmit(req, res) {
     const editingId = String(req.body?.postId || "");
     const existing = editingId ? posts.find(post => post.id === editingId) : null;
     if (editingId && !existing) return res.status(404).json({ error: "La entrega que editabas ya no existe." });
-    if (existing && (existing.publishedAt || confirmedPublicationStatus(existing.status) || ["publishing", "robot_publishing", "robot_queued"].includes(existing.status))) return res.status(409).json({ error: "La entrega ya está publicada o en proceso de envío." });
+    if (existing && (existing.publishedAt || confirmedPublicationStatus(existing.status) || ["publishing", "robot_publishing", "robot_queued", "authorized_job_ready", "external_publishing"].includes(existing.status))) return res.status(409).json({ error: "La entrega ya está publicada o en proceso de envío." });
     if (existing && (existing.target?.id || existing.targetId) !== payload.target.id) return res.status(409).json({ error: "Retoma la entrega en su destino original." });
     const fingerprint = publicationFingerprint(payload);
     if (payload.action === "publish" && !req.body?.force) {
@@ -8407,9 +8526,13 @@ async function handlePublicationSubmit(req, res) {
       }
     }
 
+    if(payload.action==='publish'&&payload.target.id==='instagram')return res.json(await deliverInstagramFromOwner(req));
     let flowResult = null;
     if (payload.action === "publish") {
-      flowResult = await publishPublicationPayload(payload);
+      approval=await outbound.consume(req,{operation:'publication.publish',payload:req.body||{}});
+      if(approval.duplicate)return res.json(approval.receipt.result);
+      payload=approval.envelope.payload;
+      flowResult=await outbound.run(approval,()=>publishPublicationPayload(payload));
     }
 
     const now = new Date().toISOString();
@@ -8419,6 +8542,7 @@ async function handlePublicationSubmit(req, res) {
       ...existing,
       id: existing?.id || crypto.randomUUID(),
       ...payload,
+      ...(approval?{approvalId:approval.id,approvalScopeHash:approval.scopeHash}:{}),
       status: publicationDeliveryStatus(payload, flowResult),
       publishedAt,
       result: flowResult,
@@ -8468,14 +8592,13 @@ async function handlePublicationSubmit(req, res) {
         await writePublicationPosts(stored);
       }
     }
-    res.json({
-      ok: true,
-      post,
-      result: flowResult,
-      feedback,
-      ...publicationTrainingResponse(training),
-    });
+    if(approval&&post.status===ROBOT_QUEUED){Object.assign(post,await outbound.bindJob(approval,post));const stored=await readPublicationPosts();await writePublicationPosts(stored.map(item=>item.id===post.id?post:item));}
+    const response={ok:true,post,result:flowResult,feedback,...publicationTrainingResponse(training)};
+    if(approval)await outbound.finish(approval,response);
+    res.json(response);
   } catch (error) {
+    if(approval)await outbound.finish(approval,{ok:false,status:'uncertain',error:error.message}).catch(()=>{});
+    if(error.code?.startsWith('OUTBOUND_')||error.code==='PROBE_CANNOT_REQUEST_APPROVAL')return res.status(error.status||403).json({error:error.message,code:error.code,approvalId:error.approvalId,postId:error.postId,receipt:error.receipt});
     const timedOut = error?.name === "TimeoutError";
     const targetId = String(payload?.target?.id || "");
     const targetName = payload?.target?.name || "el destino seleccionado";
@@ -8497,72 +8620,17 @@ async function handlePublicationSubmit(req, res) {
 app.post("/api/publications/post", requireAuth, handlePublicationSubmit);
 app.post("/api/instagram/post", requireAuth, handlePublicationSubmit);
 
+const observedScheduledBlocks=new Set();
 async function processScheduledPublicationPosts() {
-  if (!configured()) return;
-  return withJsonFileLocks([publicationPostsFile, calendarTasksFile], async () => {
-    const posts = await readPublicationPosts();
-    const now = Date.now();
-    let changed = false;
-    const nextPosts = [];
-
-    for (const post of posts) {
-      const due = post.action === "schedule"
-        && post.scheduledAt
-        && new Date(post.scheduledAt).getTime() <= now
-        && ["schedule", "scheduled"].includes(post.status);
-
-      if (!due) {
-        nextPosts.push(post);
-        continue;
-      }
-
-      const publishing = {
-        ...post,
-        status: "publishing",
-        updatedAt: new Date().toISOString(),
-        lastError: null,
-      };
-      nextPosts.push(publishing);
-      changed = true;
-      await writePublicationPosts(nextPosts.concat(posts.slice(nextPosts.length)));
-
-      try {
-        if (!publishing.target?.webhookPath) {
-          throw new Error(`El destino ${publishing.target?.name || "seleccionado"} no tiene webhook n8n configurado`);
-        }
-        const result = await publishPublicationPayload(publishing, "flow-console-scheduler");
-        const status = publicationDeliveryStatus({ ...publishing, action: "publish" }, result);
-        const confirmed = confirmedPublicationStatus(result?.status);
-        Object.assign(publishing, {
-          status,
-          result,
-          publishedAt: confirmed ? (result?.publishedAt || new Date().toISOString()) : null,
-          updatedAt: new Date().toISOString(),
-        });
-        if (publishing.target?.id === "blog" && publishing.publishedAt) {
-          publishing.publicUrl = result?.publicUrl || result?.url || "";
-          publishing.result = {
-            ...(publishing.result || {}),
-            publicUrl: publishing.publicUrl,
-            url: publishing.publicUrl,
-          };
-        }
-        if (publishing.publishedAt) {
-          const training = await rememberPublicationInTraining(publishing);
-          publishing.training = publicationTrainingRecord(training);
-          await rememberPublishedCalendarTask(publishing).catch(() => {});
-        }
-      } catch (error) {
-        Object.assign(publishing, {
-          status: "error",
-          lastError: error.message,
-          updatedAt: new Date().toISOString(),
-        });
-      }
-    }
-
-    if (changed) await writePublicationPosts(nextPosts);
-  });
+  // Observing a due record is not an execution attempt or permission to send.
+  const posts=await readPublicationPosts(),now=Date.now();
+  for(const post of posts){
+    const due=post.action==='schedule'&&['schedule','scheduled'].includes(post.status)&&post.scheduledAt&&Date.parse(post.scheduledAt)<=now;
+    const unapprovedQueue=post.status===ROBOT_QUEUED&&!await outbound.canDispatch(post);
+    if((!due&&!unapprovedQueue)||observedScheduledBlocks.has(post.id))continue;
+    await registrarAtasco({key:`scheduled:${post.id}`,operation:'publication.waiting-for-owner',resourceId:post.id,source:'Flow',code:'OUTBOUND_APPROVAL_REQUIRED',observation:true,reason:'La fecha o la cola no autorizan un envío. Este registro se conserva en espera de autorización expresa.',actionRequired:'Revisa la pieza real en Publicación. No se envía al llegar la fecha ni se reintenta automáticamente.',evidence:{observationOnly:true,status:post.status,scheduledAt:post.scheduledAt||null}});
+    observedScheduledBlocks.add(post.id);
+  }
 }
 
 if (production) {

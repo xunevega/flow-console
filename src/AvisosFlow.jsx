@@ -1,6 +1,9 @@
 import { ETIQUETA } from "./notice-types.mjs";
 import { useEffect, useRef, useState } from "react";
 import useUnsavedChanges from "./useUnsavedChanges.js";
+import {isStalledNotice} from './stalled-notices.mjs';
+import ContractReport from './ContractReport.jsx';
+import './supervision.css';
 import {restoreAvisoEdit, syncAvisoEdit, snapshotAvisoEdit, avisoSaveBody, applyAvisoSave, avisoEditDirty, avisoRecoveryValue, loadLatestAvisoEdit, recoverAvisoBackup, avisoFeedbackMessage} from "./aviso-state.mjs";
 
 // Avisos que genera Flow por su cuenta (avisos-flow.mjs): conversaciones donde aportar, ideas,
@@ -28,7 +31,7 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
   const [message, setMessage] = useState("");
   const [feedback, setFeedback] = useState(a.feedback || null);
   const originalResponse = useRef(a.originalRespuesta ?? a.respuesta ?? "");
-  const conversation = a.tipo === 'conversacion', dirty = conversation && avisoEditDirty(edit);
+  const conversation = a.tipo === 'conversacion', stalled = isStalledNotice(a), dirty = conversation && avisoEditDirty(edit);
   const conflict = Boolean(edit.latest), inTrash = a.estado === 'descartado';
   const translationStale = Boolean(a.respuesta_es && edit.text !== (a.originalRespuesta ?? originalResponse.current));
   useUnsavedChanges(dirty, 'la respuesta del aviso');
@@ -100,8 +103,10 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
       <header>{reader ? heading : <button type="button" className="avf-toggle" aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>{heading}<span aria-hidden="true">{abierto ? "▾" : "▸"}</span></button>}</header>
       {(reader || abierto) && (
         <div className="avf-cuerpo">
-          {inTrash ? <p className="avf-state">Este aviso está en la papelera.</p> : a.archived ? <p className="avf-state">Este aviso está archivado.</p> : a.estado === 'hecho' ? <p className="avf-state">Marcado como atendido.</p> : null}
+          {inTrash ? <p className="avf-state">Este aviso está en la papelera.</p> : a.archived ? <p className="avf-state">Este aviso está archivado.</p> : a.estado === 'hecho' ? <p className="avf-state">{stalled ? 'Atasco marcado como resuelto.' : 'Marcado como atendido.'}</p> : null}
+          {stalled && <p className="avf-state">Resolver este aviso no autoriza ni reanuda la acción bloqueada.</p>}
           {a.texto && <pre>{a.texto}</pre>}
+          {a.evidence?.contract&&<ContractReport evidence={a.evidence}/>}
           {a.cita && <blockquote>{a.cita}</blockquote>}
           {(a.titulo_original || a.cita_original) && (
             <details className="avf-original">
@@ -129,13 +134,13 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
           {feedback && <p role="status" className={feedback.status === 'failed' ? 'vis-error' : 'avf-feedback'}>{avisoFeedbackMessage(feedback)}{feedback.error ? ` ${feedback.error}` : ''}</p>}
           {conversation && feedback?.status === 'failed' && feedback.retryable === true && <p><button type="button" className="button ghost" disabled={Boolean(busy) || dirty || conflict || inTrash} onClick={() => guardar({}, 'feedback', true)}>{busy === 'feedback' ? 'Reintentando análisis…' : 'Reintentar análisis de Cerebro'}</button>{dirty && <small> Guarda tus cambios para analizar esa versión.</small>}</p>}
           <div className="vis-acciones">
-            {a.url && <a className="button ghost" href={a.url} target="_blank" rel="noreferrer">{a.tipo === "web" ? "Abrir enlace" : "Abrir conversación"}</a>}
+            {a.url && <a className="button ghost" href={a.url} target="_blank" rel="noreferrer">{stalled ? 'Abrir detalle' : a.tipo === "web" ? "Abrir enlace" : "Abrir conversación"}</a>}
             {conversation && <button type="button" className="button ghost" disabled={Boolean(busy)} onClick={copiar}>{busy === 'copy' ? 'Copiando…' : copiado ? "Copiada" : "Copiar respuesta"}</button>}
             {a.ir && PESTANA[a.ir] && <button type="button" className="button ghost" onClick={() => ir(a.ir)}>{PESTANA[a.ir]}</button>}
             <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({read:!a.read}, 'read')}>{busy === 'read' ? 'Guardando…' : a.read ? 'Marcar no leído' : 'Marcar leído'}</button>
             {inTrash ? <button type="button" className="button" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'nuevo',archived:false},'restore')}>{busy === 'restore' ? 'Restaurando…' : 'Restaurar aviso'}</button> : (
               <>
-                {a.estado === 'nuevo' ? <button type="button" className="button" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'hecho'},'done')}>{busy === 'done' ? 'Guardando…' : 'Marcar atendido'}</button> : <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'nuevo',archived:false},'reopen')}>Reabrir aviso</button>}
+                {a.estado === 'nuevo' ? <button type="button" className="button" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'hecho'},'done')}>{busy === 'done' ? 'Guardando…' : stalled ? 'Marcar resuelto' : 'Marcar atendido'}</button> : <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'nuevo',archived:false},'reopen')}>{stalled ? 'Reabrir atasco' : 'Reabrir aviso'}</button>}
                 <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({archived:!a.archived},'archive')}>{busy === 'archive' ? 'Guardando…' : a.archived ? 'Desarchivar' : 'Archivar'}</button>
                 <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'descartado'},'trash')}>{busy === 'trash' ? 'Moviendo…' : 'Mover a la papelera'}</button>
               </>

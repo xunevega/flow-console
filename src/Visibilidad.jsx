@@ -4,6 +4,7 @@ import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChang
 import "./workspace-usability.css";
 import Distribucion from "./Distribucion.jsx";
 import Radar from "./Radar.jsx";
+import {confirmOutboundIntent,withOutboundApproval} from './outbound-approval.js';
 
 // Pantalla de Visibilidad: Flow propone qué escribir, escribe el borrador, y al aprobarlo
 // lo publica en el blog, avisa a los buscadores y deja preparada una versión para cada red.
@@ -207,12 +208,13 @@ function Borrador({ b, fichas, redes, api, recargar, avisar, onOpenPublication }
       setOcupado("");
     }
   };
-  const publicar = async () => {
-    if (!window.confirm(`¿Publicar «${titulo}» en el blog de aeternal-flow.es?`)) return;
+  const publicar = async (event) => {
+    const intent=confirmOutboundIntent(event,{operation:'blog.visibility.publish',resourceId:b.id,message:`Autorizo expresamente publicar «${titulo}», con su texto y portada revisados, en el blog de aeternal-flow.es.`});
+    if (!intent) return;
     setOcupado("publicar");
     try {
       if (cambiado) await api(`/visibilidad/borradores/${b.id}`, { method: "PATCH", body: JSON.stringify({ titulo, descripcion, cuerpo, imagen }) });
-      const r = await api(`/visibilidad/borradores/${b.id}/publicar`, { method: "POST" });
+      const r = await withOutboundApproval(api,{operation:'blog.visibility.publish',resourceId:b.id,payload:{},path:`/visibilidad/borradores/${b.id}/publicar`},intent);
       await recargar();
       avisar(`Publicado: ${r.url}`);
     } catch (error) {

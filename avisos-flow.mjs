@@ -400,6 +400,39 @@ export async function avisoExterno(aviso) {
   return mutate(v=>poner(v,aviso));
 }
 
+// Registrar un bloqueo informa; nunca reanuda trabajos ni concede permisos de salida.
+export async function registrarAtasco(incident = {}) {
+  if (!archivo) throw new Error('La bandeja de atascos aún no está disponible.');
+  const operation = texto(incident.operation || 'proceso', 120);
+  const resourceId = texto(incident.resourceId, 200);
+  const code = texto(incident.code || 'PROCESS_BLOCKED', 100);
+  const key = texto(incident.key, 256) || crypto.createHash('sha256').update(JSON.stringify({operation, resourceId, code})).digest('hex');
+  const clave = 'atasco:' + key;
+  return mutate(v => {
+    if ((v.estado.borrados || []).includes(clave)) return {stored:false, suppressed:true};
+    const now = new Date().toISOString();
+    let aviso = v.avisos.find(a => a.clave === clave);
+    const first = !aviso;
+    if (first) {
+      aviso = {id:crypto.randomUUID(), clave, tipo:'atasco', folder:'stalled', estado:'nuevo', fecha:now, firstSeenAt:now, attempts:0};
+      v.avisos.unshift(aviso);
+    }
+    aviso.operation = operation; aviso.resourceId = resourceId; aviso.code = code;
+    aviso.lastSeenAt = now; aviso.actualizado = now;
+    aviso.attempts += incident.observation===true ? 0 : Math.max(1, Math.min(1000, Number.isInteger(incident.attempts) ? incident.attempts : 1));
+    if(!first&&incident.observation!==true)Object.assign(aviso,{estado:'nuevo',archived:false,read:false});
+    aviso.source = texto(incident.source || 'Flow', 80);
+    aviso.reason = texto(incident.reason || 'El proceso está bloqueado.', 3000);
+    aviso.actionRequired = texto(incident.actionRequired || 'Revisa la causa. Resolver el aviso no ejecuta ni autoriza la acción.', 2000);
+    aviso.titulo = `Bloqueado · ${operation}`;
+    aviso.texto = [`Proceso: ${operation}${resourceId ? ' · ' + resourceId : ''}`, `Desde: ${aviso.firstSeenAt}`, `Motivo: ${aviso.reason}`, `Intentos observados: ${aviso.attempts}`, `Qué falta: ${aviso.actionRequired}`].join('\n');
+    if (incident.evidence && JSON.stringify(incident.evidence).length <= 500000) aviso.evidence = incident.evidence;
+    // Los informes de pruebas no tienen ninguna acción de autorización.
+    aviso.informationalOnly = true;
+    return {stored:true, created:first, id:aviso.id, attempts:aviso.attempts};
+  });
+}
+
 export function montarAvisosFlow(app, dependencias) {
   d = dependencias;
   archivo = path.join(d.dataDirectory, "avisos-flow.json");

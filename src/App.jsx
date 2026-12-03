@@ -18,6 +18,9 @@ import Newsletter from "./Newsletter.jsx";
 import { NEWSLETTER_SIGNUP_URL, LINKEDIN_NEWSLETTER_FOOTER, publicationBodyText } from "../publication-content.mjs";
 import { Aviso } from "./AvisosFlow.jsx";
 import { ETIQUETA } from "./notice-types.mjs";
+import {confirmOutboundIntent,withOutboundApproval} from "./outbound-approval.js";
+import StalledFolder, {StalledFolderFilter} from "./StalledFolder.jsx";
+import {isStalledNotice,noticeInFolder,filterStalledNotices} from "./stalled-notices.mjs";
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
 const GENERATOR_OPTIONS = {
   intencion: ["Crear", "Analizar", "Publicar", "Planificar", "Aprender"],
@@ -844,6 +847,10 @@ function externalDeliveryStatuses(value) {
 
 function publicationStatusLabel(status, action, targetId = "") {
   const value = String(status || "");
+  if(value==='authorized_job_ready')return 'Entrega autorizada · preparada';
+  if(value==='external_publishing')return 'Publicando en el Mac';
+  if(value==='publication_uncertain')return 'Pendiente de comprobar';
+  if(value==='publication_failed')return 'Publicación detenida';
   if (targetId === "youtube" && value === "uploaded_to_youtube") return "Subido a YouTube";
   if (targetId === "pinterest" && value === "created_on_pinterest") return "Publicado en Pinterest";
   if (targetId === "tiktok" && value === "pending_confirmation") return "Preparado para revisar";
@@ -852,7 +859,8 @@ function publicationStatusLabel(status, action, targetId = "") {
   if (value === "robot_publishing") return "El robot del Mac lo está publicando";
   if (isConfirmedPublicationStatus(value)) return "Publicado";
   if (value === "pending_confirmation") return "Publicación no confirmada";
-  if (action === "schedule" || value === "scheduled") return "Programado";
+  if (value === "awaiting_owner_approval" || value === "scheduled_awaiting_approval") return "Pendiente de tu autorización";
+  if (action === "schedule" || value === "scheduled") return "Fecha prevista · requiere autorización";
   if (action === "review" || value === "pending_publication") return "Pendiente";
   if (targetId === "youtube" && externalDeliveryStatuses(value)) return "YouTube API pendiente";
   if (targetId === "pinterest" && externalDeliveryStatuses(value)) return "Pinterest API pendiente";
@@ -871,10 +879,12 @@ function publicationDateLabel(post) {
 
 function publicationResultMessage(action, post, targetName) {
   if (action === "draft") return `Borrador guardado en ${targetName}. No aprende hasta publicar o confirmar.`;
-  if (action === "schedule") return `Entrega programada en ${targetName}. Aprenderá cuando quede publicada o confirmada.`;
+  if (action === "schedule") return `Fecha guardada para ${targetName}. La entrega queda retenida: tendrás que revisarla y autorizarla expresamente.`;
   const status = String(post?.status || "");
   const url = post?.publicUrl || post?.result?.publicUrl || post?.result?.url || "";
   const targetId = String(post?.targetId || post?.target?.id || "");
+  if(status==='publication_uncertain')return 'Comprueba Instagram antes de volver a publicar. Flow no repetirá esta entrega automáticamente.';
+  if(status==='publication_failed')return `Publicación detenida en ${targetName}. ${post.lastError||'Revisa el motivo en Atascos.'}`;
   if (targetId === "youtube" && status === "uploaded_to_youtube") {
     const privacy = post?.result?.privacyStatus ? ` (${post.result.privacyStatus})` : "";
     return url ? `Subido a YouTube${privacy}: ${url}` : `Subido a YouTube${privacy}.`;
@@ -1204,12 +1214,15 @@ function WorkflowDetail({ workflow, onRefresh, groups, groupId, onAssignGroup, c
     }
   }
 
-  async function toggle() {
-    const action = workflow.active ? "deactivate" : "activate";
+  async function toggle(event) {
+    if(!workflow.active){setError('La activación está bloqueada hasta acreditar los efectos externos del workflow.');return;}
+    const action = 'deactivate';
+    const intent=confirmOutboundIntent(event,{operation:'workflow.deactivate',resourceId:workflow.id,message:`¿Autorizas desactivar el workflow «${workflow.name}» en n8n?`});
+    if(!intent)return;
     setBusy(action);
     setError("");
     try {
-      await api(`/workflows/${workflow.id}/${action}`, { method: "POST", body: "{}" });
+      await withOutboundApproval(api,{operation:'workflow.deactivate',resourceId:workflow.id,path:`/workflows/${workflow.id}/${action}`,payload:{}},intent);
       await onRefresh();
     } catch (toggleError) {
       setError(toggleError.message);
@@ -2056,7 +2069,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   const [flowNotices, setFlowNotices] = useState([]);
   const [reviewing, setReviewing] = useState(false);
   const [workflows, setWorkflows] = useState([]);
-  const [folder, setFolder] = useState(["inbox","executed","archive","trash"].includes(savedView.folder) ? savedView.folder : "inbox");
+  const [folder, setFolder] = useState(["inbox","executed","archive","trash","stalled"].includes(savedView.folder) ? savedView.folder : "inbox");
+  const [stalledState, setStalledState] = useState(["pending","resolved","archived","trash","all"].includes(savedView.stalledState) ? savedView.stalledState : "pending");
   const [workflowId, setWorkflowId] = useState(savedView.workflowId || "all");
   const [selectedId, setSelectedId] = useState(savedView.selectedId || null);
   const [search, setSearch] = useState(savedView.search || "");
@@ -2095,7 +2109,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   },[]);
   const load = useCallback(async () => { await Promise.allSettled([loadSource('n8n'),loadSource('flow')]); },[loadSource]);
   useEffect(() => { void load(); }, [load,refreshToken]);
-  useEffect(() => { try {sessionStorage.setItem('flow-inbox-view',JSON.stringify({folder,workflowId,selectedId,search}));} catch { /* Optional view restoration. */ } },[folder,workflowId,selectedId,search]);
+  useEffect(() => { try {sessionStorage.setItem('flow-inbox-view',JSON.stringify({folder,stalledState,workflowId,selectedId,search}));} catch { /* Optional view restoration. */ } },[folder,stalledState,workflowId,selectedId,search]);
   const refreshFlowNotice = async saved => {
     if(saved?.id) setFlowNotices(current => saved.deleted ? current.filter(item=>item.id!==saved.id) : current.map(item=>item.id===saved.id?saved:item));
     else await loadSource('flow');
@@ -2108,12 +2122,10 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     trashed: a.estado === "descartado", archived: Boolean(a.archived), read: Boolean(a.read), flow: a,
   }))], [notices, flowNotices]);
 
-  const folderNotices = useMemo(() => allNotices.filter((notice) => {
-    if (folder === "archive") return notice.archived && !notice.trashed;
-    if (folder === "trash") return notice.trashed;
-    if (folder === "executed") return notice.status === "managed" && !notice.archived && !notice.trashed;
-    return !notice.archived && !notice.trashed && notice.status !== "managed";
-  }), [allNotices, folder]);
+  const folderNotices = useMemo(() => {
+    const matching = allNotices.filter(notice => noticeInFolder(notice, folder));
+    return folder === 'stalled' ? filterStalledNotices(matching, stalledState) : matching;
+  }, [allNotices, folder, stalledState]);
 
   const visibleNotices = useMemo(() => {
     const query = search.trim();
@@ -2139,7 +2151,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     const notice=allNotices.find(item=>noticeMatchesId(item,selectedNoticeId));
     if(!notice){if(!loading){incomingNoticeRef.current=selectedNoticeId;setMissingRequestedNotice(true);setError('No se puede identificar con seguridad el aviso solicitado. Revisa los textos recuperados o elige una conversación de la lista.');}return;}
     setMissingRequestedNotice(false);incomingNoticeRef.current=selectedNoticeId;
-    setFolder(notice.trashed?'trash':notice.archived?'archive':notice.status==='managed'?'executed':'inbox');
+    setFolder(isStalledNotice(notice)?'stalled':notice.trashed?'trash':notice.archived?'archive':notice.status==='managed'?'executed':'inbox');
+    if(isStalledNotice(notice))setStalledState('all');
     setWorkflowId('all');setSearch('');setSelectedId(notice.id);
   },[allNotices,selectedNoticeId,loading]);
   useEffect(() => {
@@ -2251,10 +2264,10 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   }
 
   const folderCounts = {
-    inbox: allNotices.filter((notice) => !notice.archived && !notice.trashed && notice.status !== "managed").length,
-    executed: allNotices.filter((notice) => notice.status === "managed" && !notice.archived && !notice.trashed).length,
-    archive: notices.filter((notice) => notice.archived && !notice.trashed).length,
-    trash: allNotices.filter((notice) => notice.trashed).length,
+    inbox: allNotices.filter(notice => noticeInFolder(notice,"inbox")).length,
+    executed: allNotices.filter(notice => noticeInFolder(notice,"executed")).length,
+    archive: allNotices.filter(notice => noticeInFolder(notice,"archive")).length,
+    trash: allNotices.filter(notice => noticeInFolder(notice,"trash")).length,
   };
   const matchingNoticeCount=folderNotices.filter(notice=>(workflowId==='all'||notice.workflowId===workflowId)&&noticeSearchMatches(notice,search)).length;
   const selectedIsHnMonitor = selected?.workflowId === "hnDataImporterMonitor";
@@ -2283,6 +2296,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
               <b>{folderCounts[id]}</b>
             </button>
           ))}
+          <StalledFolder notices={allNotices} active={folder==='stalled'} onSelect={()=>{if(confirmWorkspaceNavigation()){setFolder('stalled');setWorkflowId('all');setSearch('');}}}/>
         </nav>
         <div className="mailbox-heading">ORÍGENES</div>
         <nav className="mailbox-list" aria-label="Orígenes de avisos">
@@ -2323,8 +2337,9 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 
       <section className="message-column" ref={listRef}>
         <header className="message-toolbar">
+          {folder==='stalled'&&<StalledFolderFilter value={stalledState} notices={allNotices} onChange={value=>{if(confirmWorkspaceNavigation())setStalledState(value);}}/>}
           <div>
-            <strong>{workflowId === "all" ? "Todos los avisos" : workflowId.startsWith("flow:") ? `Flow · ${ETIQUETA[workflowId.slice(5)] || workflowId.slice(5)}` : workflows.find((item) => item.id === workflowId)?.name}</strong>
+            <strong>{workflowId === "all" ? (folder==='stalled'?'Atascos':"Todos los avisos") : workflowId.startsWith("flow:") ? `Flow · ${ETIQUETA[workflowId.slice(5)] || workflowId.slice(5)}` : workflows.find((item) => item.id === workflowId)?.name}</strong>
             <span>{matchingNoticeCount} avisos{matchingNoticeCount!==visibleNotices.length?` · ${visibleNotices.length} entradas`:""}</span>
           </div>
           <input
@@ -5656,9 +5671,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
-  async function saveBlogArticleEdit() {
+  async function saveBlogArticleEdit(event) {
     if (!blogArticleDraft.slug) return;
     if (!publicationBodyText(caption)) { setError("Añade el contenido del artículo antes de guardarlo."); return; }
+    const intent=confirmOutboundIntent(event,{operation:'blog.update',resourceId:blogArticleDraft.slug,message:`¿Autorizas expresamente actualizar «${blogArticleDraft.title||blogArticleDraft.slug}» en el blog con el texto y la imagen revisados?`});
+    if(!intent)return;
     const submittedSnapshot = latestPublicationSnapshot.current;
     const correction = {original:feedbackOriginal.trim(), edited:caption.trim(), context:{targetId:'blog', material:feedbackNote.trim(), origen:'editor-publicacion', ...publicationContext}};
     setBusy("blog-save");
@@ -5666,16 +5683,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setMessage("");
     try {
       const body = sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption));
-      await api(`/blog/articles/${encodeURIComponent(blogArticleDraft.slug)}`, {
-        method: "PUT",
-        body: JSON.stringify({
+      await withOutboundApproval(api,{operation:'blog.update',resourceId:blogArticleDraft.slug,path:`/blog/articles/${encodeURIComponent(blogArticleDraft.slug)}`,method:'PUT',payload:{
           ...blogArticleDraft,
           minutes: Number(blogArticleDraft.minutes || 5),
           published: Number(blogArticleDraft.published ? 1 : 0),
           body,
           image_url: imageUrl || "",
-        }),
-      });
+      }},intent);
       await loadBlogArticles();
       let feedbackMessage = '';
       if (correction.original && correction.edited && correction.original !== correction.edited) {
@@ -5742,13 +5756,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       setError("La programación tiene que ser futura.");
       return;
     }
+    const intent=action==='publish'?confirmOutboundIntent(options.event,{operation:'publication.publish',resourceId:editingPostId||'',message:`¿Autorizas expresamente publicar ahora en ${selectedTarget.name} el texto y el archivo que has revisado? Esta autorización sirve para una sola entrega.`}):null;
+    if(action==='publish'&&!intent)return;
     setBusy(busyKey);
     setError("");
     setMessage(action === "publish" && selectedTarget.id === "instagram" ? "Se está abriendo Instagram en el Mac publicador. Si te pide entrar, introduce tu clave en esa ventana. Flow espera y continúa después; no cierres esta pantalla." : "");
     try {
-      const result = await api("/publications/post?view=summary", {
-        method: "POST",
-        body: JSON.stringify({
+      const payload = {
           action,
           postId: editingPostId || undefined,
           targetId: selectedTarget.id,
@@ -5781,8 +5795,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             mediaFit,
             mediaPosition,
           },
-        }),
-      });
+        };
+      const result = action==='publish'
+        ? await withOutboundApproval(api,{operation:'publication.publish',resourceId:editingPostId||'',payload,path:'/publications/post?view=summary'},intent)
+        : await api('/publications/post?view=summary',{method:'POST',body:JSON.stringify(payload)});
 	      if(historyRef.current)historyRef.current.open=true;
           const confirmed = action === "publish" && (result.post.publishedAt || isConfirmedPublicationStatus(result.post.status));
           setEditingPostId(confirmed ? "" : result.post.id);
@@ -6126,7 +6142,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     type="button"
                     kind="primary"
                     disabled={disabled || mediaBusy || imageBusy || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked}
-                    onClick={() => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit() : submit("publish"))}
+                    onClick={event => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit(event) : submit("publish",{event}))}
                   >
                     {busy === "publish" || busy === "blog-save"
                       ? (selectedTarget.id === "tiktok" && tiktokMode === "draft" ? "PREPARANDO..." : "PUBLICANDO...")
@@ -6626,7 +6642,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     disabled={disabled || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked || !publicationScheduledAt || busy === "schedule"}
                     onClick={() => submit("schedule")}
                   >
-                    {busy === "schedule" ? "PROGRAMANDO..." : "PROGRAMAR"}
+                    {busy === "schedule" ? "GUARDANDO FECHA..." : "GUARDAR FECHA · SIN ENVÍO AUTOMÁTICO"}
                   </Button>
                   </details>
 

@@ -11,6 +11,7 @@ import {brainScope} from "./brain/runtime.mjs";
 // Guarda en DATA_DIRECTORY/visibilidad.json: fichas, ideas y borradores.
 
 import { montarRadar } from './brain/radar.mjs';
+import {outboundHash} from './outbound-approval.mjs';
 import crypto from "node:crypto";
 import { montarDistribucion, OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import fs from "./brain/storage.mjs";
@@ -433,17 +434,11 @@ export async function escribirBorrador({ titulo, busqueda = "", producto = "", p
 
 // ───────────────────────── 3. publicar ─────────────────────────
 
-async function subirAlBlog(borrador, ficha, imagenUrl = "") {
-  const url = String(process.env.AETERNAL_BLOG_API_URL || `${SITIO}api/publicar.php`).trim();
-  const token = String(process.env.AETERNAL_BLOG_API_TOKEN || process.env.BLOG_API_TOKEN || "").trim();
-  if (!token) throw new Error("Falta AETERNAL_BLOG_API_TOKEN para publicar en el blog.");
+function blogRequestBody(borrador, ficha, imagenUrl = "") {
   const cuerpo = markdownAHtml(borrador.cuerpo);
   const palabras = cuerpo.replace(/<[^>]+>/g, " ").split(/\s+/).filter(Boolean).length;
   const enlace = ficha?.demo || ficha?.url || "contacto.php";
-  const r = await fetch(url, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "X-Blog-Token": token, "Content-Type": "application/json" },
-    body: JSON.stringify({
+  return {
       slug: borrador.slug || slugDe(borrador.titulo),
       title: borrador.titulo,
       ...categoriaDe(ficha, borrador.titulo),
@@ -456,9 +451,16 @@ async function subirAlBlog(borrador, ficha, imagenUrl = "") {
       cta_text: ficha ? (ficha.demo ? `Probar ${ficha.nombre}` : `Ver ${ficha.nombre}`) : "",
       cta_href: enlace,
       published: 1,
-    }),
-    signal: AbortSignal.timeout(60000),
-  });
+  };
+}
+const blogTarget=()=>String(process.env.AETERNAL_BLOG_API_URL || `${SITIO}api/publicar.php`).trim();
+async function subirAlBlog(borrador, ficha, imagenUrl = "", approved) {
+  if(!d?.outbound)throw Object.assign(new Error('Publicar en el blog requiere una autorización expresa de Roberto.'),{status:403});
+  await d.outbound.assert('blog.visibility.publish');
+  if(!approved || outboundHash(blogRequestBody(borrador,ficha,imagenUrl))!==outboundHash(approved.payload.requestBody))throw Object.assign(new Error('El artículo cambió desde su autorización. Revisa y autoriza el contenido actual.'),{status:409});
+  const token=String(process.env.AETERNAL_BLOG_API_TOKEN || process.env.BLOG_API_TOKEN || '').trim();
+  if(!token)throw new Error('Falta AETERNAL_BLOG_API_TOKEN para publicar en el blog.');
+  const r=await fetch(approved.target,{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Blog-Token':token,'Content-Type':'application/json'},body:JSON.stringify(approved.payload.requestBody),signal:AbortSignal.timeout(60000)});
   const respuesta = await r.json().catch(() => ({}));
   if (!r.ok || respuesta.ok === false) throw new Error(respuesta.error || `El blog respondió ${r.status}`);
   return { url: respuesta.url || `${SITIO}blog.php?post=${respuesta.slug}`, slug: respuesta.slug };
@@ -469,6 +471,8 @@ async function subirAlBlog(borrador, ficha, imagenUrl = "") {
 export async function avisarBuscadores(urls) {
   const clave = String(process.env.INDEXNOW_KEY || "").trim();
   if (!clave) return { estado: "sin_clave" };
+  if(!d?.outbound)throw Object.assign(new Error("Notificar a buscadores requiere autorización expresa."),{status:403});
+  await d.outbound.assert("search.indexnow.notify");
   const r = await fetch("https://api.indexnow.org/indexnow", {
     method: "POST",
     headers: { "Content-Type": "application/json; charset=utf-8" },
@@ -514,14 +518,18 @@ async function imagenPublica(nombre, origen) {
   return `${origen}/media/publications/${nombre}`;
 }
 
-export async function publicarBorrador(id, origen = "") {
+export async function publicarBorrador(id, origen = "", req = null) {
   const datos = await leer();
   const borrador = datos.borradores.find((b) => b.id === id);
   if (!borrador) throw Object.assign(new Error("Borrador no encontrado"), { status: 404 });
   if (!borrador.cuerpo.trim()) throw new Error("El borrador está vacío.");
   const ficha = datos.fichas.find((f) => f.id === borrador.producto) || null;
   const imagenUrl = borrador.imagen ? await imagenPublica(borrador.imagen, origen) : "";
-  const blog = await subirAlBlog(borrador, ficha, imagenUrl);
+  if(!d?.outbound||!req)throw Object.assign(new Error('Publicar en el blog requiere una autorización expresa de Roberto.'),{status:403});
+  const approval=await d.outbound.consume(req,{operation:'blog.visibility.publish',resourceId:id,payload:req?.body||{}});
+  if(approval.duplicate)return borrador;
+  return d.outbound.run(approval,async()=>{
+  const blog = await subirAlBlog(borrador, ficha, imagenUrl,approval.envelope);
   if (imagenUrl) borrador.imagenUrl = imagenUrl;
   Object.assign(borrador, { estado: "publicado", url: blog.url, slug: blog.slug, publicado: new Date().toISOString(), actualizado: new Date().toISOString() });
   await guardar(datos);
@@ -538,7 +546,7 @@ export async function publicarBorrador(id, origen = "") {
     }));
     borrador.lecciones = borrador.feedback.ok ? borrador.feedback.lessons.map(l => l.texto) : [];
   }
-  borrador.aviso = await avisarBuscadores([blog.url, `${SITIO}blog.php`]).catch((e) => ({ estado: "error", detalle: e.message }));
+  borrador.aviso = {estado:"pendiente_autorizacion",detalle:"El artículo está publicado. La notificación a buscadores requiere una autorización expresa separada y no se ha enviado."};
   try {
     if (!Object.keys(borrador.versiones || {}).length) borrador.versiones = await versionesPorRed(borrador, blog.url);
   } catch (error) {
@@ -549,7 +557,9 @@ export async function publicarBorrador(id, origen = "") {
   const i = otra.borradores.findIndex((b) => b.id === id);
   if (i >= 0) otra.borradores[i] = borrador;
   await guardar(otra);
+  await d.outbound.finish(approval,borrador);
   return borrador;
+  });
 }
 
 // Catálogo publicado: la portada decide qué proyectos se pueden incorporar.
@@ -645,6 +655,15 @@ export function montarVisibilidad(app, dependencias) {
   montarDistribucion(app, { ...d, leerVisibilidad: leer, adaptar: versionesPorRed });
   montarRadar(app, { ...d, leerVisibilidad: leer, readDistributionSites: async () => { try { return JSON.parse(await fs.readFile(path.join(d.dataDirectory,"distribucion.json"),"utf8")).sitios || []; } catch(error) { if(error.code === "ENOENT")return []; throw error; } } });
   const { requireAuth } = d;
+  d.outbound?.register('blog.visibility.publish',async({resourceId,req})=>{
+    const datos=await leer(),borrador=datos.borradores.find(value=>value.id===resourceId);
+    if(!borrador)throw Object.assign(new Error('Borrador no encontrado'),{status:404});
+    if(!borrador.cuerpo?.trim())throw new Error('El borrador está vacío.');
+    const ficha=datos.fichas.find(value=>value.id===borrador.producto)||null;
+    const origen=req&&d.publicOrigin?d.publicOrigin(req):'';
+    const imagenUrl=borrador.imagen?await imagenPublica(borrador.imagen,origen):'';
+    return {operation:'blog.visibility.publish',resourceId,target:blogTarget(),payload:{requestBody:blogRequestBody(borrador,ficha,imagenUrl)}};
+  });
   const responder = (fn) => async (req, res) => {
     try {
       res.json(await fn(req));
@@ -786,7 +805,7 @@ export function montarVisibilidad(app, dependencias) {
       return b;
     }));
   }
-  app.post("/api/visibilidad/borradores/:id/publicar", requireAuth, responder((req) => publicarBorrador(req.params.id, d.publicOrigin ? d.publicOrigin(req) : "")));
+  app.post("/api/visibilidad/borradores/:id/publicar", requireAuth, responder((req) => publicarBorrador(req.params.id, d.publicOrigin ? d.publicOrigin(req) : "",req)));
 
   app.delete("/api/visibilidad/ideas/:id", requireAuth, responder(async req => {
     const datos = await leer();

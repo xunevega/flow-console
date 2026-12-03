@@ -5,4 +5,5 @@ export const ETIQUETA = {
   web: "Web",
   robot: "Robot",
   suscriptor: "Newsletter",
+  atasco: "Atasco",
 };

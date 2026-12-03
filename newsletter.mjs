@@ -2,8 +2,8 @@ import {newsletterDraft} from "./brain/newsletter-draft.mjs";
 // Newsletter de Æternal Flow, con Brevo (europeo, gratis hasta 300 correos al día).
 //
 //   Alta:    el formulario de la web envía el correo aquí (/newsletter/alta, sin JavaScript).
-//            Flow manda un correo de confirmación; solo al pulsar el enlace (/newsletter/confirmar)
-//            entra en la lista de Brevo. Doble confirmación, como pide la ley.
+//            Flow conserva la petición local pendiente. Un alta pública no autoriza a enviar
+//            correos ni a crear contactos externos: esas salidas requieren revisión expresa.
 //   Números: Flow escribe el borrador con la voz de Roberto (lo publicado, las notas del autor y
 //            algún tema libre); él lo repasa, se manda una prueba y lo envía. La baja la pone Brevo.
 //   Cifras:  suscriptores y aperturas/clics de los últimos envíos.
@@ -12,6 +12,7 @@ import {newsletterDraft} from "./brain/newsletter-draft.mjs";
 // roberto@aeternal-flow.es). Guarda en DATA_DIRECTORY/newsletter.json.
 
 import crypto from "node:crypto";
+import {outboundHash} from './outbound-approval.mjs';
 import {normalizarBloques, bloquesATexto, renderBloques} from "./newsletter-layout.mjs";
 import {assembleWeeklyNumber,markWeeklyEdit,newsletterContent,newsletterHash,updateWeeklySources,validateNewsletterBlocks,NEWSLETTER_LIMITS} from "./newsletter-assembly.mjs";
 import {brainScope} from "./brain/runtime.mjs";
@@ -20,7 +21,6 @@ import path from "node:path";
 import express from "express";
 import { instruccionVoz, registrarCorreccion } from "./mivoz.mjs";
 import { markdownAHtml } from "./visibilidad.mjs";
-import { avisoExterno } from "./avisos-flow.mjs";
 
 let d = null;
 let archivo = "";
@@ -32,6 +32,10 @@ const BREVO = "https://api.brevo.com/v3";
 const NOMBRE_LISTA = "Newsletter Æternal Flow";
 const texto = (v, max) => String(v ?? "").trim().slice(0, max);
 const RE_CORREO = /^[^\s@<>()",;:]{1,64}@[^\s@<>()",;:]{1,190}\.[a-z]{2,24}$/i;
+async function stalledSignup(correo){
+  const identity=crypto.createHash('sha256').update(correo).digest('hex');
+  if(d?.onStalled)await d.onStalled({key:'newsletter.signup:'+identity,operation:'newsletter.signup',resourceId:identity,code:'OUTBOUND_APPROVAL_REQUIRED',reason:'Hay una solicitud de alta local pendiente de autorización expresa. No se envió un correo ni se creó un contacto externo.',source:'Newsletter',actionRequired:'Revisa las solicitudes pendientes. Este aviso no envía ni autoriza correos, contactos o listas.'});
+}
 
 const clave = () => String(process.env.BREVO_API_KEY || "").trim();
 const remitente = () => ({ name: "Roberto Díaz · Æternal Flow", email: String(process.env.NEWSLETTER_REMITENTE || "roberto@aeternal-flow.es").trim() });
@@ -99,6 +103,11 @@ async function syncWeekly({recreate=false}={}) {
 }
 
 async function brevo(metodo, ruta, cuerpo) {
+  if (!['GET','HEAD'].includes(metodo)) {
+    if (metodo!=='POST'||ruta!=='/smtp/email'||!d?.outbound) throw Object.assign(new Error('Esta escritura externa requiere una autorización expresa de Roberto. No se crean contactos, listas ni campañas automáticamente.'),{status:403});
+    const approval=await d.outbound.assert('newsletter.test');
+    if(outboundHash(cuerpo)!==outboundHash(approval.envelope.payload.message))throw Object.assign(new Error('El correo o sus destinatarios no coinciden con la autorización.'),{status:403});
+  }
   if (!clave()) throw Object.assign(new Error("Falta la clave de Brevo: ponla con poner-clave.command."), { status: 503 });
   const r = await fetch(`${BREVO}${ruta}`, {
     method: metodo,
@@ -123,17 +132,12 @@ export function consultarBrevoLectura(ruta) {
   return brevo("GET", ruta);
 }
 
-// La lista se crea sola la primera vez (en una carpeta propia) y se recuerda su número.
+// Discover an existing list only. A dashboard read must never create a list.
 async function listaId(v) {
   if (v.listaId) return v.listaId;
   const listas = await brevo("GET", "/contacts/lists?limit=50&offset=0");
   let lista = (listas.lists || []).find((l) => l.name === NOMBRE_LISTA);
-  if (!lista) {
-    const carpetas = await brevo("GET", "/contacts/folders?limit=50&offset=0");
-    let carpeta = (carpetas.folders || [])[0];
-    if (!carpeta) carpeta = await brevo("POST", "/contacts/folders", { name: "Æternal Flow" });
-    lista = await brevo("POST", "/contacts/lists", { name: NOMBRE_LISTA, folderId: carpeta.id });
-  }
+  if (!lista) throw Object.assign(new Error('No hay una lista existente configurada. Crear una lista requiere autorización expresa; esta consulta no la crea.'),{status:403});
   v.listaId = lista.id;
   await mutate(current=>{current.listaId=lista.id;return lista.id;});
   return v.listaId;
@@ -166,32 +170,20 @@ export async function pedirAlta(email, origen) {
   const token = crypto.randomBytes(24).toString("base64url");
   await mutate(v=>{
     const hace3dias = Date.now() - 3 * 24 * 3600 * 1000;
-    for (const [t, p] of Object.entries(v.pendientes)) if (Date.parse(p.fecha) < hace3dias) delete v.pendientes[t];
-    v.pendientes[token] = { email: correo, fecha: new Date().toISOString() };return token;
+    for (const [t, p] of Object.entries(v.pendientes)) if (p.confirmationSent!==false&&Date.parse(p.fecha) < hace3dias) delete v.pendientes[t];
+    v.pendientes[token] = { email: correo, fecha: new Date().toISOString(), estado:'pendiente_autorizacion',origen:String(origen||'').slice(0,500),confirmationSent:false };return token;
   });
-  const enlace = `${origen}/newsletter/confirmar?t=${token}`;
-  await brevo("POST", "/smtp/email", {
-    sender: remitente(),
-    to: [{ email: correo }],
-    subject: "Confirma tu suscripción a Æternal Flow",
-    htmlContent: plantilla({
-      cuerpoHtml: `<p>Hola:</p><p>Alguien (seguramente tú) ha pedido recibir por correo lo nuevo de Æternal Flow: artículos, avances de los proyectos y alguna cosa más. Pocas veces y sin relleno.</p>
-<p style="margin:26px 0"><a href="${enlace}" style="display:inline-block;background:#23211d;color:#fffdf9;text-decoration:none;padding:12px 20px;border-radius:8px;font:600 15px Helvetica,Arial,sans-serif">Sí, apúntame</a></p>
-<p>Si no has sido tú, ignora este correo y no pasará nada.</p><p>Roberto</p>`,
-      pie: "Este enlace caduca en 3 días.",
-    }),
-  });
+  let noticeError;try{await stalledSignup(correo);}catch(error){noticeError=error.message;}
+  return {status:'pending_authorization',pendingApproval:true,confirmationSent:false,...(noticeError?{noticeError}:{})};
 }
 
 export async function confirmarAlta(token) {
   const v = await leer();
   const p = v.pendientes[String(token || "")];
   if (!p) return null;
-  const id = await listaId(v);
-  await brevo("POST", "/contacts", { email: p.email, listIds: [id], updateEnabled: true });
-  await mutate(current=>{delete current.pendientes[token];return true;});
-  await avisoExterno({ clave: `suscriptor:${p.email}`, tipo: "suscriptor", titulo: "Nuevo suscriptor a la newsletter", texto: p.email.replace(/^(.).*(@.*)$/, "$1…$2") }).catch(() => {});
-  return p.email;
+  await mutate(current=>{if(current.pendientes[token])Object.assign(current.pendientes[token],{estado:'pendiente_autorizacion_contacto',confirmadoPorLector:true,confirmadoEn:new Date().toISOString()});return true;});
+  let noticeError;try{await stalledSignup(p.email);}catch(error){noticeError=error.message;}
+  return {status:'pending_authorization',pendingApproval:true,contactCreated:false,...(noticeError?{noticeError}:{})};
 }
 
 // ───────────────────────── números ─────────────────────────
@@ -273,16 +265,22 @@ async function campana(n, v) {
   return c.id;
 }
 
-export async function enviarNumero(id, { prueba = false, ...guard } = {}) {
+export async function enviarNumero(id, { prueba = false, ...guard } = {}, req = null) {
+  if(!prueba)throw Object.assign(new Error('Envío bloqueado: una lista dinámica de Brevo no garantiza los destinatarios exactos autorizados. El borrador se conserva; se necesita un lote de destinatarios congelado antes de autorizar su envío.'),{status:403});
+  if(!d?.outbound||!req)throw Object.assign(new Error('Se necesita una autorización expresa de Roberto para enviar incluso un correo de prueba.'),{status:403});
+  const approval=await d.outbound.consume(req,{operation:'newsletter.test',resourceId:id,payload:req?.body||guard});
+  if(approval.duplicate)return withHash(findNumber(await leer(),id));
   if(sending.has(id))throw Object.assign(new Error('Este correo ya tiene un envío en curso.'),{status:409});
-  const operation=deliverNumber(id,{prueba,...guard});sending.set(id,operation);
+  const operation=d.outbound.run(approval,async()=>{const result=await deliverNumber(id,{prueba,...guard},approval.envelope.payload);await d.outbound.finish(approval,result);return result;});sending.set(id,operation);
   try{return await operation;}finally{sending.delete(id);}
 }
-async function deliverNumber(id,{prueba,...guard}) {
+async function deliverNumber(id,{prueba,...guard},approved) {
+  await d.outbound.assert('newsletter.test');
   if(!clave())throw Object.assign(new Error('Falta la clave de Brevo: ponla con poner-clave.command.'),{status:503});
   const token=crypto.randomUUID();
   let n=await mutate(v=>{
     const current=findNumber(v,id);guardNumber(current,guard);
+    if(!approved||approved.numberHash!==newsletterHash(current))throw Object.assign(new Error('El correo cambió desde su autorización. Vuelve a revisar y autorizar el contenido exacto.'),{status:409});
     if(!current.asunto||!current.cuerpo.trim())throw new Error('Falta el asunto o el texto.');
     current.envioEnCurso={token,prueba,startedAt:new Date().toISOString(),baseHash:newsletterHash(current)};
     return current;
@@ -291,7 +289,7 @@ async function deliverNumber(id,{prueba,...guard}) {
   try {
     if(prueba){
       deliveryAttempted=true;
-      await brevo('POST','/smtp/email',{sender:remitente(),to:[{email:remitente().email}],subject:`[Prueba] ${n.asunto}`,htmlContent:htmlDeNumero(n).replace('{{ unsubscribe }}','#')});
+      await brevo('POST','/smtp/email',approved.message);
     }else{
       if(n.campanaId&&n.campanaActualizada!==n.actualizado)await brevo('PUT',`/emailCampaigns/${n.campanaId}`,{subject:n.asunto,htmlContent:htmlDeNumero(n)});
       const cid=await campana(n,await leer());
@@ -332,8 +330,8 @@ async function deliverNumber(id,{prueba,...guard}) {
 }
 
 export async function cifras() {
-  if (!clave()) return { conectado: false };
   const v = await leer();
+  if (!clave()) return { conectado: false,suscriptores:null,envios:[],pendientes:Object.keys(v.pendientes).length };
   const salida = { conectado: true, suscriptores: null, envios: [], pendientes: Object.keys(v.pendientes).length };
   const measured=(...values)=>values.map(value=>typeof value==='number'||typeof value==='string'&&value.trim()?Number(value):null).find(value=>value!==null&&Number.isFinite(value)&&value>=0)??null;
   try {
@@ -364,6 +362,13 @@ export function montarNewsletter(app, dependencias) {
   d = dependencias;
   archivo = path.join(d.dataDirectory, "newsletter.json");
   const { requireAuth } = d;
+  d.outbound?.register('newsletter.test',async({resourceId,payload})=>{
+    const n=findNumber(await leer(),resourceId);guardNumber(n,payload||{});
+    if(!n.asunto||!n.cuerpo.trim())throw new Error('Falta el asunto o el texto.');
+    const message={sender:remitente(),to:[{email:remitente().email}],subject:`[Prueba] ${n.asunto}`,htmlContent:htmlDeNumero(n).replace('{{ unsubscribe }}','#')};
+    return {operation:'newsletter.test',resourceId,target:'Brevo /smtp/email',recipients:message.to.map(value=>value.email),payload:{numberHash:newsletterHash(n),message}};
+  });
+  d.outbound?.register('newsletter.send',async()=>{throw Object.assign(new Error('No se puede autorizar una lista dinámica: prepara un lote de destinatarios exactos y congelado. No se envió ningún correo.'),{status:403});});
   const responder = (fn) => async (req, res) => {
     try {
       res.json(await fn(req));
@@ -381,11 +386,11 @@ export function montarNewsletter(app, dependencias) {
   // El formulario y sus confirmaciones regresan a la página pública.
   app.post("/newsletter/alta", express.urlencoded({ extended: false, limit: "4kb" }), async (req, res) => {
     const volver = (estado) => res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=${estado}#newsletter`);
-    if (texto(req.body?.web, 200)) return volver("pendiente"); // campo trampa: un robot lo rellena
+    if (texto(req.body?.web, 200)) return volver("autorizacion"); // campo trampa: un robot lo rellena
     if (demasiados(req.ip || "")) return volver("error");
     try {
       await pedirAlta(req.body?.email, d.publicOrigin(req));
-      volver("pendiente");
+      volver("autorizacion");
     } catch (error) {
       console.error("Newsletter: alta fallida:", error.message);
       volver(/correo no válido/.test(error.message) ? "correo" : "error");
@@ -395,7 +400,7 @@ export function montarNewsletter(app, dependencias) {
   app.get("/newsletter/confirmar", async (req, res) => {
     try {
       const email = await confirmarAlta(req.query.t);
-      res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=${email ? "ok" : "caducado"}#newsletter`);
+      res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=${email ? "autorizacion" : "caducado"}#newsletter`);
     } catch (error) {
       console.error("Newsletter: confirmación fallida:", error.message);
       res.redirect(303, `${d.publicOrigin(req)}/newsletter?suscripcion=error#newsletter`);
@@ -465,8 +470,8 @@ export function montarNewsletter(app, dependencias) {
     const previous=structuredClone(n);Object.assign(n,proposal.content,{original:proposal.content.cuerpo,actualizado:new Date().toISOString(),appliedProposalId:proposal.id});
     markWeeklyEdit(n,previous);delete n.proposal;return withHash(n);
   })));
-  app.post('/api/newsletter/numeros/:id/prueba',requireAuth,responder(req=>enviarNumero(req.params.id,{...req.body,prueba:true})));
-  app.post('/api/newsletter/numeros/:id/enviar',requireAuth,responder(req=>enviarNumero(req.params.id,{...req.body,prueba:false})));
+  app.post('/api/newsletter/numeros/:id/prueba',requireAuth,responder(req=>enviarNumero(req.params.id,{...req.body,prueba:true},req)));
+  app.post('/api/newsletter/numeros/:id/enviar',requireAuth,responder(req=>enviarNumero(req.params.id,{...req.body,prueba:false},req)));
   app.post('/api/newsletter/numeros/:id/desbloquear-envio',requireAuth,responder(req=>mutate(v=>{
     const n=findNumber(v,req.params.id),body=req.body||{},attempt=n.envioEnCurso;
     if(n.estado==='enviado'||attempt?.status!=='uncertain')throw Object.assign(new Error('Este correo no tiene un envío incierto que desbloquear.'),{status:409,latest:withHash(n)});

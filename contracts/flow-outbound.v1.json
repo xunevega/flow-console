@@ -1,0 +1,26 @@
+{
+  "id": "flow-outbound-v1",
+  "owner": "Roberto",
+  "rule": "Nada sale de Flow Console sin autorización expresa de Roberto.",
+  "mandatoryOwnerApproval": true,
+  "scope": ["publicaciones", "correos", "escrituras externas", "efectos externos de workflows"],
+  "approval": {
+    "humanSession": true,
+    "sameOriginCsrf": true,
+    "exactFinalContent": true,
+    "exactMediaBytes": true,
+    "exactDestinationAndRecipients": true,
+    "singleUse": true,
+    "expires": true,
+    "changesInvalidate": true
+  },
+  "schedulesAuthorize": false,
+  "serviceTokensAuthorize": false,
+  "probeOutboundAllowed": false,
+  "probeApprovalRequestsAllowed": false,
+  "unknownFinalEffect": "blocked",
+  "additionalAuditHold": "may_impose_never_release",
+  "allowedInternalTraffic": ["consultas de evidencias", "feedback a Cerebro", "informes a Avisos", "imponer bloqueo adicional"],
+  "blockedProcessFolder": "Atascos",
+  "restrictionsIndependent": true
+}

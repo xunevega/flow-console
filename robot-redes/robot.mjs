@@ -18,6 +18,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { createWorkerApproval } from "./outbound-guard.mjs";
 
 const DIR = path.dirname(fileURLToPath(import.meta.url));
 const FLOW = process.env.FLOW_URL || "https://flow-console-production.up.railway.app";
@@ -409,16 +410,19 @@ async function instagram(p) {
 
 // ───────────────────────── LinkedIn: publicar artículos en cola ─────────────────────────
 
-async function flowRobot(ruta, opciones = {}) {
-  const r = await fetch(`${FLOW}/api/publications/posts-robot/linkedin${ruta}`, {
+async function flowRequest(ruta, opciones = {}) {
+  const r = await fetch(`${FLOW}${ruta}`, {
     ...opciones,
-    headers: { "Content-Type": "application/json", "X-Robot-Token": TOKEN, ...(opciones.headers || {}) },
+    headers: { "Content-Type": "application/json", "X-Robot-Token": TOKEN, "X-Flow-Worker-Protocol": "approval-v1", ...(opciones.headers || {}) },
     signal: AbortSignal.timeout(60000),
   });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || `Flow respondió ${r.status}`);
   return j;
 }
+
+const flowRobot = (ruta, opciones) => flowRequest(`/api/publications/posts-robot/linkedin${ruta}`, opciones);
+const approval = createWorkerApproval({request:flowRequest});
 
 const avisarFlow = (id, estado, extra = {}) => flowRobot(`/${encodeURIComponent(id)}`, {
   method: "POST",
@@ -625,8 +629,9 @@ async function guardarDiagnostico(p, id, paso, error) {
   return vista;
 }
 
-async function publicarUno(p, cdp, a, estado) {
-  await avisarFlow(a.id, "publicando");
+async function publicarUno(p, cdp, a, estado, lease) {
+  approval.fresh(lease);
+  await avisarFlow(a.id, "publicando", approval.proof(lease));
   estado.paso = "abrir el editor";
   await p.ir(`${LINKEDIN}/article/new/`);
   const dentro = async () => !/\/(login|checkpoint|authwall|uas\/login|signup)/.test(await p.url())
@@ -644,40 +649,50 @@ async function publicarUno(p, cdp, a, estado) {
   await escribirTitulo(p, cdp, a.titulo);
   estado.paso = "cuerpo";
   await escribirCuerpo(p, cdp, a.cuerpo, a.html);
-  let sinPortada = "";
   if (a.imagen) {
     estado.paso = "portada";
-    try {
-      await ponerPortada(p, cdp, a.imagen, a.id);
-    } catch (e) {
-      sinPortada = e.message;
-      log(`  portada: ${e.message} (sigo sin portada)`);
-    }
+    await ponerPortada(p, cdp, a.imagen, a.id);
+  }
+  // La comprobación de longitud del pegado no basta para autorizar un texto truncado o duplicado.
+  estado.paso = "comprobar el texto autorizado";
+  const normalizar = value => String(value || "").replace(/\s+/gu, " ").trim();
+  await marcarCampo(p, "titulo");
+  const titulo = await p.evaluar(`${PROFUNDO} const el = ${MARCADO("titulo")}; return el ? (el.value ?? el.innerText ?? "") : "";`);
+  await marcarCampo(p, "cuerpo");
+  const cuerpo = await p.evaluar(`${PROFUNDO} return ${MARCADO("cuerpo")}?.innerText || "";`);
+  if (normalizar(titulo) !== normalizar(a.titulo) || normalizar(cuerpo) !== normalizar(a.cuerpo)) {
+    throw new Error("el texto de LinkedIn no coincide con el contenido autorizado; no se publica");
   }
   await pausa(3000, 4000); // que LinkedIn guarde el borrador
   await quitarFranja(p);
   // «Siguiente» abre el diálogo de compartir; ahí está «Publicar».
   estado.paso = "botón Siguiente";
-  estado.pulsadoPublicar = true; // a partir de aquí puede haber salido: no se reintenta solo
-  if (!(await p.pulsarTexto("^(siguiente|next|publicar|publish)$"))) {
-    estado.pulsadoPublicar = false;
-    throw new Error("no encuentro el botón Siguiente/Publicar");
-  }
-  await pausa(3000, 5000);
+  const siguiente = await p.pulsarTexto("^(siguiente|next)$");
+  if (siguiente) await pausa(3000, 5000);
   estado.paso = "publicar";
-  await p.evaluar(`${PROFUNDO}
+  const hayBoton = await p.evaluar(`${PROFUNDO}
     const d = __todos("[role=dialog], [aria-modal=true]").filter(__visible).pop();
-    const b = d && __todos("button").find((e) => d.contains(e) && /^(publicar|publish)$/i.test(__texto(e)) && !e.disabled && __visible(e));
-    if (b) b.click();
+    const botones = __todos("button").filter((e) => (!d || d.contains(e)) && /^(publicar|publish)$/i.test(__texto(e)) && !e.disabled && __visible(e));
+    const b = botones.length === 1 ? botones[0] : null;
+    if (b) b.setAttribute("data-flow-authorized-publish", "true");
     return !!b;`).catch(() => false);
+  if (!hayBoton) throw new Error("no encuentro un único botón Publicar; se detiene el envío");
+  await approval.commitAndClick(lease, async () => {
+    estado.pulsadoPublicar = true;
+    const pulsado = await p.evaluar(`${PROFUNDO}
+      const b = __todos("button[data-flow-authorized-publish=true]").find(e => __visible(e) && !e.disabled && /^(publicar|publish)$/i.test(__texto(e)));
+      if (!b) return false;
+      b.removeAttribute("data-flow-authorized-publish"); b.click(); return true;`);
+    if (!pulsado) throw new Error("el botón Publicar cambió después de autorizar; no se repite el intento");
+  });
   // Esperar a que LinkedIn confirme: la página del artículo, un enlace /pulse/ o un aviso de publicado.
   estado.paso = "confirmación";
   for (let i = 0; i < 40; i += 1) {
     await pausa(1500);
     const url = await urlDelArticulo(p);
-    if (url) return { url, sinPortada };
+    if (url) return { url };
     const confirmado = await p.evaluar(`return /(art[ií]culo|article).{0,40}(publicad|published)|se ha publicado|has been published/i.test(document.body.innerText || "")`).catch(() => false);
-    if (confirmado) return { url: "", sinPortada };
+    if (confirmado) return { url: "" };
   }
   throw new Error("LinkedIn no confirmó la publicación (queda como borrador en tus artículos de LinkedIn)");
 }
@@ -685,26 +700,22 @@ async function publicarUno(p, cdp, a, estado) {
 async function publicarArticulos(p, cdp, articulos) {
   let hechos = 0;
   for (const a of articulos) {
-    // Si un intento anterior se quedó a medias (el robot se cortó), puede que saliera: mejor que lo mire Roberto.
-    const cortado = a.cortado ?? a.intentos >= 1;
-    if (cortado) {
-      await avisarFlow(a.id, "fallo", { error: "un intento anterior se cortó; mira en LinkedIn si salió antes de repetir" }).catch(() => {});
-      continue;
-    }
     const estado = { paso: "", pulsadoPublicar: false };
+    let lease = a.lease;
     try {
+      lease ||= await approval.claim(a);
       log(`LinkedIn: publicando «${a.titulo}»…`);
-      const { url, sinPortada } = await publicarUno(p, cdp, a, estado);
-      await avisarFlow(a.id, "publicado", { url, aviso: sinPortada ? `sin portada: ${sinPortada}` : "" });
+      const { url } = await publicarUno(p, cdp, a, estado, lease);
+      await avisarFlow(a.id, "publicado", { url, ...approval.proof(lease) });
       hechos += 1;
-      log(`  publicado ${url || "(sin enlace)"}${sinPortada ? ` · sin portada: ${sinPortada}` : ""}`);
+      log(`  publicado ${url || "(sin enlace)"}`);
     } catch (e) {
       log(`  no se pudo (${estado.paso}): ${e.message}`);
       const vista = await guardarDiagnostico(p, a.id, estado.paso, e.message);
-      await avisarFlow(a.id, "fallo", {
+      if (lease) await avisarFlow(a.id, "fallo", {
         error: `${estado.paso}: ${e.message}`,
-        // Si no llegó a pulsar Publicar, no ha salido nada: Flow lo vuelve a poner en cola.
-        reintentable: !estado.pulsadoPublicar,
+        ...approval.proof(lease),
+        reintentable: false,
         diagnostico: vista ? { url: vista.url, botones: vista.botones, campos: vista.campos } : null,
       }).catch(() => {});
     }
@@ -718,8 +729,13 @@ async function publicarArticulos(p, cdp, articulos) {
 let enCola = [];
 if (PUBLICAR) {
   enCola = (await flowRobot("")).articulos || [];
+  // Ni abrir Chrome ni guardar un borrador externo si Flow no concede el permiso exacto.
+  while (enCola.length) {
+    try { enCola[0].lease = await approval.claim(enCola[0]); break; }
+    catch (error) { log(`Publicar: ${error.message}`); enCola.shift(); }
+  }
   if (!enCola.length) {
-    log("Publicar: no hay artículos en cola.");
+    log("Publicar: no hay artículos con autorización humana vigente. Chrome no se abre.");
     process.exit(0);
   }
 }

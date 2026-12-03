@@ -11,9 +11,6 @@ import crypto from "node:crypto";
 export const ROBOT_QUEUED = "robot_queued";
 const ROBOT_WORKING = "robot_publishing";
 const ROBOT_DONE = "published_by_mac_robot";
-const REINTENTO_MS = 30 * 60 * 1000;
-// Fallos antes de pulsar «Publicar» (no ha salido nada): se vuelve a la cola sola hasta 3 veces.
-const MAX_REINTENTOS = 3;
 
 function robotAutorizado(req) {
   const esperado = String(process.env.ESTADISTICAS_ROBOT_TOKEN || "");
@@ -66,17 +63,33 @@ function diagnostico(valor) {
   return { url: String(valor.url || "").slice(0, 300), botones: lista(valor.botones, 40), campos: lista(valor.campos, 20), at: new Date().toISOString() };
 }
 
-export function montarRobotLinkedin(app, { readPublicationPosts, writePublicationPosts, alPublicar, publicOrigin }) {
-  // El robot pregunta qué hay pendiente. También devuelve los que se quedaron a medias hace rato.
+export function montarRobotLinkedin(app, { readPublicationPosts, writePublicationPosts, alPublicar, publicOrigin, outbound, onStalled }) {
+  const approvalError = () => Object.assign(new Error("Falta una autorización humana vigente para este artículo."), {status:403});
+  const requireOutbound = () => { if (!outbound) throw approvalError(); return outbound; };
+  const stalled = async (id, error, observation = false) => {
+    if (onStalled) await onStalled({key:`robot-linkedin:${id}`, operation:"publication.publish", resourceId:id,
+      code:error.code || "ROBOT_STOPPED", reason:error.message, source:"robot-linkedin", observation,
+      actionRequired:"Revisar el resultado y el contenido. Resolver el atasco no autoriza ni repite la publicación."}).catch(() => {});
+  };
+  const readJob = async id => {
+    const posts = await readPublicationPosts();
+    const post = posts.find(value => value.id === id && (value.target?.id || value.targetId) === "linkedin");
+    if (!post) throw Object.assign(new Error("Publicación no encontrada"), {status:404});
+    return post;
+  };
+  // El token del robot identifica al Mac; nunca autoriza una publicación por sí solo.
   app.get("/api/publications/posts-robot/linkedin", async (req, res) => {
     if (!robotAutorizado(req)) return res.status(401).json({ error: "No autorizado" });
+    if (req.get("x-flow-worker-protocol") !== "approval-v1") return res.status(409).json({error:"Actualiza el robot del Mac: esta cola exige permisos de un solo uso (approval-v1)."});
     try {
-      const ahora = Date.now();
       const posts = await readPublicationPosts();
-      const pendientes = posts.filter((post) => (post.target?.id || post.targetId) === "linkedin" && (
-        post.status === ROBOT_QUEUED
-        || (post.status === ROBOT_WORKING && ahora - new Date(post.updatedAt || 0).getTime() > REINTENTO_MS)
-      ));
+      const candidates = posts.filter(post => (post.target?.id || post.targetId) === "linkedin" && post.status === ROBOT_QUEUED);
+      const allowed = await Promise.all(candidates.map(async post => {
+        const valid = await requireOutbound().canDispatch(post);
+        if (!valid) await stalled(post.id, approvalError(), true);
+        return valid;
+      }));
+      const pendientes = candidates.filter((_, index) => allowed[index]);
       res.json({
         ok: true,
         articulos: pendientes.map((post) => {
@@ -85,19 +98,32 @@ export function montarRobotLinkedin(app, { readPublicationPosts, writePublicatio
           if (imagen.startsWith("/")) imagen = `${publicOrigin(req)}${imagen}`;
           return {
             id: post.id,
+            approvalId: post.approvalId,
+            jobHash: post.jobHash,
             titulo,
             cuerpo,
             html: htmlSinTitulo(post.captionHtml, titulo),
             imagen,
             intentos: Number(post.robotIntentos || 0),
-            // Se quedó «publicando» hace más de media hora: el robot se cortó y pudo haber salido.
-            cortado: post.status === ROBOT_WORKING,
           };
         }),
       });
     } catch (error) {
-      res.status(500).json({ error: `No se pudo leer la cola: ${error.message}` });
+      res.status(error.status || 500).json({ error: `No se pudo leer la cola: ${error.message}` });
     }
+  });
+
+  for (const action of ["claim", "commit"]) app.post(`/api/outbound/jobs/:id/${action}`, async (req, res) => {
+    if (!robotAutorizado(req)) return res.status(401).json({error:"No autorizado"});
+    try {
+      const post = await readJob(req.params.id);
+      if (action === "claim" && post.status !== ROBOT_QUEUED) throw Object.assign(new Error("El artículo ya no está en cola. No se repite el envío."), {status:409});
+      if (action === "commit" && post.status !== ROBOT_WORKING) throw Object.assign(new Error("El artículo no está en un intento autorizado de publicación."), {status:409});
+      const receipt = action === "claim"
+        ? await requireOutbound().claimJob(post, req.body?.jobHash)
+        : await requireOutbound().commitJob(post, {jobHash:req.body?.jobHash, leaseToken:req.body?.leaseToken});
+      res.json(receipt);
+    } catch (error) { await stalled(req.params.id, error); res.status(error.status || 500).json({error:error.message, code:error.code}); }
   });
 
   // El robot cuenta cómo le ha ido: publicando | publicado (con url) | fallo (con error).
@@ -108,6 +134,12 @@ export function montarRobotLinkedin(app, { readPublicationPosts, writePublicatio
       const index = posts.findIndex((post) => post.id === req.params.id);
       if (index === -1) return res.status(404).json({ error: "Publicación no encontrada" });
       const estado = String(req.body?.estado || "");
+      if (!["publicando", "publicado", "fallo"].includes(estado)) return res.status(400).json({error:"Estado no válido"});
+      if ((posts[index].target?.id || posts[index].targetId) !== "linkedin") return res.status(400).json({error:"Destino no válido"});
+      if (estado === "publicando" ? posts[index].status !== ROBOT_QUEUED : ![ROBOT_QUEUED, ROBOT_WORKING].includes(posts[index].status)) {
+        return res.status(409).json({error:"El estado del artículo cambió. No se repite el envío."});
+      }
+      await requireOutbound().verifyJobReport(posts[index], {estado, jobHash:req.body?.jobHash, leaseToken:req.body?.leaseToken});
       const now = new Date().toISOString();
       const post = { ...posts[index], updatedAt: now };
       if (estado === "publicando") {
@@ -124,31 +156,23 @@ export function montarRobotLinkedin(app, { readPublicationPosts, writePublicatio
           lastError: req.body?.aviso ? `Publicado por el robot del Mac (${String(req.body.aviso).slice(0, 200)}).` : null,
           result: { ...(post.result || {}), ok: true, status: ROBOT_DONE, deliveryMode: "robot_mac", url, publicUrl: url },
         });
-      } else if (estado === "fallo" && req.body?.reintentable === true && Number(post.robotFallos || 0) < MAX_REINTENTOS) {
-        // No llegó a pulsar «Publicar»: no ha salido nada, así que vuelve a la cola y el robot lo
-        // intenta en la siguiente pasada (cada 10 minutos).
-        post.robotFallos = Number(post.robotFallos || 0) + 1;
-        Object.assign(post, {
-          status: ROBOT_QUEUED,
-          lastError: `El robot del Mac lo intentó y no pudo (${String(req.body?.error || "sin detalle").slice(0, 300)}). Lo reintenta solo (${post.robotFallos} de ${MAX_REINTENTOS}).`,
-          robotDiagnostico: diagnostico(req.body?.diagnostico),
-        });
       } else if (estado === "fallo") {
         Object.assign(post, {
           robotDiagnostico: diagnostico(req.body?.diagnostico),
           status: "pending_confirmation",
           deliveryMode: "a mano",
-          lastError: `El robot del Mac no pudo publicarlo (${String(req.body?.error || "sin detalle").slice(0, 300)}). Publícalo a mano y confírmalo aquí.`,
+          lastError: `El robot del Mac se detuvo (${String(req.body?.error || "sin detalle").slice(0, 300)}). Comprueba el resultado antes de autorizar un nuevo intento.`,
         });
       } else {
         return res.status(400).json({ error: "Estado no válido" });
       }
       posts[index] = post;
       await writePublicationPosts(posts);
+      if (estado === "fallo") await stalled(post.id, new Error(post.lastError));
       if (estado === "publicado") await alPublicar(post).catch(() => {});
       res.json({ ok: true, status: post.status });
     } catch (error) {
-      res.status(500).json({ error: `No se pudo guardar: ${error.message}` });
+      res.status(error.status || 500).json({ error: `No se pudo guardar: ${error.message}`, code:error.code });
     }
   });
 }
