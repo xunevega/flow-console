@@ -50,3 +50,6 @@
 .lr-content-dialog button:focus-visible,.lr-content-dialog a:focus-visible{outline:2px solid #4285f4;outline-offset:3px}
 @media(max-width:700px){.app-shell .lr-global-filters{align-items:stretch;flex-direction:column;gap:12px}.app-shell .lr-global-filters>label{min-width:0}.lr-content-dialog{padding:16px;max-height:calc(100dvh - 24px);width:calc(100vw - 20px)}.lr-detail-layout{grid-template-columns:minmax(0,1fr)}.lr-content-dialog h2{font-size:19px}.lr-content-dialog>header{gap:12px}}
 .lr-content-dialog>header{position:sticky;top:0;z-index:1;background:#fff;padding-bottom:12px;border-bottom:1px solid #e0e7f0}
+.app-shell .lr-source-context{padding:12px 16px;border:1px solid #dfe5ee;border-radius:8px;background:#fff;display:grid;gap:6px;min-width:0}
+.app-shell .lr-source-context>div{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:12px}.app-shell .lr-source-context p{margin:0;color:#62758e;font-size:11px;line-height:1.6}.app-shell .lr-source-context small{font-size:11px;color:#62758e}.app-shell .lr-source-context>button{justify-self:start}
+.app-shell .lr-content-sources{border:1px solid #dfe5ee;border-radius:8px;padding:14px;background:#fff}.app-shell .lr-content-sources>summary{cursor:pointer;font-size:13px;font-weight:600}.app-shell .lr-content-sources[open]>.lr-source-grid{margin-top:16px}

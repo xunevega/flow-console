@@ -33,7 +33,7 @@ export default function PublicationStatsDetail({content,period,onClose}) {
         <dl>{shown.map(key=><div key={key}><dt>{labels[key]}</dt><dd>{format(metrics[key])}</dd></div>)}</dl>
         {!shown.length&&<p>No hay métricas disponibles para esta publicación.</p>}
         <p>Fuente: <strong>{content.fuente||(content.manual?'Registro importado o manual':content.canal)||'Sin fuente identificada'}</strong></p>
-        {content.medidoEn&&<p>Medición: {day(content.medidoEn)}</p>}
+        {(content.medidoEn||content.actualizado)&&<p>{content.manual?'Registro actualizado':'Medición'}: {day(content.medidoEn||content.actualizado)}</p>}
         {period&&<p>Periodo del informe: {period.desde?day(period.desde):`${period.month}/${period.year}`}{period.hasta?` – ${day(period.hasta)}`:''}.</p>}
         <small>Las métricas pueden usar ventanas propias de cada plataforma. Una métrica ausente no equivale a cero. No se deduce lectura completa ni audiencia única.</small>
       </section>

@@ -68,6 +68,12 @@ async function brevo(metodo, ruta, cuerpo) {
   return j;
 }
 
+// Analytics may read existing lists and sent campaigns, never create resources.
+export function consultarBrevoLectura(ruta) {
+  if (!/^\/(?:contacts\/lists(?:\/\d+)?|emailCampaigns)(?:\?|$)/.test(ruta)) throw new Error("Consulta de estadísticas de Brevo no permitida.");
+  return brevo("GET", ruta);
+}
+
 // La lista se crea sola la primera vez (en una carpeta propia) y se recuerda su número.
 async function listaId(v) {
   if (v.listaId) return v.listaId;

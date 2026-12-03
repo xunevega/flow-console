@@ -1,6 +1,8 @@
 import AnalyticsCharts from './AnalyticsCharts.jsx';
 import {useState} from 'react';
 import PublicationStatsDetail from './PublicationStatsDetail.jsx';
+import StatsSourceStatus from './StatsSourceStatus.jsx';
+import NewsletterStats from './NewsletterStats.jsx';
 import {csv,comparableDifference,monthlySeries,numeric,sortRows,CONTENT_METRICS,reportContents,sumMetric} from './report-data.mjs';
 import './report.css';
 const colors=['#4285f4','#34a895','#f4b545','#9274c6','#e57373','#748b9a'];
@@ -22,7 +24,7 @@ function dateRange(range) {
   const day = value => new Date(value+'T12:00:00').toLocaleDateString('es-ES',{day:'numeric',month:'short'});
   return `${day(range.desde)}–${day(range.hasta)}`;
 }
-const SOURCE_NAMES = {pinterest:'Pinterest',youtube:'YouTube',linkedin:'LinkedIn',instagram:'Instagram',ga4:'Google Analytics',umami:'Umami',searchConsole:'Google Search Console',bing:'Bing',blog:'Blog'};
+const SOURCE_NAMES = {pinterest:'Pinterest',youtube:'YouTube',linkedin:'LinkedIn',instagram:'Instagram',ga4:'Google Analytics',umami:'Umami',searchConsole:'Google Search Console',bing:'Bing',blog:'Blog',newsletter:'Newsletter'};
 export default function LookerReport({datos,year,month,onManageSource}) {
   const [view,setView] = useState('overview'), [compare,setCompare] = useState(true);
   const [channel,setChannel] = useState('Todos'), [metric,setMetric] = useState('visualizaciones');
@@ -33,10 +35,12 @@ export default function LookerReport({datos,year,month,onManageSource}) {
   const channels = ['Todos',...new Set(contents.map(row=>row.canal).filter(Boolean)), ...(channel!=='Todos'&&!contents.some(row=>row.canal===channel)?[channel]:[])];
   const filtered = contents.filter(row=>channel==='Todos'||row.canal===channel);
   const hasChannel = channel!=='Todos';
+  const webSourceId=/umami/i.test(source)?'umami':'ga4';
+  const contentSourceIds=[...new Set(filtered.map(row=>String(row.canal||'').toLowerCase()))].filter(id=>datos.fuentes?.[id]);
   const metricLabel = CONTENT_METRICS.find(([key])=>key===metric)[1];
   const comparison = datos.comparacion;
   const queries = [...(datos.google?.consultas||[]).map(row=>({...row,motor:'Google'})),...(datos.bing?.consultas||[]).map(row=>({...row,motor:'Bing'}))];
-  const views = [['overview','◫','Resumen'],['web','▥','Web y páginas'],['acquisition','↗','Adquisición'],['content','▤','Publicaciones'],['sources','◎','Fuentes de datos']];
+  const views = [['overview','◫','Resumen'],['web','▥','Web y páginas'],['acquisition','↗','Adquisición'],['content','▤','Publicaciones'],['newsletter','✉','Newsletter'],['sources','◎','Fuentes de datos']];
   const columns = [...contentColumns.filter(column=>!column.numeric), ...contentColumns.filter(column=>column.numeric).sort((a,b)=>a.key===metric?-1:b.key===metric?1:0)];
   const openContent = row => setSelectedContent({row,period:datos.periodo,periodKey:year+'-'+month});
   const contentTable = <Table defaultSortKey={metric} title="Rendimiento de publicaciones" rows={filtered} columns={columns} onOpenRow={openContent} source={`${metricLabel} · ${filtered.filter(row=>numeric(row[metric])!==null).length} de ${filtered.length} piezas con medición · abre el título para consultar su ficha`} filename={`publicaciones-${year}-${month}`}/>;
@@ -45,16 +49,18 @@ export default function LookerReport({datos,year,month,onManageSource}) {
     <aside className="lr-sidebar"><div className="lr-brand"><span>▥</span><div>Flow Analytics<small>INFORME DE RENDIMIENTO</small></div></div><nav aria-label="Páginas del informe">{views.map(([id,icon,label])=><button key={id} className={view===id?'active':''} aria-current={view===id?'page':undefined} onClick={()=>setView(id)}><span>{icon}</span>{label}</button>)}</nav><div className="lr-sidebar-note">El periodo, el canal y la métrica se conservan al cambiar de página.</div></aside>
     <div className="lr-canvas">
       <header className="lr-report-header"><div><small>ÆTERNAL FLOW / ANALÍTICA</small><h2>{views.find(row=>row[0]===view)[2]}</h2></div><span className="lr-date">▦ {new Date(year,month-1,1).toLocaleDateString('es-ES',{month:'long',year:'numeric'})}</span></header>
-      <section className="lr-global-filters" aria-label="Filtros comunes del informe">
+      {view!=='newsletter' && <section className="lr-global-filters" aria-label="Filtros comunes del informe">
         <label>Canal<select aria-label="Canal del informe" value={channel} onChange={event=>setChannel(event.target.value)}>{channels.map(name=><option key={name}>{name}</option>)}</select></label>
         <label>Métrica de publicaciones<select aria-label="Métrica del informe" value={metric} onChange={event=>setMetric(event.target.value)}>{CONTENT_METRICS.map(([key,label])=><option key={key} value={key}>{label}</option>)}</select></label>
         <label className="lr-compare-control"><input type="checkbox" checked={compare} onChange={event=>setCompare(event.target.checked)}/> Comparar periodos equivalentes</label>
         {hasChannel && <button type="button" onClick={()=>setChannel('Todos')}>Ver todos los canales</button>}
-      </section>
-      {sourceNotice}
-      {compare && <p className="lr-coverage">{comparison?.actual && comparison?.anterior ? `Comparación solicitada: ${dateRange(comparison.actual)} frente a ${dateRange(comparison.anterior)}. ` : ''}{comparison?.motivo || 'Solo se muestran porcentajes cuando la fuente confirma periodos equivalentes.'}</p>}
+      </section>}
+      {view!=='newsletter' && sourceNotice}
+      {view==='newsletter' && <p className="lr-coverage">Suscriptores actuales e historial observado; resultados de los envíos del periodo seleccionado.</p>}
+      {compare && view!=='newsletter' && <p className="lr-coverage">{comparison?.actual && comparison?.anterior ? `Comparación solicitada: ${dateRange(comparison.actual)} frente a ${dateRange(comparison.anterior)}. ` : ''}{comparison?.motivo || 'Solo se muestran porcentajes cuando la fuente confirma periodos equivalentes.'}</p>}
       {(view==='overview'||view==='web') && !hasChannel && <div className="lr-scores"><Score title="Sesiones" value={web?.visitas} previous={web?.anterior?.visitas} compare={compare} comparison={web?.comparacion} note={source}/><Score title="Usuarios" value={web?.personas} previous={web?.anterior?.personas} compare={compare} comparison={web?.comparacion} note={source}/><Score title="Páginas vistas" value={web?.vistas} previous={web?.anterior?.vistas} compare={compare} comparison={web?.comparacion} note={source}/><Score title="Páginas por sesión" value={web?.visitas>0&&numeric(web?.vistas)!==null?web.vistas/web.visitas:null} compare={false} note="Vistas / sesiones de la misma fuente"/></div>}
       {(view==='overview'||view==='content') && hasChannel && <div className="lr-secondary"><Score title={metricLabel} value={sumMetric(filtered,metric)} note="Suma de las piezas con esta medición"/><Score title="Publicaciones con medición" value={filtered.filter(row=>numeric(row[metric])!==null).length} note={`${filtered.length} piezas en el informe`}/><Score title="Visitas web atribuidas" value={sumMetric(filtered,'visitasWeb')} note="Solo visitas vinculadas a la publicación exacta"/></div>}
+      {(view==='overview'||view==='web') && !hasChannel && <StatsSourceStatus name={source} state={datos.fuentes?.[webSourceId]} onManage={()=>onManageSource?.(webSourceId)}/>}
       {view==='overview' && <AnalyticsCharts web={web} contents={filtered} allContents={filtered} year={year} month={month} source={source} metric={metric} channel={channel} onChannelChange={setChannel} onOpenContent={openContent} showWebTrend={!hasChannel}/>}
       {view==='overview' && !hasChannel && <Highlights web={web} contents={contents} source={source}/>}
       {view==='overview' && !hasChannel && <div className="lr-secondary"><Score title="Publicaciones del mes" value={datos.publicaciones} compare={false} note="Registros de todos los canales"/><Score title="Clics desde Google" value={datos.google?.clics} previous={datos.google?.anterior?.clics} compare={compare} comparison={datos.google?.comparacion} note="Search Console"/><Score title="Clics desde Bing" value={datos.bing?.clics} previous={datos.bing?.anterior?.clics} compare={compare} comparison={datos.bing?.comparacion} note="Bing Webmaster Tools"/></div>}
@@ -63,8 +69,10 @@ export default function LookerReport({datos,year,month,onManageSource}) {
       {(view==='web'||view==='acquisition') && hasChannel && <section className="lr-panel lr-empty"><h3>No hay un desglose de esta página para {channel}</h3><p>El informe recibido no permite filtrar estas métricas por el canal de una publicación.</p><button type="button" onClick={()=>setChannel('Todos')}>Consultar el tráfico de todos los canales</button><button type="button" onClick={()=>setView('content')}>Ver publicaciones de {channel}</button></section>}
       {view==='content' && <Ranking title={`Publicaciones con más ${metricLabel.toLowerCase()}`} rows={filtered} label="titulo" value={metric} source={`${metricLabel} · canal seleccionado`} onOpenRow={openContent}/>}
       {(view==='overview'||view==='content') && contentTable}
+      {(view==='overview'||view==='content') && contentSourceIds.length>0 && <details className="lr-content-sources"><summary>Origen y vigencia de las métricas de publicaciones</summary><div className="lr-source-grid">{contentSourceIds.map(id=><StatsSourceStatus key={id} name={SOURCE_NAMES[id]||id} state={datos.fuentes[id]} saved={Boolean(datos.redes?.[id]?.deMemoria)} onManage={()=>onManageSource?.(id)}/>)}</div></details>}
+      {view==='newsletter' && <NewsletterStats datos={datos.newsletter} year={year} month={month}/>}
       {view==='content' && <div className="lr-social-grid">{Object.entries(datos.redes||{}).filter(([name])=>!hasChannel||SOURCE_NAMES[name]===channel).map(([name,value])=><section className="lr-panel" key={name}><h3>{SOURCE_NAMES[name]||name}</h3>{value&&typeof value==='object'?<dl>{Object.entries(value).filter(([key,v])=>typeof v==='number'&&!/token|id|year|month/i.test(key)).map(([key,v])=><div key={key}><dt>{key.replace(/([A-Z])/g,' $1').replaceAll('_',' ')}</dt><dd>{format(v)}</dd></div>)}</dl>:<p className="lr-empty">Sin datos</p>}{value?.parcial&&<small>Ventana parcial de la fuente</small>}{value?.deMemoria&&<small>Datos guardados</small>}</section>)}</div>}
-      {view==='sources' && <div className="lr-source-grid">{Object.entries(datos.fuentes||{}).map(([name,state])=><section className="lr-panel" key={name}><header><h3>{SOURCE_NAMES[name]||name}</h3><span className={'lr-source-state '+(state?.estado==='ok'?'ok':'')}>{({ok:'Conectada',error:'Revisar conexión',sin_conectar:'Sin conectar',partial:'Datos parciales',parcial:'Datos parciales',saved:'Datos guardados'})[state?.estado]||'Sin datos'}</span></header><p>{state?.detalle||'Sin incidencias comunicadas por la fuente.'}</p>{onManageSource&&<button type="button" onClick={()=>onManageSource(name)}>Gestionar fuente y conexión</button>}</section>)}</div>}
+      {view==='sources' && <div className="lr-source-grid">{Object.entries(datos.fuentes||{}).map(([name,state])=><section className="lr-panel" key={name}><header><h3>{SOURCE_NAMES[name]||name}</h3><span className={'lr-source-state '+(state?.estado==='ok'?'ok':'')}>{({ok:'Conectada',error:'Revisar conexión',sin_conectar:'Sin conectar',partial:'Datos parciales',parcial:'Datos parciales',saved:'Datos guardados',manual:'Datos importados',sin_datos:'Sin mediciones'})[state?.estado]||'Sin datos'}</span></header><p>{state?.detalle||'Sin incidencias comunicadas por la fuente.'}</p><StatsSourceStatus name={SOURCE_NAMES[name]||name} state={state} saved={Boolean(datos.redes?.[name]?.deMemoria)}/>{onManageSource&&<button type="button" onClick={()=>onManageSource(name)}>Gestionar fuente y conexión</button>}</section>)}</div>}
       <footer className="lr-report-footer"><span>Informe generado: {datos.generado?new Date(datos.generado).toLocaleString('es-ES',{timeZone:'Europe/Madrid'}):'Sin fecha'}</span><span>Las fuentes pueden tener distinta cobertura. — indica una métrica no disponible; no equivale a cero. No se combinan usuarios entre plataformas.</span></footer>
     </div>
     {selectedContent?.periodKey===year+'-'+month && <PublicationStatsDetail content={selectedContent.row} period={selectedContent.period} onClose={()=>setSelectedContent(null)}/>}

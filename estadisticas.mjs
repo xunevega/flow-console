@@ -1,6 +1,7 @@
 import { consultarRecorridos } from "./stats-journeys.mjs";
 import { mesAnterior, hoyMadrid, periodosComparables, comparacionFuente, limitesMadrid } from "./stats-periods.mjs";
 import { enriquecerContenido } from "./stats-content.mjs";
+import { estadisticasNewsletter } from "./stats-newsletter.mjs";
 // Estadísticas de Flow: junta en una sola respuesta lo que dicen GA4, Search Console,
 // Pinterest, YouTube, el blog, Bing, Umami y lo que Roberto sube a mano (LinkedIn por Excel,
 // Instagram por captura). Cada fuente va por separado: si una falla, las demás siguen.
@@ -20,7 +21,7 @@ let d = null; // dependencias que pasa server.mjs
 let archivos = {};
 let tokens = {};
 
-const CACHE_MS = 10 * 60 * 1000;
+const CACHE_MS = 15 * 60 * 1000;
 const cache = new Map();
 
 // ───────────────────────── utilidades ─────────────────────────
@@ -70,12 +71,13 @@ async function pedir(url, opciones = {}, nombre = "API") {
 }
 
 async function fuente(nombre, fn) {
+  const consultadoEn = new Date().toISOString();
   try {
     const datos = await fn();
-    if (datos && datos.estado === "sin_conectar") return datos;
-    return { estado: "ok", ...datos };
+    if (datos && datos.estado === "sin_conectar") return { consultadoEn: null, ...datos };
+    return { estado: "ok", consultadoEn, ...datos };
   } catch (error) {
-    return { estado: "error", detalle: error.message };
+    return { estado: "error", detalle: error.message, consultadoEn };
   }
 }
 
@@ -885,9 +887,10 @@ async function resumen(year, month) {
   const enCache = cache.get(clave);
   const plan = periodosComparables(year, month);
   if (enCache && enCache.hasta > Date.now() && enCache.dia === hoyMadrid()) return enCache.valor;
-  const consultar = (nombre, fn) => plan.actual.hasta ? fuente(nombre, fn) : Promise.resolve({ estado: "sin_datos", detalle: plan.comparacion.motivo });
+  const consultar = (nombre, fn) => plan.actual.hasta ? fuente(nombre, fn) : Promise.resolve({ estado: "sin_datos", detalle: plan.comparacion.motivo, consultadoEn: null });
+  const manualConsultadoEn = new Date().toISOString();
 
-  const [g, sc, pin, yt, bi, um, manual] = await Promise.all([
+  const [g, sc, pin, yt, bi, um, manual, newsletter] = await Promise.all([
     consultar("ga4", () => ga4(year, month, plan)),
     consultar("searchConsole", () => searchConsole(year, month, plan)),
     consultar("pinterest", () => pinterest(year, month, plan)),
@@ -895,6 +898,7 @@ async function resumen(year, month) {
     consultar("bing", () => bing(year, month, plan)),
     consultar("umami", () => umami(year, month, plan)),
     leerManual(),
+    estadisticasNewsletter({ dataDirectory: d.dataDirectory, desde: plan.actual.desde, hasta: plan.actual.hasta }),
   ]);
   const paginasBlog = um.estado === "ok" && um.visitas > 0
     ? [...(um.paginas || []), ...(um.titulos || [])]
@@ -904,6 +908,7 @@ async function resumen(year, month) {
     if (!f.comparacion) f.comparacion = comparacionFuente(plan, { motivo: f.detalle || "Esta fuente no aporta una base equivalente del periodo anterior." });
   }
   const man = manualDelMes(manual, year, month);
+  const fuenteManual = canal => ({ estado: manual.some(e => e.canal === canal) ? "manual" : "sin_datos", detalle: "Importación o registro manual; no es una conexión automática.", consultadoEn: manualConsultadoEn, ultimaCarga: manual.filter(e => e.canal === canal && Number.isFinite(Date.parse(e.actualizado))).map(e => e.actualizado).sort((a,b) => Date.parse(a)-Date.parse(b)).at(-1) || null, comparacion: comparacionFuente(plan, { motivo: "Las cargas manuales no confirman cobertura de días equivalentes." }) });
   const meses = await guardarMes(year, month, { ga4: g, searchConsole: sc, pinterest: pin, youtube: yt, bing: bi, umami: um }).catch(() => ({}));
   const guardado = meses[clave] || {};
 
@@ -957,6 +962,7 @@ async function resumen(year, month) {
     comparacion: { ...plan.comparacion, soloRangos: true },
     frase: frase({ web, contenido, mesNombre: MESES[month - 1] }),
     web,
+    newsletter,
     google: sc.estado === "ok" ? { clics: sc.clics, impresiones: sc.impresiones, ctr: sc.ctr, posicion: sc.posicion, anterior: sc.anterior, consultas: sc.consultas, comparacion: sc.comparacion } : null,
     bing: bi.estado === "ok" ? { clics: bi.clics, impresiones: bi.impresiones, anterior: bi.anterior, consultas: bi.consultas, comparacion: bi.comparacion } : null,
     redes: {
@@ -976,9 +982,12 @@ async function resumen(year, month) {
     publicaciones: contenido.filter((c) => String(c.fecha).startsWith(clave)).length,
     contenido,
     anio,
-    fuentes: Object.fromEntries(Object.entries({
+    fuentes: { ...Object.fromEntries(Object.entries({
       ga4: g, searchConsole: sc, pinterest: pin, youtube: yt, blog: bl, bing: bi, umami: um,
-    }).map(([k, f]) => [k, { estado: f.estado, detalle: f.detalle || "", comparacion: f.comparacion }])),
+    }).map(([k, f]) => [k, { estado: f.estado, detalle: f.detalle || "", consultadoEn: f.consultadoEn || null, parcial: Boolean(f.parcial || f.fueraDeRango), comparacion: f.comparacion }])),
+      instagram: fuenteManual("Instagram"), linkedin: fuenteManual("LinkedIn"),
+      newsletter: { estado: newsletter.estado, detalle: newsletter.detalle, consultadoEn: newsletter.consultadoEn, parcial: newsletter.coverage.parcial, coverage: newsletter.coverage, comparacion: comparacionFuente(plan, { motivo: "El contador actual de suscriptores no equivale a una medición mensual histórica." }) },
+    },
     manual: {
       instagram: manual.filter((e) => e.canal === "Instagram").length,
       linkedin: manual.filter((e) => e.canal === "LinkedIn").length,

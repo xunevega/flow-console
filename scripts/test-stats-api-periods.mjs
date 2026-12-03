@@ -16,7 +16,7 @@ await fs.writeFile(path.join(directory,'estadisticas-manual.json'),JSON.stringif
 const flowPosts=[{id:'post-a',targetId:'instagram',status:'published_by_external_worker',publishedAt:'2026-03-10T12:00:00Z',publicUrl:'https://instagram.com/p/exact-a/',caption:'Texto completo y comprobado.\n\nSegundo párrafo.',imageUrl:'/media/exact-a.png',marcaFlow:'mark-a'},
  {id:'post-b',targetId:'instagram',status:'published_by_external_worker',publishedAt:'2026-03-10T12:30:00Z',caption:'Otra pieza del mismo día.',marcaFlow:'mark-b'}];
 const savedEnv={...process.env};
-Object.assign(process.env,{BING_WEBMASTER_API_KEY:'fixture',BING_SITE_URL:'https://example.test',UMAMI_URL:'https://umami.fixture.test',UMAMI_USERNAME:'fixture',UMAMI_PASSWORD:'fixture',UMAMI_WEBSITE_ID:'fixture',YOUTUBE_REFRESH_TOKEN:'fixture',PINTEREST_ACCESS_TOKEN:''});
+Object.assign(process.env,{BING_WEBMASTER_API_KEY:'fixture',BING_SITE_URL:'https://example.test',UMAMI_URL:'https://umami.fixture.test',UMAMI_USERNAME:'fixture',UMAMI_PASSWORD:'fixture',UMAMI_WEBSITE_ID:'fixture',YOUTUBE_REFRESH_TOKEN:'fixture',PINTEREST_ACCESS_TOKEN:'',BREVO_API_KEY:''});
 const calls=[], gaCalls=[];
 let lag=false, missingPrevious=false, gaZone='Europe/Madrid';
 let plan=periodosComparables(2026,3);
@@ -93,8 +93,10 @@ try {
  const umamiStats=calls.filter(c=>c.url.pathname.endsWith('/stats'));
  assert.deepEqual(umamiStats.map(c=>[Number(c.url.searchParams.get('startAt')),Number(c.url.searchParams.get('endAt'))]),[Object.values(limitesMadrid(plan.actual)),Object.values(limitesMadrid(plan.anterior))]);
  assert.equal(current.bing.clics,15,'Bing must exclude later days in current month');
- assert.equal(current.web.visitas,40);assert.equal(current.web.anterior,null);assert.equal(current.web.comparacion.comparable,false,'Do not assert a complete current day');
+ assert.equal(current.newsletter.estado,'sin_conectar');assert.equal(current.fuentes.instagram.estado,'manual');assert.equal(current.fuentes.instagram.ultimaCarga,'2026-03-14T11:00:00Z');assert.equal(current.fuentes.ga4.consultadoEn,new RealDate(fixed).toISOString());assert.equal(current.fuentes.pinterest.consultadoEn,null);assert.equal(current.web.visitas,40);assert.equal(current.web.anterior,null);assert.equal(current.web.comparacion.comparable,false,'Do not assert a complete current day');
  assert.equal(current.google.anterior,null);assert.equal(current.redes.youtube.anterior,null);assert(!current.frase.includes('%'));
+ const cachedAt=current.fuentes.ga4.consultadoEn,callsBeforeCache=calls.length;fixed+=60000;
+ const cached=await originalFetch(`http://127.0.0.1:${server.address().port}/api/estadisticas?year=2026&month=3`);assert.equal((await cached.json()).fuentes.ga4.consultadoEn,cachedAt,'Cached reports preserve the actual attempt timestamp');assert.equal(calls.length,callsBeforeCache);fixed-=60000;
  const exact=current.contenido.find(row=>row.id==='manual-a'),unidentified=current.contenido.find(row=>row.id==='manual-b');
  assert.equal(exact.flowPostId,'post-a');assert.equal(exact.texto,flowPosts[0].caption);assert.equal(exact.imageUrl,'/media/exact-a.png');assert.equal(exact.visitasWeb,12);assert.equal(exact.medidoEn,'2026-03-14T11:00:00Z');
  assert.equal(unidentified.visitasWeb,undefined);assert.equal(unidentified.flowPostId,undefined,'Channel and same day never attribute a different post');
