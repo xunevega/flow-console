@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {recordsForSource,chunksForRecords,createSourceCollector} from '../brain/sources.mjs';
-import {createKnowledgeService} from '../brain/knowledge.mjs';
+import {createKnowledgeService,knowledgeContext,normalizeItem} from '../brain/knowledge.mjs';
 const notes={notes:[{id:'live',title:'Idea editorial',body:'Una reflexión sobre newsletter '.repeat(4000)},{id:'trash',body:'Nunca recuperar papelera',deletedAt:'2026-01-01'}]};
 const rows=recordsForSource('calendar-notes.json',notes),chunks=chunksForRecords('calendar-notes.json',rows);assert.equal(rows.length,1);assert.ok(chunks.length>20);assert.ok(chunks.at(-1).text.endsWith('newsletter '));assert.ok(chunks.every(i=>i.text.length<=4000));
 assert.equal(recordsForSource('project-catalog.json',{projects:[{id:'a',name:'Activo',editorialEnabled:true,stage:'activo'},{id:'b',name:'Aparcado',editorialEnabled:true,stage:'aparcado'},{id:'c',name:'Excluido',editorialEnabled:false,stage:'activo'}]}).length,1);
@@ -19,4 +19,5 @@ deleted=false;await service.sync();assert.equal(state.items[0].sourceInactive,fa
 // Collecting never exposes newsletter subscribers; failed sources are reported, not silently empty.
 const collector=createSourceCollector({read:async name=>({value:name==='project-catalog.json'?{projects:[]}:{} }),snapshot:async name=>{if(name==='calendar-notes.json')throw Error('offline');return {value:{}};},events:async()=>[{id:'past',kind:'publication',post:{status:'published',text:'Historial anterior'}}]});
 const all=await collector();assert.ok(all.find(s=>s.name==='events').items[0].text.includes('Historial anterior'));assert.ok(all.find(s=>s.name==='calendar-notes.json').error);
+const varied=knowledgeContext([...Array.from({length:10},(_,i)=>normalizeItem({id:'c'+i,type:'document',sourceKey:'calendar',text:'Newsletter preparación',sourceRecord:'task'+i})),normalizeItem({id:'voice',type:'document',sourceKey:'voice',text:'Newsletter escritura'})],'newsletter');assert.ok(varied.references.some(r=>r.id==='voice'));assert.ok(varied.references.filter(r=>r.source==='calendar').length<=2);
 console.log('PASS: notas completas por fragmentos, exclusión de papelera y proyectos, privacidad de newsletter, sincronización incremental, bajas y fuentes caídas sin pérdida, búsqueda híbrida y reindexación de cambios.');
