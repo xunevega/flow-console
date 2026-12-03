@@ -1,0 +1,70 @@
+{
+  "verifiedAt": "2026-12-03T23:16:09.992922+00:00",
+  "flowCommit": "87dd014feacf43a1df75d4aae06a21828d8ea479",
+  "deployments": {
+    "flow-console": {
+      "id": "d5307729-e74b-4605-965c-3b0147f4343d",
+      "status": "SUCCESS",
+      "health": 200
+    },
+    "flow-brain": {
+      "id": "60a314e1-6ace-4c4b-b7b4-e756ec325de0",
+      "status": "SUCCESS",
+      "health": 200
+    }
+  },
+  "instagram": {
+    "primaryPublisher": true,
+    "workerRunning": true,
+    "protocol": "flow-browser-job-v1",
+    "limitedAuthorizationConfigured": true,
+    "accountIdentityPresent": true,
+    "relayWorkflow": "BRtA0tzTgEWIWU00",
+    "relayActive": true,
+    "relayForwardsJobReferences": true,
+    "realPublishInvoked": false
+  },
+  "preservation": {
+    "publications": {
+      "count": 33,
+      "byteIdentical": true
+    },
+    "calendarTasks": {
+      "count": 36,
+      "byteIdentical": true
+    },
+    "newsletters": {
+      "count": 1,
+      "byteIdentical": true
+    }
+  },
+  "audit": {
+    "reportId": "de18f4ae-0a85-4072-8803-c78fd2f52330",
+    "noticeId": "efc46ffd-6114-4ba5-829f-2014a9368e90",
+    "reportStored": true,
+    "noticeFolder": "stalled",
+    "informationalOnly": true,
+    "contractAlongside": true,
+    "status": "NO_COMPROBADO",
+    "findings": {
+      "PASS": 0,
+      "FAIL": 0,
+      "NO_COMPROBADO": 9,
+      "NO_APLICA": 1
+    },
+    "requests": 14,
+    "rounds": 2,
+    "durationMs": 841,
+    "maximumDurationMs": 90000,
+    "periodicEnabled": false
+  },
+  "ivan": {
+    "url": "https://loco-ivan-production.up.railway.app/health",
+    "separateProject": true,
+    "enabled": false,
+    "casesExecuted": 0,
+    "outboundTestsForbidden": true,
+    "approvalRequestTestsForbidden": true,
+    "internalFixtureProtocol": "not_implemented"
+  }
+}

@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Deja el Mac mirando cada 10 minutos si Flow tiene artículos de LinkedIn en cola y, si los hay,
-# los publica con el robot (abre Chrome solo cuando hay algo que publicar).
+# Consulta cada minuto solo artículos de LinkedIn con autorización humana vigente de Flow.
+# No autoriza trabajos: el robot exige claim y commit único antes de publicar.
 # Para quitarlo: ./instalar-publicador.command --quitar
 DIR="$(cd "$(dirname "$0")" && pwd)"
 ETIQUETA="es.aeternalflow.publicar-linkedin"
@@ -9,7 +9,7 @@ PLIST="$HOME/Library/LaunchAgents/$ETIQUETA.plist"
 launchctl bootout "gui/$(id -u)/$ETIQUETA" 2>/dev/null
 if [[ "$1" == "--quitar" ]]; then
   rm -f "$PLIST"
-  echo "Quitado: el Mac ya no publica artículos solo."
+  echo "Quitado: el Mac ya no consulta la cola de artículos."
   read -k1 "?Pulsa una tecla para cerrar…"
   exit 0
 fi
@@ -33,12 +33,12 @@ cat > "$PLIST" <<PLIST
     <string>-lc</string>
     <string>export PATH="/usr/local/bin:/opt/homebrew/bin:\$HOME/.npm-global/bin:\$PATH"; cd "$DIR" &amp;&amp; node robot.mjs --publicar &gt;&gt; robot.log 2&gt;&amp;1</string>
   </array>
-  <key>StartInterval</key><integer>600</integer>
+  <key>StartInterval</key><integer>60</integer>
   <key>RunAtLoad</key><true/>
 </dict>
 </plist>
 PLIST
 
-launchctl bootstrap "gui/$(id -u)" "$PLIST" && echo "Listo: cada 10 minutos el Mac publica en LinkedIn los artículos que Flow tenga en cola." \
+launchctl bootstrap "gui/$(id -u)" "$PLIST" && echo "Listo: cada minuto el Mac consulta los artículos autorizados expresamente en Flow." \
   || echo "No se pudo activar. Mira $PLIST"
 read -k1 "?Pulsa una tecla para cerrar…"
