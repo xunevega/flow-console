@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import {lookup} from 'node:dns/promises';
+import {radarPlainText,radarDecodeEntities,radarObservedTags} from '../radar-content.mjs';
 
 const DAY=86400000;
 export const RADAR_DEFAULT_SOURCES=[
@@ -13,12 +14,12 @@ export const RADAR_DEFAULT_SOURCES=[
 const text=(v,max=1000)=>String(v??'').trim().slice(0,max);
 const hash=v=>crypto.createHash('sha256').update(v).digest('hex').slice(0,32);
 const privateIp=host=>{const h=String(host).replace(/^\[|\]$/g,'');if(h.includes(':'))return /^(?:::|f[cd]|fe[89ab])/i.test(h);return /^(?:localhost$|127\.|0\.|10\.|192\.168\.|169\.254\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|22[4-9]\.|2[3-5]\d\.)/i.test(h);};
-export function radarPublicUrl(value){try{const u=new URL(String(value));if(!['http:','https:'].includes(u.protocol)||u.username||u.password||privateIp(u.hostname))return '';u.hash='';return u.href;}catch{return '';}}
+export function radarPublicUrl(value){try{const u=new URL(String(value));if(!['http:','https:'].includes(u.protocol)||u.username||u.password||privateIp(u.hostname))return '';if(!/^#(?:\/|!\/)/.test(u.hash))u.hash='';return u.href;}catch{return '';}}
 export function radarDate(value){if(value===null||value===undefined||value==='')return null;const t=Date.parse(value);return Number.isFinite(t)?new Date(t).toISOString():null;}
-const decode=value=>String(value||'').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g,'$1').replace(/<[^>]*>/g,' ').replace(/&amp;/g,'&').replace(/&quot;/g,'"').replace(/&apos;|&#39;/g,"'").replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&#(\d+);/g,(_,n)=>Number(n)<=0x10ffff?String.fromCodePoint(Number(n)):'').replace(/\s+/g,' ').trim();
+const decode=radarPlainText;
 const tag=(body,name)=>{const escaped=name.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');return body.match(new RegExp('<'+escaped+'(?:\\s[^>]*)?>([\\s\\S]*?)<\\/'+escaped+'>','i'))?.[1]||'';};
 const canonicalUrl=value=>{const u=new URL(value);for(const k of [...u.searchParams.keys()])if(/^utm_|^(?:fbclid|gclid)$/i.test(k))u.searchParams.delete(k);return u.href.replace(/\/$/,'');};
-function observedTags(value,url,scope){return [...new Set(String(value).match(/#[\p{L}\p{N}_]{2,50}/gu)||[])].slice(0,8).map(tag=>({tag,kind:'observed',sourceUrl:url,scope:scope||'Hashtag observado en esta fuente; popularidad no medida'}));}
+const observedTags=radarObservedTags;
 export function radarCommunityCandidate(title,url){
  let decoded;try{decoded=decodeURIComponent(url);new URL(url);}catch{return false;}const value=title+' '+decoded;const hint=/foro(?:s)?|forum(?:s)?|comunidad(?:es)?|debate(?:s)?|vecin[oa]s|vecinal(?:es)?/i;
  if(!hint.test(value))return false;
@@ -29,12 +30,14 @@ export function parseRadarRss(xml,source,{now=Date.now(),limit=24,freshnessFilte
  const raw=String(xml),bodies=[...raw.matchAll(/<(?:item|entry)(?:\s[^>]*)?>([\s\S]*?)<\/(?:item|entry)>/gi)].map(m=>m[1]);
  return bodies.map(body=>{
   const title=decode(tag(body,'title'));const href=body.match(/<link\b[^>]*href=["']([^"']+)["'][^>]*\/?>/i)?.[1];
-  const url=radarPublicUrl(decode(href||tag(body,'link')||tag(body,'guid')));if(!title||!url)return null;if(source.kind==='community-search'&&!radarCommunityCandidate(title,url)){if(diagnostics)diagnostics.filteredOut=(diagnostics.filteredOut||0)+1;return null;}
+  const url=radarPublicUrl(radarDecodeEntities(href||tag(body,'link')||tag(body,'guid')).trim());if(!title||!url)return null;if(source.kind==='community-search'&&!radarCommunityCandidate(title,url)){if(diagnostics)diagnostics.filteredOut=(diagnostics.filteredOut||0)+1;return null;}
   const publishedAt=source.kind==='community-search'?null:radarDate(decode(tag(body,'pubDate')||tag(body,'published')||tag(body,'updated')||tag(body,'dc:date')));
   if(freshnessFilter&&publishedAt&&(Date.parse(publishedAt)>now+3600000||now-Date.parse(publishedAt)>7*DAY))return null;
   const summary=decode(tag(body,'description')||tag(body,'summary')||tag(body,'content:encoded')||tag(body,'content')).slice(0,2500);
   const kind=source.kind==='community-search'?'community':source.kind==='google-trends'?'trend':source.contentKind==='agenda'||/agenda|eventos/i.test(source.scope||'')?'agenda':source.participationType==='reply'?'conversation':'news';
   const signal={id:'signal:'+hash(source.id+':'+canonicalUrl(url)+(source.kind==='google-trends'?':'+title.toLocaleLowerCase()+':'+(publishedAt||'unknown'):'')),title:text(title,240),url,sourceId:source.id,sourceName:source.name,kind,publishedAt,observedAt:new Date(now).toISOString(),summary,scope:source.scope||source.name,tags:observedTags(title+' '+summary,url,source.scope),communityUrl:source.communityUrl||'',rulesUrl:source.rulesUrl||'',participationType:source.participationType||'post'};
+  if(title.length>240)signal.fullTitle=title;
+  const publisherName=decode(tag(body,'source'));if(publisherName)Object.assign(signal,{publisherName,publisherUrl:radarPublicUrl(radarDecodeEntities(body.match(/<source\b[^>]*\burl=["']([^"']+)["']/i)?.[1]||''))});
   if(source.kind==='google-trends')signal.trendInfo={provider:'Google Trends',territory:'ES',reportedTraffic:decode(tag(body,'ht:approx_traffic'))||null,scope:source.scope,asOf:signal.observedAt,sourceUrl:source.url};
   if(source.kind==='community-search')Object.assign(signal,{evidenceLevel:'discovery',activityVerified:false,rulesVerified:false,searchObservedAt:signal.observedAt,communityUrl:url,rulesUrl:'',participationType:'visit',scope:'Resultados de búsqueda; actividad, acceso y normas no verificados'});
   return signal;
