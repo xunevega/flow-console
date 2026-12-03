@@ -84,3 +84,10 @@ export function enriquecerContenido(contenido = [], posts = [], marcas = {}) {
     return enriched;
   });
 }
+
+// A confirmed manual delivery is observable even when no metrics were supplied.
+// Keep its metrics absent, rather than inventing zero reach or engagement.
+export function contenidoManualSinMedir(posts=[],measured=[],month="") {
+  const known=new Set(measured.map(row=>String(row.url||row.publicUrl||"").replace(/\/$/,"")));
+  return posts.filter(post=>post.manual&&post.publishedAt&&String(post.publishedAt).startsWith(month)&&post.publicUrl&&!known.has(String(post.publicUrl).replace(/\/$/,""))).map(post=>({canal:post.target?.name||post.targetId||"Comunidad",id:post.id,flowPostId:post.id,opportunityId:post.opportunityId||"",fecha:String(post.publishedAt).slice(0,10),titulo:post.options?.title||String(post.caption||"").slice(0,160),url:post.publicUrl,metricas:{},manual:true,sinDatos:true,origen:"publicación manual confirmada, sin medición",actualizado:post.updatedAt}));
+}

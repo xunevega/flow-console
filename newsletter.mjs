@@ -161,9 +161,9 @@ async function articulosRecientes(dias) {
   }
 }
 
-export async function escribirNumero({ notas = "", persistir = true } = {}) {
+export async function escribirNumero({ notas = "", persistir = true, opportunityId = "" } = {}) {
   if (d.redactarNumero) {
-    const numero=await d.redactarNumero({notas});const v=await leer();v.numeros.unshift(numero);v.numeros=v.numeros.slice(0,60);await guardar(v);return numero;
+    const numero=await d.redactarNumero({notas,opportunityId});const v=await leer();v.numeros.unshift(numero);v.numeros=v.numeros.slice(0,60);await guardar(v);return numero;
   }
   const v = await leer();
   const ultimo = v.numeros.find((n) => n.estado === "enviado");
@@ -192,7 +192,7 @@ export async function escribirNumero({ notas = "", persistir = true } = {}) {
   const j = JSON.parse(String(r.text).replace(/^```(?:json)?\s*|\s*```$/g, ""));
   const ahora = new Date().toISOString();
   const contenido=newsletterDraft(j);
-  const numero = { id: crypto.randomUUID(), ...contenido, original:contenido.cuerpo, estado: "borrador", creado: ahora, actualizado: ahora };
+  const numero = { id: crypto.randomUUID(), opportunityId:texto(opportunityId,200), ...contenido, original:contenido.cuerpo, estado: "borrador", creado: ahora, actualizado: ahora };
   if(persistir){v.numeros.unshift(numero);
   v.numeros = v.numeros.slice(0, 60);
   await guardar(v);}
@@ -247,7 +247,7 @@ export async function enviarNumero(id, { prueba = false } = {}) {
   n.campanaActualizada = n.actualizado;
   await guardar(v);
   try {
-    await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null}});
+    await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null,opportunityId:n.opportunityId||null}});
   } catch (error) {
     n.feedbackResultado = { ok:false, stored:false, status:"failed", retryable:true, error:error.message,
       message:`${prueba ? "La prueba" : "La newsletter"} se envió, pero no se pudo registrar el resultado en Cerebro.` };
@@ -334,7 +334,7 @@ export function montarNewsletter(app, dependencias) {
   app.post("/api/newsletter/borrador", requireAuth, responder(async () => {
     const v=await leer();const ahora=new Date().toISOString();const n={id:crypto.randomUUID(),asunto:"Nuevo correo",preencabezado:"",cuerpo:"",original:"",bloques:[],estado:"borrador",creado:ahora,actualizado:ahora};v.numeros.unshift(n);v.numeros=v.numeros.slice(0,60);await guardar(v);return n;
   }));
-  app.post("/api/newsletter/numeros", requireAuth, responder((req) => escribirNumero({ notas: req.body?.notas })));
+  app.post("/api/newsletter/numeros", requireAuth, responder((req) => escribirNumero({ notas: req.body?.notas, opportunityId:req.body?.opportunityId })));
   app.patch("/api/newsletter/numeros/:id", requireAuth, responder(async (req) => {
     const v = await leer();
     const n = v.numeros.find((x) => x.id === req.params.id);

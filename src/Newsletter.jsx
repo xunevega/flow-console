@@ -142,9 +142,10 @@ function Numero({ n, api, recargar, avisar, onDirty, onBusy }) {
   );
 }
 
-export default function Newsletter({ api,initialBrief="" }) {
+export default function Newsletter({ api,initialBrief="",initialOpportunityId="" }) {
   const [datos, setDatos] = useState(null);
   const [notas, setNotas] = useState(initialBrief);
+  const [opportunityId,setOpportunityId]=useState(initialOpportunityId);
   const [ocupado, setOcupado] = useState(false);
   const [mensaje, setMensaje] = useState({ texto: "", error: false });
     const [selectedId,setSelectedId]=useState('');
@@ -171,9 +172,9 @@ export default function Newsletter({ api,initialBrief="" }) {
     setOcupado(true);
     avisar("Escribiendo el número… (tarda un minuto)");
     try {
-      const number=await api("/newsletter/numeros", { method: "POST", body: JSON.stringify({ notas }) });
+      const number=await api("/newsletter/numeros", { method: "POST", body: JSON.stringify({ notas, opportunityId }) });
       setStateFilter('borrador');setQuery('');setSelectedId(number.id||'');
-      setNotas("");
+      setNotas(""); setOpportunityId("");
       await recargar();
       avisar("Borrador listo: repásalo abajo.");
     } catch (e) {

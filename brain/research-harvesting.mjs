@@ -257,7 +257,8 @@ export function createHarvestingTools({
     const title = canonicalText(item.title || item.name || "Sin titulo").slice(0, 240);
     const content = canonicalText(item.content || item.body || item.text || item.description || item.summary || title).slice(0, 12000);
     const type = researchTypeForText(`${title} ${content}`);
-    const date = item.date || item.createdAt || new Date().toISOString();
+    const rawDate = item.date || item.createdAt || null;
+    const date = rawDate && Number.isFinite(Date.parse(rawDate)) ? new Date(rawDate).toISOString() : null;
     const technologies = uniqueStrings(researchTechnologies(`${query} ${title} ${content}`), 10);
     const tags = uniqueStrings([...researchTags(`${query} ${title}`, source), ...technologies], 12);
     return {
@@ -268,6 +269,7 @@ export function createHarvestingTools({
       content,
       url: item.url || "",
       date,
+      discoveredAt: item.discoveredAt && Number.isFinite(Date.parse(item.discoveredAt)) ? new Date(item.discoveredAt).toISOString() : new Date().toISOString(),
       score: Number(item.score || 0),
       comments: Number(item.comments || 0),
       type,
@@ -281,7 +283,7 @@ export function createHarvestingTools({
         contentType: type,
         category: "pendiente_triaje",
         project: "investigacion",
-        date: String(date).slice(0, 10),
+        date: date ? String(date).slice(0, 10) : null,
         url: item.url || "",
         repo: item.repo || "",
         subreddit: item.subreddit || "",
@@ -331,7 +333,8 @@ export function createHarvestingTools({
           title,
           content: content || title,
           url: item.url || item.link || item.href || "",
-          date: item.publishedAt || item.published_at || item.date || item.fecha || sourceEnvelope.receivedAt || new Date().toISOString(),
+          date: item.publishedAt || item.published_at || item.date || item.fecha || null,
+          discoveredAt: sourceEnvelope.receivedAt || new Date().toISOString(),
           score: Number(item.score || item.position || 0),
           comments: Number(item.comments || 0),
         });
@@ -345,7 +348,8 @@ export function createHarvestingTools({
           title: label || `Investigacion externa: ${query}`,
           content: [label, text].filter(Boolean).join("\n"),
           url: sourceEnvelope.url || "",
-          date: sourceEnvelope.receivedAt || new Date().toISOString(),
+          date: null,
+          discoveredAt: sourceEnvelope.receivedAt || new Date().toISOString(),
           score: 0,
           comments: 0,
         });
@@ -428,7 +432,7 @@ export function createHarvestingTools({
       title: item.title || item.story_title,
       content: [item.title || item.story_title, item.story_text, item.comment_text].filter(Boolean).join("\n"),
       url: item.url || `https://news.ycombinator.com/item?id=${item.objectID}`,
-      date: item.created_at ? new Date(item.created_at).toISOString() : new Date().toISOString(),
+      date: item.created_at ? new Date(item.created_at).toISOString() : null,
       score: Number(item.points || 0),
       comments: Number(item.num_comments || 0),
     }));
@@ -497,7 +501,7 @@ export function createHarvestingTools({
             title: item.title,
             content: [item.title, item.description].filter(Boolean).join("\n"),
             url: item.link,
-            date: item.pubDate ? new Date(item.pubDate).toISOString() : new Date().toISOString(),
+            date: item.pubDate ? new Date(item.pubDate).toISOString() : null,
             score: 0,
             comments: 0,
           });
@@ -520,7 +524,7 @@ export function createHarvestingTools({
       title: `Buscar en Indie Hackers: ${query}`,
       content: "Búsqueda preparada para Indie Hackers. Abre la fuente y elige hilos concretos antes de guardar si la web bloquea el acceso automático.",
       url: `https://www.indiehackers.com/search?q=${encodeURIComponent(query)}`,
-      date: new Date().toISOString(),
+      date: null,
       score: 0,
       comments: 0,
     }];
@@ -540,7 +544,7 @@ export function createHarvestingTools({
         title,
         content: `${title}\nConsulta relacionada con ${query}. Fuente Quora recuperada por busqueda publica indirecta.`,
         url,
-        date: new Date().toISOString(),
+        date: null,
         score: 0,
         comments: 0,
       });
@@ -563,7 +567,7 @@ export function createHarvestingTools({
         title,
         content: `${title}\nHilo o página de Indie Hackers relacionado con ${query}. Revisar para extraer problema, aprendizaje o caso de crecimiento.`,
         url,
-        date: new Date().toISOString(),
+        date: null,
         score: 0,
         comments: 0,
       });
@@ -587,7 +591,7 @@ export function createHarvestingTools({
       title: `Buscar en Quora: ${query}`,
       content: "Búsqueda preparada para Quora. Abre la fuente y elige respuestas concretas antes de guardarlas si Quora bloquea el acceso automático.",
       url: searchUrl,
-      date: new Date().toISOString(),
+      date: null,
       score: 0,
       comments: 0,
     }];

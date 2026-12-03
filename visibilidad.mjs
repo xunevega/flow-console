@@ -10,6 +10,7 @@ import {brainScope} from "./brain/runtime.mjs";
 //
 // Guarda en DATA_DIRECTORY/visibilidad.json: fichas, ideas y borradores.
 
+import { montarRadar } from './brain/radar.mjs';
 import crypto from "node:crypto";
 import { montarDistribucion, OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import fs from "./brain/storage.mjs";
@@ -637,6 +638,7 @@ export function montarVisibilidad(app, dependencias) {
   d = dependencias;
   archivo = path.join(d.dataDirectory, "visibilidad.json");
   montarDistribucion(app, { ...d, leerVisibilidad: leer, adaptar: versionesPorRed });
+  montarRadar(app, { ...d, leerVisibilidad: leer, readDistributionSites: async () => { try { return JSON.parse(await fs.readFile(path.join(d.dataDirectory,"distribucion.json"),"utf8")).sitios || []; } catch(error) { if(error.code === "ENOENT")return []; throw error; } } });
   const { requireAuth } = d;
   const responder = (fn) => async (req, res) => {
     try {

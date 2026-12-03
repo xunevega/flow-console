@@ -37,7 +37,8 @@ export function knowledgeReport(items,now=Date.now()){
  return {total:items.length,active:items.filter(i=>usable(i,now)).length,expired:items.filter(i=>i.expiresAt&&Date.parse(i.expiresAt)<=now).map(i=>i.id),duplicates,possibleContradictions:contradictions};
 }
 export function knowledgeContext(items,query='',now=Date.now(),semantic=[]){
- const words=unique(key(query).split(/\W+/).filter(w=>w.length>3),100);
+ const stopwords=new Set('para como con los las una uno del que por sin sobre desde hasta entre donde cuando this that with from into your their them what when where how and the for are was were una unos unas este esta estos estas pero porque sobre'.split(' '));
+ const words=unique(key(query).split(/\W+/).filter(w=>w.length>=2&&!stopwords.has(w)),100);
  const live=items.filter(i=>usable(i,now)&&i.type!=='candidate'&&i.type!=='feedback');
  const rules=live.filter(i=>i.type==='rule'&&['learning','permanent'].includes(i.stage));
  const semanticScores=new Map(semantic.map(r=>[r.id,r.score]));
@@ -110,7 +111,7 @@ export function createKnowledgeService({read=readVersionedDocument,write=writeDo
   const candidates=[],errors=[];
   for(const query of claimed.value.research.queries){try{
    const result=await tools.gatherResearchData({query,sources:claimed.value.research.sources,limit:5});errors.push(...result.errors);
-   for(const c of result.candidates.filter(c=>c.triage?.keep).slice(0,5))candidates.push({id:'research:'+hash(c.url||c.id),title:c.title,text:c.content,type:'candidate',provenance:c.source,url:c.url,query,publishedAt:c.date,tags:c.tags,evidenceIds:[c.url||c.id],triage:c.triage});
+   for(const c of result.candidates.filter(c=>c.triage?.keep).slice(0,5))candidates.push({id:'research:'+hash(c.url||c.id),title:c.title,text:c.content,type:'candidate',provenance:c.source,url:c.url,query,publishedAt:c.date||null,discoveredAt:c.discoveredAt||new Date(clock()).toISOString(),tags:c.tags,evidenceIds:[c.url||c.id],triage:c.triage});
   }catch(e){errors.push(query+': '+e.message);}}
   return change(state=>{for(const c of candidates)state.items=mergeKnowledge(state.items,c);state.research.lastCompletedAt=new Date(clock()).toISOString();state.research.errors=errors;state.research.accepted=candidates.length;return state;});
  }
@@ -125,5 +126,9 @@ export function mountKnowledge(app,{requireAuth,service,isEnabled=isBrain}){
  app.patch('/api/brain/knowledge/items/:id',requireAuth,handle(req=>service.patch(req.params.id,req.body,req.body.version)));
  app.put('/api/brain/knowledge/research',requireAuth,handle(req=>service.configure(req.body,req.body.version)));
  app.post('/api/brain/knowledge/research',requireAuth,handle(()=>service.research()));
- if(isEnabled()&&!process.env.FLOW_SIN_TEMPORIZADORES){const timer=setInterval(()=>service.sync({force:true}).then(async r=>{if(r.value.semantic?.ready)await service.index();return service.research({automatic:true});}).catch(e=>{if(![409,429].includes(e.status))console.error('Investigación diaria:',e.message);}),DAY);timer.unref();}
+ if(isEnabled()&&!process.env.FLOW_SIN_TEMPORIZADORES){
+  const recover=async()=>{const r=await service.load();if(!r.value.research.enabled||r.value.research.lastStartedAt&&Date.now()-Date.parse(r.value.research.lastStartedAt)<DAY)return;await service.sync({force:true});if(r.value.semantic?.ready)await service.index();await service.research({automatic:true});};
+  const run=()=>recover().catch(e=>{if(![409,429].includes(e.status))console.error('Investigación diaria:',e.message);});
+  setTimeout(run,1000).unref?.();const timer=setInterval(run,60*60*1000);timer.unref();
+ }
 }

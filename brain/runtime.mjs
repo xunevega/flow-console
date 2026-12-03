@@ -6,7 +6,7 @@ import pg from 'pg';
 
 export const isBrain = () => process.env.FLOW_ROLE === 'brain';
 export const isExecutor = () => process.env.FLOW_EXECUTOR_ONLY === 'true';
-export const documents = new Set(['brain-knowledge.json','brain-settings.json','project-catalog.json','visibilidad.json','mi-voz.json','avisos-flow.json','distribucion.json','calendar-signals.json','rag-memory.json']);
+export const documents = new Set(['brain-knowledge.json','brain-settings.json','project-catalog.json','visibilidad.json','mi-voz.json','avisos-flow.json','distribucion.json','visibility-radar.json','calendar-signals.json','rag-memory.json']);
 export const operational = new Set(['instagram-posts.json','publication-targets.json','calendar-tasks.json','calendar-notes.json','newsletter.json','estadisticas-manual.json','estadisticas-meses.json','monthly-stats.json','campaign-urls.json']);
 let pool, ready;
 export async function database() {

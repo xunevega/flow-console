@@ -4,7 +4,7 @@ import { contentPlainText as plain } from './content-library.mjs';
 import useUnsavedChanges from './useUnsavedChanges.js';
 const cardStyle = {background:'var(--c-surface-2)',border:'1px solid var(--c-line)',borderRadius:8,padding:20,marginBlock:18};
 const empty = {tipo:'texto',titulo:'',contenido:'',mediaUrl:'',enlace:''};
-const defaultChannels = ['linkedin_article','blog'];
+const defaultChannels = ['linkedin'];
 const workspaceKey = 'flow-distribution-workspace-v1';
 const versionKey = (piece, target) => 'flow-distribution-version-v1:' + piece + ':' + target;
 const fecha = value => value ? new Date(value).toLocaleDateString('es-ES') : 'Sin fecha';
@@ -23,6 +23,9 @@ function Variante({pieza,version,targets,api,open,notify}) {
   const [published,setPublished] = useState(matchingRecovery ? recovery.published : version.publicada || '');
   const [savedText,setSavedText] = useState(version.texto), [savedPublished,setSavedPublished] = useState(version.publicada || '');
   const [busy,setBusy] = useState(false), [recoveryError,setRecoveryError] = useState(false), [recoveryOffered,setRecoveryOffered] = useState(Boolean(recovery && !matchingRecovery));
+  const [feedback,setFeedback]=useState(version.feedback||null);
+  const lineage=Object.fromEntries(['opportunityId','sourceUrl','contextUrl'].map(k=>[k,version[k]||pieza[k]||'']));
+  const feedbackLabel=value=>!value?'':value.status==='learned'?`${value.lessonCount} lecciones extraídas. Puedes revisarlas en Mi voz.`:value.status==='no_lessons'?'Corrección guardada sin lecciones nuevas.':value.status==='unchanged'?'No hay cambios de texto.':value.stored?'Texto guardado; el análisis falló. Puedes reintentarlo.':'Texto guardado; no se pudo registrar la corrección en Cerebro.';
   const targetName = targets.find(t=>t.id===version.targetId)?.name || version.name || 'este destino';
   const dirty = texto !== savedText || published !== savedPublished;
   const clearPending = useUnsavedChanges(dirty, 'la versión de '+targetName);
@@ -32,29 +35,31 @@ function Variante({pieza,version,targets,api,open,notify}) {
     setRecoveryError(!ok);
   },[key,texto,published,savedText,savedPublished,dirty,recoveryOffered]);
   const guardar=async abrir=>{setBusy(true);try {
-    await api(`/distribucion/piezas/${pieza.id}/${encodeURIComponent(version.targetId)}`,{method:'PATCH',body:JSON.stringify({texto})});
+    const result=await api(`/distribucion/piezas/${pieza.id}/${encodeURIComponent(version.targetId)}`,{method:'PATCH',body:JSON.stringify({texto})});
+    setFeedback(result.feedback||null);
     setSavedText(texto);
     if(abrir) {
       if (published !== savedPublished && !window.confirm('El enlace de publicación manual no está registrado. ¿Abrir el editor conservando la copia local?')) return;
       clearPending();
-      open({source:'publication',targetId:version.publicationTarget||version.targetId,caption:texto,imageUrl:pieza.tipo==='video'?'':version.mediaUrl,videoUrl:pieza.tipo==='video'&&['youtube','tiktok'].includes(version.targetId)?version.mediaUrl:'',linkUrl:pieza.enlace,linkedinMode:version.linkedinMode||'post',blogArticleDraft:version.targetId==='blog'?{slug:'',title:pieza.titulo,excerpt:plain(texto).slice(0,250),lede:plain(texto).slice(0,250)}:undefined,updatedAt:Date.now()});
-    } else notify('Versión de '+targetName+' guardada en Flow.');
+      open({source:'publication',targetId:version.publicationTarget||version.targetId,targetName,manual:Boolean(version.manual),communityUrl:version.communityUrl||version.url,rulesUrl:version.rulesUrl,participationType:version.participationType,...lineage,sourcePieceId:pieza.id,sourceVersionId:version.id||pieza.id+':'+version.targetId,originalCaption:result.feedback?.ok?texto:(result.version?.originalTexto??version.originalTexto??savedText),feedback:result.feedback,caption:texto,imageUrl:pieza.tipo==='video'?'':version.mediaUrl,videoUrl:pieza.tipo==='video'&&['youtube','tiktok'].includes(version.targetId)?version.mediaUrl:'',linkUrl:pieza.enlace,linkedinMode:version.linkedinMode||'post',blogArticleDraft:version.targetId==='blog'?{slug:'',title:pieza.titulo,excerpt:plain(texto).slice(0,250),lede:plain(texto).slice(0,250)}:undefined,updatedAt:Date.now()});
+    } else notify('Versión de '+targetName+' guardada en Flow. '+feedbackLabel(result.feedback),result.feedback?.ok===false);
   }catch(e){notify(e.message,true);}finally{setBusy(false);}};
   return <details className="vis-text-generator"><summary>{targetName} · {dirty?'Cambios sin guardar':version.publicada?'Publicación registrada':'Versión guardada para revisar'}</summary>
     <p className={'distribution-version-state'+(dirty?' is-dirty':'')} role="status">{dirty ? recoveryError?'Cambios sin guardar. No se pudo conservar una copia local: guarda la versión antes de salir.':'Cambios sin guardar en Flow · copia recuperable en este navegador.' : 'Guardado en Flow.'}</p>
     {matchingRecovery && dirty && <p className="est-pie">Se han recuperado tus correcciones de este navegador.</p>}
     {recoveryOffered && <div className="distribution-workspace-state"><span>Hay una copia local anterior. La versión guardada en Flow ha cambiado.</span><button type="button" onClick={()=>{if(dirty&&!window.confirm('¿Sustituir el texto abierto por la copia local anterior?'))return;setTexto(recovery.texto || '');setPublished(recovery.published || '');setRecoveryOffered(false);}}>Recuperar copia local</button><button type="button" onClick={()=>{saveLocal(key,null);setRecoveryOffered(false);}}>Conservar versión de Flow</button></div>}
     <textarea aria-label={`Texto para ${targetName}`} rows={8} value={texto} maxLength={20000} onChange={e=>setTexto(e.target.value)} />
+    {feedback&&<p role="status" className={feedback.ok===false?'notice error':'est-pie'}>{feedbackLabel(feedback)}{feedback.error?' '+feedback.error:''}</p>}
     {version.pendientes?.map((p,i)=><p key={i} className="est-pie">{p}</p>)}
-    <div className="vis-acciones"><button type="button" className="button" disabled={busy||!texto.trim()||texto===savedText} onClick={()=>guardar(false)}>{busy?'Guardando…':'Guardar versión'}</button>{!version.manual&&<button type="button" className="button" disabled={busy||!texto.trim()} onClick={()=>guardar(true)}>Abrir en Publicación →</button>}
+    <div className="vis-acciones"><button type="button" className="button" disabled={busy||!texto.trim()||texto===savedText} onClick={()=>guardar(false)}>{busy?'Guardando…':'Guardar versión'}</button><button type="button" className="button" disabled={busy||!texto.trim()} onClick={()=>guardar(true)}>Revisar en Publicación →</button>
     {version.manual&&<><button type="button" className="button" onClick={async()=>{try{await navigator.clipboard.writeText(texto);notify('Artículo adaptado copiado.');}catch{notify('Selecciona el texto para copiarlo.',true);}}}>Copiar artículo adaptado</button><a className="button" href={version.url} target="_blank" rel="noreferrer">Abrir sitio para publicar ↗</a></>}</div>
-    {version.manual&&<><p><strong>Formato y normas:</strong> {version.reglas}</p><label>Enlace del artículo publicado manualmente<input type="url" value={published} onChange={e=>setPublished(e.target.value)}/></label><button type="button" disabled={busy||!published||published===savedPublished} onClick={async()=>{setBusy(true);try{await api(`/distribucion/piezas/${pieza.id}/${encodeURIComponent(version.targetId)}/entrega`,{method:'POST',body:JSON.stringify({url:published})});setSavedPublished(published);notify('Publicación manual registrada.');}catch(e){notify(e.message,true);}finally{setBusy(false);}}}>Registrar publicación manual</button></>}
+    {version.manual&&<><p><strong>Formato y normas:</strong> {version.reglas}</p><label>Enlace del artículo publicado manualmente<input type="url" value={published} onChange={e=>setPublished(e.target.value)}/></label><button type="button" disabled={busy||!published||published===savedPublished} onClick={async()=>{setBusy(true);try{const saved=await api(`/distribucion/piezas/${pieza.id}/${encodeURIComponent(version.targetId)}`,{method:'PATCH',body:JSON.stringify({texto})});setSavedText(texto);setFeedback(saved.feedback||null);const delivery=await api(`/distribucion/piezas/${pieza.id}/${encodeURIComponent(version.targetId)}/entrega`,{method:'POST',body:JSON.stringify({url:published})});setSavedPublished(published);notify('Publicación manual registrada.'+(delivery.calendarError?' Calendario pendiente: '+delivery.calendarError:''),Boolean(delivery.calendarError));}catch(e){notify(e.message,true);}finally{setBusy(false);}}}>Registrar publicación manual</button></>}
     {!version.manual&&<p className="est-pie">Guarda esta versión y abre el editor con su texto y archivo. Allí revisas y publicas o programas. Abrirlo no publica.</p>}
   </details>;
 }
-export default function Distribucion({api,onOpenPublication}) {
+export default function Distribucion({api,onOpenPublication,onOpenRadar}) {
   const [recovery] = useState(restoredWorkspace);
-  const [data,setData] = useState(null), [source,setSource] = useState(recovery?.source || empty), [canales,setCanales] = useState(recovery?.canales || defaultChannels), [busy,setBusy] = useState(''), [msg,setMsg] = useState(null), [tab,setTab] = useState('adaptar'), [topic,setTopic] = useState(''), [library,setLibrary] = useState([]), [site,setSite] = useState({name:'',url:'',reglas:''});
+  const [data,setData] = useState(null), [source,setSource] = useState(recovery?.source || empty), [canales,setCanales] = useState(recovery?.canales || defaultChannels), [busy,setBusy] = useState(''), [msg,setMsg] = useState(null), [tab,setTab] = useState('adaptar'), [library,setLibrary] = useState([]), [site,setSite] = useState({name:'',url:'',reglas:'',rssUrl:'',rulesUrl:''});
   const [sourceOrigin,setSourceOrigin] = useState(recovery?.origin || null), [preparedSignature,setPreparedSignature] = useState(recovery?.preparedSignature || ''), [storageError,setStorageError] = useState(false);
   const [libraryOpen,setLibraryOpen] = useState(false);
   const sourceRef = useRef(null);
@@ -81,22 +86,23 @@ export default function Distribucion({api,onOpenPublication}) {
     const r=await api('/publications/media',{method:'POST',body:JSON.stringify({dataUrl,name:f.name,type:f.type})});setSource(s=>({...s,tipo:video?'video':'imagen',mediaUrl:r.url,titulo:s.titulo||f.name}));setCanales(video?['youtube','tiktok']:['instagram','pinterest']);notify('Archivo cargado. Añade una descripción o transcripción antes de adaptar.');
   });};
   const useContent=item=>{
+    const metadata=value=>Object.fromEntries(['opportunityId','sourceUrl','contextUrl','sourcePieceId','sourceVersionId'].filter(key=>typeof value?.[key]==='string'&&value[key].trim()).map(key=>[key,value[key]]));
     if(item.type!=='file'&&!canReplaceSource())return;
     if(item.type==='file'&&source.mediaUrl&&source.mediaUrl!==item.mediaUrl&&!window.confirm('¿Sustituir el archivo de la pieza? El título y el texto se conservan.'))return;
     run('content',async()=>{
       if(item.type==='article') {
         const r=await api('/blog/articles?slug='+encodeURIComponent(item.raw.slug));const a=r.article||r.articles?.find(a=>a.slug===item.raw.slug);if(!a)throw new Error('No se pudo cargar el artículo.');
-        replaceSource({tipo:'texto',titulo:a.title||item.title,contenido:plain(a.body||a.content||a.lede||a.excerpt),mediaUrl:a.image_url||'',enlace:a.url||item.sourceUrl}, {title:item.title,channel:item.channelName,date:item.date});
+        replaceSource({...metadata(item.raw),...metadata(a),tipo:'texto',titulo:a.title||item.title,contenido:plain(a.body||a.content||a.lede||a.excerpt),mediaUrl:a.image_url||'',enlace:a.url||item.sourceUrl}, {title:item.title,channel:item.channelName,date:item.date});
       } else if(item.type==='file') {
         setSource(s=>({...s,tipo:item.kind,mediaUrl:item.mediaUrl,titulo:s.titulo||item.title}));setLibraryOpen(false);requestAnimationFrame(()=>sourceRef.current?.scrollIntoView({block:'start'}));
-      } else replaceSource({tipo:item.kind,titulo:item.title,contenido:item.text,mediaUrl:item.mediaUrl,enlace:item.sourceUrl},{title:item.title,channel:item.channelName,date:item.date});
+      } else replaceSource({...metadata(item.raw),tipo:item.kind,titulo:item.title,contenido:item.text,mediaUrl:item.mediaUrl,enlace:item.sourceUrl},{title:item.title,channel:item.channelName,date:item.date});
       notify('Contenido cargado. Revisa el material y elige sus destinos; todavía no se ha adaptado ni publicado.');
     });
   };
   if(!data)return <p>{msg?.text || 'Cargando Distribución…'}</p>;
   const targets=data.targets||[];const diag=data.diagnostico;
   return <section className="panel est-panel">
-    <div className="est-panel-cab"><h3>Distribución</h3><div className="vis-acciones"><button type="button" className="button" aria-pressed={tab==='adaptar'} onClick={()=>setTab('adaptar')}>Adaptar y distribuir</button><button type="button" className="button" aria-pressed={tab==='necesidades'} onClick={()=>setTab('necesidades')}>Necesidades y actualidad</button></div></div>
+    <div className="est-panel-cab"><h3>Distribución</h3><div className="vis-acciones"><button type="button" className="button" aria-pressed={tab==='adaptar'} onClick={()=>setTab('adaptar')}>Adaptar y distribuir</button><button type="button" className="button" aria-pressed={tab==='necesidades'} onClick={()=>setTab('necesidades')}>Consultas anteriores</button></div></div>
     {msg&&<p role="status" className={`publication-feedback ${msg.error?'error':'success'}`}>{msg.text}</p>}
     {data.errores?.map(e=><p key={e} className="est-pie">{e}</p>)}
     <div hidden={tab!=='adaptar'}>
@@ -116,7 +122,7 @@ export default function Distribucion({api,onOpenPublication}) {
       </div>
       <details className="vis-text-generator"><summary>Sitios donde publicar artículos · añadir comunidad o foro</summary><p>Son destinos para publicar un artículo propio o una versión adaptada. Las conversaciones de Hacker News y otros avisos siguen en Avisos.</p>
         {targets.filter(t=>t.manual).map(t=><article key={t.id} style={cardStyle}><strong>{t.name} · entrega manual</strong><p>{t.reglas}</p><a href={t.normas||t.url} target="_blank" rel="noreferrer">Ver sitio y comprobar normas ↗</a>{t.id.startsWith('sitio-')&&<button type="button" disabled={Boolean(busy)} onClick={()=>run('site-delete',async()=>{await api('/distribucion/sitios/'+t.id,{method:'DELETE'});await load();})}>Quitar sitio</button>}</article>)}
-        <label>Nombre del sitio<input value={site.name} onChange={e=>setSite(s=>({...s,name:e.target.value}))}/></label><label>URL de la comunidad o su editor<input type="url" value={site.url} onChange={e=>setSite(s=>({...s,url:e.target.value}))}/></label><label>Normas, temática, longitud y formato<textarea rows={4} value={site.reglas} onChange={e=>setSite(s=>({...s,reglas:e.target.value}))}/></label><button type="button" disabled={Boolean(busy)||!site.name||!site.url||!site.reglas} onClick={()=>run('site',async()=>{await api('/distribucion/sitios',{method:'POST',body:JSON.stringify(site)});await load();setSite({name:'',url:'',reglas:''});notify('Sitio añadido. Ya puedes adaptar el artículo para él.');})}>Añadir sitio de publicación</button>
+        <label>Nombre del sitio<input value={site.name} onChange={e=>setSite(s=>({...s,name:e.target.value}))}/></label><label>URL de la comunidad o su editor<input type="url" value={site.url} onChange={e=>setSite(s=>({...s,url:e.target.value}))}/></label><label>RSS público para seguir esta comunidad (opcional)<input type="url" value={site.rssUrl||''} onChange={e=>setSite({...site,rssUrl:e.target.value})} placeholder="https://…/latest.rss" /></label><label>Enlace a las normas (opcional)<input type="url" value={site.rulesUrl||''} onChange={e=>setSite({...site,rulesUrl:e.target.value})} /></label><label>Normas, temática, longitud y formato<textarea rows={4} value={site.reglas} onChange={e=>setSite(s=>({...s,reglas:e.target.value}))}/></label><button type="button" disabled={Boolean(busy)||!site.name||!site.url||!site.reglas} onClick={()=>run('site',async()=>{await api('/distribucion/sitios',{method:'POST',body:JSON.stringify(site)});await load();setSite({name:'',url:'',reglas:''});notify('Sitio añadido. Ya puedes adaptar el artículo para él.');})}>Añadir sitio de publicación</button>
       </details>
       <fieldset disabled={Boolean(busy)} className="publication-draft-panel" style={cardStyle}><legend>2 · Destinos de Publicación</legend>{targets.map(t=><label key={t.id} style={{display:'inline-flex',gap:8,margin:12}}><input type="checkbox" checked={canales.includes(t.id)} onChange={e=>setCanales(c=>e.target.checked?[...c,t.id]:c.filter(id=>id!==t.id))}/>{t.name}{t.manual?' · manual':''}</label>)}</fieldset>
       <button type="button" className="button" disabled={Boolean(busy)||!source.titulo.trim()||!source.contenido.trim()||!canales.length} onClick={()=>run('adapt',async()=>{const r=await api('/distribucion/preparar',{method:'POST',body:JSON.stringify({...source,canales})});await load();setPreparedSignature(signature(source,canales));clearSourcePending();notify(r.fallidos.length?'Versiones guardadas; faltan: '+r.fallidos.join(', '):'Versiones guardadas. Abre cada destino para revisar y publicar.',Boolean(r.fallidos.length));})}>{busy==='adapt'?'Adaptando…':'Preparar versiones para los destinos'}</button>
@@ -128,10 +134,9 @@ export default function Distribucion({api,onOpenPublication}) {
       </details>)}
     </div>
     <div hidden={tab!=='necesidades'}>
-      <p>Revisa lo que ya has hecho, propone piezas que faltan y busca noticias relacionadas de los últimos siete días. El historial consultado es parcial y no incluye las métricas externas de alcance.</p>
-      <label>Temas para consultar la actualidad<input value={topic} maxLength={160} onChange={e=>setTopic(e.target.value)} placeholder="IA, herramientas digitales, productividad…"/></label>
-      <button type="button" className="button" disabled={Boolean(busy)} onClick={()=>run('needs',async()=>{await api('/distribucion/necesidades',{method:'POST',body:JSON.stringify({tema:topic})});await load();notify('Necesidades y propuestas guardadas.');})}>{busy==='needs'?'Analizando material y actualidad…':'Detectar necesidades y temas actuales'}</button>
-      {diag&&<><p className="est-pie">Consulta: {fecha(diag.fecha)} · {diag.muestra.publicaciones} publicaciones, {diag.muestra.articulos} artículos y {diag.muestra.borradores} borradores. {diag.nota}</p>{diag.errorNoticias&&<p role="status">{diag.errorNoticias}</p>}
+      <p>Las consultas guardadas aquí son históricas. Las nuevas oportunidades, noticias y conversaciones se buscan en Radar de hoy.</p>
+      {onOpenRadar&&<button type="button" className="button" onClick={onOpenRadar}>Abrir Radar de hoy →</button>}
+      {diag&&<><p className="est-pie">Consulta histórica: {fecha(diag.fecha)} · {diag.muestra.publicaciones} publicaciones, {diag.muestra.articulos} artículos y {diag.muestra.borradores} borradores. {diag.nota}</p>{diag.errorNoticias&&<p role="status">{diag.errorNoticias}</p>}
         {diag.acciones.map(a=><details className="vis-text-generator" key={a.id}><summary>{a.prioridad.toUpperCase()} · {a.tipo} · {a.titulo}</summary><p><strong>Qué preparar:</strong> {a.que}</p><p><strong>Cómo:</strong> {a.como}</p><p><strong>Por qué:</strong> {a.motivo}</p><p><strong>Destinos:</strong> {a.canales.map(id=>targets.find(t=>t.id===id)?.name||id).join(', ')}</p>
           <ul>{a.fuentes.map(f=><li key={f.id}>{f.url?<a href={f.url} target="_blank" rel="noreferrer">{f.titulo}</a>:f.titulo} · {f.tipo}{f.fuente?' · '+f.fuente:''}{f.fecha?' · '+fecha(f.fecha):''}</li>)}</ul>{!a.fuentes.length&&<p className="est-pie">Hipótesis editorial sin fuente específica.</p>}
           <button type="button" className="button" onClick={()=>{if(!canReplaceSource())return;replaceSource({...empty,titulo:a.titulo,contenido:a.semilla||a.que+'\n\n'+a.como},{title:a.titulo,channel:'Propuestas de Cerebro'},a.canales);notify(a.tipo==='imagen'||a.tipo==='video'?'Brief cargado. Prepara el archivo sugerido o usa las herramientas del editor de Publicación antes de publicar.':'Brief cargado. Añade los hechos y el contenido original antes de adaptar.');}}>Usar propuesta como brief</button>

@@ -1,6 +1,6 @@
 import { consultarRecorridos } from "./stats-journeys.mjs";
 import { mesAnterior, hoyMadrid, periodosComparables, comparacionFuente, limitesMadrid } from "./stats-periods.mjs";
-import { enriquecerContenido } from "./stats-content.mjs";
+import { enriquecerContenido, contenidoManualSinMedir } from "./stats-content.mjs";
 import { estadisticasNewsletter } from "./stats-newsletter.mjs";
 // Estadísticas de Flow: junta en una sola respuesta lo que dicen GA4, Search Console,
 // Pinterest, YouTube, el blog, Bing, Umami y lo que Roberto sube a mano (LinkedIn por Excel,
@@ -561,7 +561,9 @@ async function leerManual() {
 const METRICAS_MANUALES = ["alcance", "impresiones", "visualizaciones", "me_gusta", "comentarios", "compartidos", "guardados", "interacciones", "clics", "visitas_perfil", "seguidores"];
 
 function limpiarEntrada(e, previa = {}) {
-  const canal = /linkedin/i.test(e.canal || previa.canal) ? "LinkedIn" : "Instagram";
+  const rawChannel=String(e.canal || previa.canal || "Instagram").trim().slice(0,100);
+  const canal = /^linkedin$/i.test(rawChannel) ? "LinkedIn" : /^instagram$/i.test(rawChannel) ? "Instagram" : rawChannel;
+  if(!canal)throw new Error("Indica el destino de estas métricas.");
   const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(e.fecha || "")) ? e.fecha : (previa.fecha || isoDia(new Date()));
   const metricas = {};
   for (const k of METRICAS_MANUALES) {
@@ -571,6 +573,8 @@ function limpiarEntrada(e, previa = {}) {
   return {
     id: previa.id || e.id || crypto.randomUUID(),
     canal,
+    flowPostId:String(e.flowPostId || previa.flowPostId || "").slice(0,200),
+    opportunityId:String(e.opportunityId || previa.opportunityId || "").slice(0,200),
     tipo: e.tipo === "mes" ? "mes" : "publicacion",
     fecha,
     titulo: String(e.titulo ?? previa.titulo ?? "").trim().slice(0, 160),
@@ -939,6 +943,7 @@ async function resumen(year, month) {
     ...(yt.contenido || []),
     ...(bl.contenido || []),
     ...man.contenido,
+    ...contenidoManualSinMedir(posts,[...(pin.contenido||[]),...(yt.contenido||[]),...(bl.contenido||[]),...man.contenido],clave),
   ], posts, marcas).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
 
   // Año: visitas por mes (Umami o GA4) completadas con lo guardado.

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChanges.js";
 import "./workspace-usability.css";
 import Distribucion from "./Distribucion.jsx";
+import Radar from "./Radar.jsx";
 
 // Pantalla de Visibilidad: Flow propone qué escribir, escribe el borrador, y al aprobarlo
 // lo publica en el blog, avisa a los buscadores y deja preparada una versión para cada red.
@@ -369,7 +370,7 @@ function Fichas({ fichas, api, recargar, avisar }) {
 }
 
 export default function Visibilidad({ api, onOpenPublication, modo = "visibilidad" }) {
-  const [apartado, setApartado] = useState(()=>{try{const saved=sessionStorage.getItem('flow-visibility-section:'+modo);return (modo==='editorial'?['plan','especiales']:['distribucion','oportunidades','articulos','proyectos']).includes(saved)?saved:'';}catch{return '';}});
+  const [apartado, setApartado] = useState(()=>{try{const saved=sessionStorage.getItem('flow-visibility-section:'+modo);return (modo==='editorial'?['plan','especiales']:['radar','distribucion','oportunidades','articulos','proyectos']).includes(saved)?saved:modo==='editorial'?'':'radar';}catch{return modo==='editorial'?'':'radar';}});
   const [articleQuery,setArticleQuery]=useState('');
   function changeApartado(id){if(!confirmWorkspaceNavigation())return;setApartado(id);try{sessionStorage.setItem('flow-visibility-section:'+modo,id);}catch{ /* La navegación sigue disponible sin almacenamiento local. */ }}
   const [datos, setDatos] = useState(null);
@@ -437,14 +438,14 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
   const nombreFicha = (id) => fichas.find((f) => f.id === id)?.nombre || "";
 
   return (
-    <main className="stats-workspace">
+    <main className={`stats-workspace ${modo === "visibilidad" && apartado === "radar" ? "visibility-radar-workspace" : ""}`}>
       <section className="stats-shell est vis">
         <header className="est-cabecera">
           <div>
             <span className="eyebrow">Visibilidad</span>
-            <h2>{modo === "editorial" ? "Planificación de newsletter y especiales" : "Dónde publicar y distribuir tus artículos"}</h2>
+            <h2>{modo === "editorial" ? "Planificación de newsletter y especiales" : apartado === "radar" ? "Radar de hoy" : "Dónde publicar y distribuir tus artículos"}</h2>
           </div>
-          {datos && (
+          {datos && apartado !== "radar" && (
             <div className="est-nav">
               <Estado ok={datos.estado.ia} si="IA lista" no="Falta IA" />
               <Estado ok={datos.estado.blog} si="Blog conectado" no="Blog sin token" />
@@ -454,16 +455,19 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
         </header>
 
         <p className="est-frase">
-          {modo === "editorial" ? "Prepara la próxima lectura del correo o un especial ocasional. La redacción, la maquetación y el envío están aquí, en Publicación." : "Elige dónde publicar tus artículos, adapta cada versión al sitio y conserva el enlace de cada entrega. Añade comunidades con sus normas; las conversaciones siguen en Avisos."}
+          {modo === "editorial" ? "Prepara la próxima lectura del correo o un especial ocasional. La redacción, la maquetación y el envío están aquí, en Publicación." : apartado === "radar" ? "Encuentra una conversación o un tema en el que aportar. Revisa la evidencia y prepara la respuesta o publicación en el editor de siempre." : "Elige dónde publicar tus artículos, adapta cada versión al sitio y conserva el enlace de cada entrega. Añade comunidades con sus normas; las conversaciones siguen en Avisos."}
         </p>
 
-        {mensaje.texto && <div role={mensaje.error ? "alert" : "status"} className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
-        {!datos && !mensaje.error && <p className="est-vacio">Cargando…</p>}
+        {mensaje.texto && apartado !== "radar" && <div role={mensaje.error ? "alert" : "status"} className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
+        {!datos && !mensaje.error && apartado !== "radar" && <p className="est-vacio">Cargando…</p>}
+        {modo === "visibilidad" && apartado === "radar" && <Radar api={api} onOpenPublication={onOpenPublication} onShowSections={() => changeApartado("")}/>}
+        {modo === "visibilidad" && apartado !== "radar" && !datos && <button type="button" className="button ghost" onClick={() => changeApartado("radar")}>Volver al Radar de hoy</button>}
 
-        {datos && (
+        {datos && apartado !== "radar" && (
           <>
             <nav className="vis-section-menu" aria-label="Apartados de Visibilidad" hidden={Boolean(apartado)}>
               {[
+                ["radar", "R", "Radar de hoy", "Descubre conversaciones y actualidad con fuentes, relación temática y material pendiente.", "#448675"],
                 ["distribucion", "D", "Distribución", "Adapta artículos, imágenes y vídeos. Detecta qué difundir y qué preparar con fuentes recientes.", "#448675"],
                 ["especiales", "E", "Especiales ocasionales", "Dossiers, comparativas o recursos para captar suscriptores. El tema decide formato y extensión.", "#8b703d"],
                 ["plan", "S", "Plan de próxima edición", "Prepara la lectura del próximo correo.", "#426b9b"],
@@ -475,8 +479,8 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
                 <strong>{nombre}</strong><span className="vis-section-description">{descripcion}</span><span className="vis-section-open">Abrir →</span>
               </button>)}
             </nav>
-            {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => changeApartado("")}>{modo === "editorial" ? "← Planificación" : "← Apartados de Visibilidad"}</button></div>}
-            {apartado === "distribucion" && <Distribucion api={api} onOpenPublication={onOpenPublication} />}
+            {apartado && apartado !== "radar" && <div className="vis-section-back"><button type="button" className="button" onClick={() => changeApartado("")}>{modo === "editorial" ? "← Planificación" : "← Apartados de Visibilidad"}</button>{modo === "visibilidad" && <button type="button" className="button ghost" onClick={() => changeApartado("radar")}>Radar de hoy</button>}</div>}
+            {apartado === "distribucion" && <Distribucion api={api} onOpenPublication={onOpenPublication} onOpenRadar={() => changeApartado("radar")} />}
             <section className="panel est-panel" hidden={apartado !== "especiales"}>
               <div className="est-panel-cab"><h3>Especiales ocasionales</h3></div>
               <p>La newsletter semanal puede ser una lectura interesante. De vez en cuando, prepara un especial que dé un motivo concreto para suscribirse: divulgación, una comparativa, una colección o una guía. La extensión depende del contenido.</p>

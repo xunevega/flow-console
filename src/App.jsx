@@ -583,6 +583,7 @@ function api(path, options = {}) {
 }
 
 function correctionReceiptMessage(receipt) {
+  if(receipt?.status === "already_recorded" && receipt.stored)return "La corrección de esta versión ya estaba registrada en Cerebro.";
   if (receipt?.status === "queued" && receipt.stored) return "Corrección guardada en la cola de Cerebro. El análisis está pendiente; puedes consultar su resultado en Mi voz.";
   if (receipt?.status === "learned" && receipt.stored) return `Corrección guardada: ${receipt.lessonCount} ${receipt.lessonCount === 1 ? "lección extraída" : "lecciones extraídas"}. Puedes revisarlas en Mi voz.`;
   if (receipt?.status === "no_lessons" && receipt.stored) return `Corrección guardada, sin lecciones nuevas. ${receipt.reason || "El cambio no aporta una regla general de estilo."}`;
@@ -5260,6 +5261,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [feedbackOriginal, setFeedbackOriginal] = useState("");
   const [feedbackNote, setFeedbackNote] = useState("");
   const [feedbackReceipt, setFeedbackReceipt] = useState(null);
+  const [manualDestination,setManualDestination]=useState(null);
+  const [publicationContext,setPublicationContext]=useState({});
+  const [manualPublicUrl,setManualPublicUrl]=useState("");
+  const traceOf=value=>Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId","sourceUrl","contextUrl"].map(key=>[key,value?.[key]||""]));
+  const manualOf=value=>(value?.manual||value?.options?.manual)?{id:value.targetId||value.target?.id||"manual",name:value.targetName||value.target?.name||"Comunidad",communityUrl:value.communityUrl||value.options?.communityUrl||value.contextUrl||value.sourceUrl||"",rulesUrl:value.rulesUrl||value.options?.rulesUrl||"",participationType:value.participationType||"post",manual:true,webhookPath:""}:null;
   const [imageUrl, setImageUrlState] = useState("");
   function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); }
   const [publicationTitle, setPublicationTitle] = useState("");
@@ -5290,6 +5296,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   useEffect(()=>{if(publisherScreen==='editor')flowStepsRef.current?.scrollIntoView({block:'start'});},[composeStep,publisherScreen]);
 
   const [newsletterBrief,setNewsletterBrief]=useState("");
+  const [newsletterOpportunityId,setNewsletterOpportunityId]=useState("");
   const [targetDraft, setTargetDraft] = useState({
     name: "",
     handle: "",
@@ -5313,7 +5320,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [imageBusy, setImageBusy] = useState(false);
   const mediaInputRef = useRef(null);
   const selectedTarget = useMemo(
-    () => targets.find((target) => target.id === selectedTargetId)
+    () => manualDestination || targets.find((target) => target.id === selectedTargetId)
       || targets.find((target) => target.id === "instagram")
       || {
         id: "instagram",
@@ -5324,11 +5331,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         color: "#c47a3a",
         webhookPath: "/webhook/publicar-instagram",
       },
-    [targets, selectedTargetId],
+    [targets, selectedTargetId, manualDestination],
   );
 
   const clearPublicationPending = useUnsavedChanges(publisherScreen === 'editor' && publicationDirty, 'la publicación');
-  const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,feedbackOriginal,feedbackNote,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
+  const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,feedbackOriginal,feedbackNote,manualDestination,publicationContext,manualPublicUrl,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
   const latestPublicationSnapshot = useRef(recoveryJson);
   useEffect(() => { latestPublicationSnapshot.current = recoveryJson; }, [recoveryJson]);
   useEffect(() => {
@@ -5340,16 +5347,17 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const resumeIncomingPublication = useEffectEvent(post => { void resumePublication(post); });
   useEffect(() => {
     if (draftCaption?.source !== "publication") return;
-    if(draftCaption.targetId==='newsletter'){setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
+    if(draftCaption.targetId==='newsletter'){setNewsletterOpportunityId(draftCaption.opportunityId||'');setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
     if (draftCaption.id && !draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status)) {
       resumeIncomingPublication(draftCaption);
       onCaptionConsumed?.();
       return;
     }
     setEditingPostId(!draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status) ? (draftCaption.id || draftCaption.postId || '') : '');
+    setManualDestination(manualOf(draftCaption)); setPublicationContext(traceOf(draftCaption)); setManualPublicUrl("");
     setPublicationTitle(draftCaption.options?.title || draftCaption.publicationTitle || '');
     setCaption(String(draftCaption.caption || draftCaption.text || ""));
-    setFeedbackOriginal(String(draftCaption.originalCaption ?? draftCaption.caption ?? draftCaption.text ?? "")); setBrainHashtags([]); setFeedbackNote(String(draftCaption.feedbackNote || "")); setFeedbackReceipt(null);
+    setFeedbackOriginal(String(draftCaption.originalCaption ?? draftCaption.caption ?? draftCaption.text ?? "")); setBrainHashtags([]); setFeedbackNote(String(draftCaption.feedbackNote || "")); setFeedbackReceipt(draftCaption.feedback || null);
     setCaptionHtml(String(draftCaption.captionHtml || ""));
     const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
     setImageUrl(nextMediaUrl);
@@ -5445,7 +5453,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }, [publisherScreen, selectedTarget.id]);
 
   useEffect(() => {
-    if (publisherScreen !== "editor" || !selectedTarget?.id) return;
+    if (publisherScreen !== "editor" || !selectedTarget?.id || selectedTarget.manual) return;
     const controller = new AbortController();
     const mediaUrl = imageUrl;
     const timer = window.setTimeout(() => {
@@ -5743,6 +5751,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           postId: editingPostId || undefined,
           targetId: selectedTarget.id,
           target: selectedTarget,
+          manual:Boolean(manualDestination),
+          communityUrl:manualDestination?.communityUrl, rulesUrl:manualDestination?.rulesUrl, participationType:manualDestination?.participationType,
+          ...publicationContext,
           caption,
           captionHtml,
           originalCaption: feedbackOriginal,
@@ -5805,11 +5816,22 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
+  async function registerManualPublication() {
+    if(!manualPublicUrl.trim()||!caption.trim())return;
+    setBusy("manual-register");setError("");setMessage("");
+    try {
+      const result=await api("/publications/manual-delivery",{method:"POST",body:JSON.stringify({postId:editingPostId||undefined,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,originalCaption:feedbackOriginal,feedbackNote,publicUrl:manualPublicUrl,communityUrl:manualDestination?.communityUrl,rulesUrl:manualDestination?.rulesUrl,participationType:manualDestination?.participationType,...publicationContext})});
+      setPosts(current=>[result.post,...current.filter(p=>p.id!==result.post.id)]);
+      reset();setPublisherScreen("hub");onPublicationSaved?.();
+      setMessage(["Publicación manual registrada en Flow.",result.feedback?correctionReceiptMessage(result.feedback):"",result.calendarError?"El enlace está guardado; no se pudo actualizar el calendario: "+result.calendarError:""].filter(Boolean).join(" "));
+    } catch(error){setError(error.message);}finally{setBusy("");}
+  }
+
   async function copyPostCaption(post) {
     try {
       await navigator.clipboard.writeText(String(post.caption || ""));
       setError("");
-      setMessage("Texto copiado. Pégalo en Instagram.");
+      setMessage("Texto copiado.");
     } catch {
       setError("No se pudo copiar; selecciona el texto y cópialo a mano.");
     }
@@ -5850,7 +5872,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setBusy("brain-feedback"); setError(""); setMessage("");
     try {
       const receipt = await api("/generator/feedback", { method:"POST", body:JSON.stringify({
-        original, edited, context:{ targetId:selectedTarget.id, material:note, origen:"editor-publicacion" },
+        original, edited, context:{ targetId:selectedTarget.id, material:note, origen:"editor-publicacion", ...publicationContext },
       }) });
       setFeedbackReceipt(receipt);
       if (!receipt.ok || !receipt.stored) throw new Error(correctionReceiptMessage(receipt));
@@ -5870,6 +5892,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       const result = await api(`/publications/posts/${encodeURIComponent(post.id)}/resume`, { method: "POST" });
       const draft = result.post;
       setEditingPostId(draft.id);
+      setManualDestination(manualOf(draft)); setPublicationContext(traceOf(draft)); setManualPublicUrl("");
       setSelectedTargetId(draft.target?.id || draft.targetId || selectedTarget.id);
       setFeedbackOriginal(String(draft.originalCaption ?? draft.caption ?? "")); setBrainHashtags([]); setFeedbackNote(String(draft.feedbackNote || "")); setFeedbackReceipt(null);
       setCaption(String(draft.caption || "")); setCaptionHtml(String(draft.captionHtml || ""));
@@ -5945,6 +5968,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     const draft = savedDraft || readPublicationDraft();
     if (!draft) return;
     setEditingPostId(draft.postId || "");
+    setManualDestination(draft.manualDestination || null); setPublicationContext(draft.publicationContext || {}); setManualPublicUrl(draft.manualPublicUrl || "");
     setSelectedTargetId(draft.targetId || "instagram");
     setCaption(String(draft.caption || ""));
     setFeedbackOriginal(String(draft.feedbackOriginal ?? draft.caption ?? "")); setBrainHashtags([]); setFeedbackNote(String(draft.feedbackNote || "")); setFeedbackReceipt(null);
@@ -5975,6 +5999,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   function reset() {
     deletePublicationDraft(); setSavedDraft(null); clearPublicationPending();
     setPublicationTitle(''); setPreparedInstagramUrl('');
+    setManualDestination(null);setPublicationContext({});setManualPublicUrl("");
     setComposeRevision(current => current + 1);
     setComposeStep("content"); setImageEditorOpen(false);
     setFeedbackOriginal(""); setBrainHashtags([]); setFeedbackNote(""); setFeedbackReceipt(null);
@@ -5996,6 +6021,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function openTarget(targetId) {
+    setManualDestination(null); setManualPublicUrl("");
     if (targetId !== selectedTarget.id) setEditingPostId("");
     if (targetId === "linkedin") addNewsletterFooter();
     setSelectedTargetId(targetId);
@@ -6011,6 +6037,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (!post.publishedAt && !isConfirmedPublicationStatus(post.status)) { await resumePublication(post); return; }
     if (publicationDirty && !window.confirm('¿Usar este contenido como una publicación nueva? Sustituye el borrador abierto.')) return;
     reset(); setSelectedTargetId(post.target?.id || post.targetId || 'instagram');
+    setManualDestination(manualOf(post));setPublicationContext(traceOf(post));
     setCaption(String(post.caption || '')); setCaptionHtml(String(post.captionHtml || ''));
     setFeedbackOriginal(String(post.caption || ''));
     setImageUrl(String(post.videoUrl || post.imageUrl || '')); setPublicationTitle(post.options?.title || '');
@@ -6052,6 +6079,17 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                       : selectedTarget.id === "blog" && blogArticleDraft.slug ? "ACTUALIZAR BLOG" : publishButtonLabel}
                   </Button>
   );
+  const brainTools = (<section className="publication-brain-tools" aria-label="Hashtags y feedback de Cerebro">
+                  <div><h4>Hashtags de Cerebro</h4><button type="button" disabled={Boolean(busy)||!caption.trim()} onClick={requestBrainHashtags}>{busy==="brain-hashtags"?"Consultando Cerebro…":"Pedir hashtags a Cerebro"}</button></div>
+                  {brainHashtags.length>0&&<><p>{brainHashtags.join(" ")}</p><button type="button" disabled={Boolean(busy)} onClick={addBrainHashtags}>Añadir hashtags al texto</button></>}
+                  <details><summary>Feedback · mis correcciones</summary>
+                    <p>Al guardar, programar o publicar se envían a Cerebro las diferencias respecto a la versión original. Puedes analizarlas ahora con este botón y revisar el resultado en Mi voz.</p>
+                    {!feedbackOriginal.trim() && <p>Esta pieza aún no tiene una versión anterior. Guarda un primer borrador o usa un texto generado para poder comparar tus correcciones.</p>}
+                    <label>Contexto de la corrección (opcional)<textarea rows={2} maxLength={2000} value={feedbackNote} onChange={event=>{setFeedbackNote(event.target.value);setPublicationDirty(true);}} placeholder="Explica el motivo de tus cambios" /></label>
+                    <button type="button" disabled={Boolean(busy)||!feedbackOriginal.trim()||!caption.trim()||caption.trim()===feedbackOriginal.trim()} onClick={teachEditorCorrection}>{busy==="brain-feedback"?"Analizando en Cerebro…":feedbackReceipt?.status==="failed"?"Reintentar análisis":"Enviar correcciones a Cerebro"}</button>
+                    {feedbackReceipt && <p role="status">{correctionReceiptMessage(feedbackReceipt)}</p>}
+                  </details>
+                </section>);
   const workspaceDraftPanel = (
     <div className="linkedin-article-adapter publication-draft-panel">
       <header>
@@ -6178,7 +6216,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         ) : publisherScreen === "newsletter" ? (
           <section className="stats-shell est">
             <div><Button type="button" onClick={() => setPublisherScreen("hub")}>← Destinos de publicación</Button></div>
-            <Newsletter api={api} initialBrief={newsletterBrief} />
+            <Newsletter key={newsletterOpportunityId||"newsletter"} api={api} initialBrief={newsletterBrief} initialOpportunityId={newsletterOpportunityId} />
           </section>
         ) : publisherScreen === "forums" ? (
           <ForumHub
@@ -6186,6 +6224,20 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             initialNoticeId={initialForumNoticeId}
             initialPublicationMode={initialForumPublicationMode}
           />
+        ) : manualDestination ? (
+          <section className="panel publication-manual-editor">
+            <div className="instagram-phone-head"><button type="button" className="button" onClick={()=>setPublisherScreen('hub')}>← Destinos</button><h3>Revisar para {selectedTarget.name}</h3></div>
+            <p>Entrega manual. Revisa y corrige aquí, copia el texto y abre la comunidad. Cuando lo hayas publicado, registra su enlace real.</p>
+            {message&&<p role="status" className="notice success">{message}</p>}{error&&<p role="alert" className="notice error">{error}</p>}
+            {publicationContext.contextUrl&&<p><a href={publicationContext.contextUrl} target="_blank" rel="noreferrer">Ver conversación original ↗</a></p>}
+            {manualDestination.rulesUrl&&<p><a href={manualDestination.rulesUrl} target="_blank" rel="noreferrer">Consultar normas del sitio ↗</a></p>}
+            <label>Texto para revisar<textarea aria-label="Texto para la comunidad" className="publication-text-document" rows={12} value={caption} onChange={event=>setCaption(event.target.value)} /></label>
+            {imageUrl&&<p><a href={imageUrl} target="_blank" rel="noreferrer">Abrir archivo de acompañamiento</a></p>}
+            {brainTools}
+            <div className="vis-acciones"><button type="button" className="button" disabled={Boolean(busy)||!caption.trim()} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" className="button" disabled={!caption.trim()} onClick={()=>copyPostCaption({caption})}>Copiar texto</button>{manualDestination.communityUrl&&<a className="button" href={manualDestination.communityUrl} target="_blank" rel="noreferrer">Abrir comunidad para publicar ↗</a>}</div>
+            <label>Enlace de lo que ya publiqué<input type="url" value={manualPublicUrl} onChange={event=>setManualPublicUrl(event.target.value)} placeholder="https://…" /></label>
+            <div className="vis-acciones"><button type="button" className="button primary" disabled={Boolean(busy)||!caption.trim()||!/^https?:\/\//i.test(manualPublicUrl)} onClick={registerManualPublication}>{busy==='manual-register'?'Registrando…':'Registrar publicación manual'}</button><button type="button" className="button" disabled={Boolean(busy)} onClick={()=>{if(!publicationDirty||window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?'))reset();}}>Nueva publicación</button></div>
+          </section>
         ) : (
           <div ref={flowStepsRef} className="publication-editor-layout publication-flow" data-step={composeStep}>
             <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(id)}>{label}</button>)}</nav>
@@ -6433,17 +6485,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   onHtmlChange={setCaptionHtml}
                 />
                 )}
-                <section className="publication-brain-tools" aria-label="Hashtags y feedback de Cerebro">
-                  <div><h4>Hashtags de Cerebro</h4><button type="button" disabled={Boolean(busy)||!caption.trim()} onClick={requestBrainHashtags}>{busy==="brain-hashtags"?"Consultando Cerebro…":"Pedir hashtags a Cerebro"}</button></div>
-                  {brainHashtags.length>0&&<><p>{brainHashtags.join(" ")}</p><button type="button" disabled={Boolean(busy)} onClick={addBrainHashtags}>Añadir hashtags al texto</button></>}
-                  <details><summary>Feedback · mis correcciones</summary>
-                    <p>Al guardar, programar o publicar se envían a Cerebro las diferencias respecto a la versión original. Puedes analizarlas ahora con este botón y revisar el resultado en Mi voz.</p>
-                    {!feedbackOriginal.trim() && <p>Esta pieza aún no tiene una versión anterior. Guarda un primer borrador o usa un texto generado para poder comparar tus correcciones.</p>}
-                    <label>Contexto de la corrección (opcional)<textarea rows={2} maxLength={2000} value={feedbackNote} onChange={event=>{setFeedbackNote(event.target.value);setPublicationDirty(true);}} placeholder="Explica el motivo de tus cambios" /></label>
-                    <button type="button" disabled={Boolean(busy)||!feedbackOriginal.trim()||!caption.trim()||caption.trim()===feedbackOriginal.trim()} onClick={teachEditorCorrection}>{busy==="brain-feedback"?"Analizando en Cerebro…":feedbackReceipt?.status==="failed"?"Reintentar análisis":"Enviar correcciones a Cerebro"}</button>
-                    {feedbackReceipt && <p role="status">{correctionReceiptMessage(feedbackReceipt)}</p>}
-                  </details>
-                </section>
+                {brainTools}
                 <div className="instagram-caption-meta">
                   <button type="button" onClick={() => {
                     setCaption((current) => `${current}${current ? " " : ""}✨`);

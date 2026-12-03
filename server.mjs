@@ -2416,7 +2416,7 @@ function publicationTrainingResponse(training) {
 async function rememberPublicationInTraining(post) {
   if (isExecutor()) {
     try {
-      await enqueueFeedback(dataDirectory,{id:`published:${post.id}:${post.updatedAt||post.publishedAt||post.createdAt}`,kind:"publication",post:{id:post.id,channel:post.targetId||post.target?.id,status:post.status,text:post.caption,original:post.originalCaption||null,url:post.publicUrl||null,publishedAt:post.publishedAt||null}});
+      await enqueueFeedback(dataDirectory,{id:`published:${post.id}:${post.updatedAt||post.publishedAt||post.createdAt}`,kind:"publication",post:{id:post.id,channel:post.targetId||post.target?.id,status:post.status,text:post.caption,original:post.originalCaption||null,url:post.publicUrl||null,publishedAt:post.publishedAt||null,opportunityId:post.opportunityId||null,sourcePieceId:post.sourcePieceId||null,sourceVersionId:post.sourceVersionId||null,sourceUrl:post.sourceUrl||null,contextUrl:post.contextUrl||null}});
       return {learned:false,source:"flow-brain-outbox",error:null};
     } catch (error) {
       return {learned:false,source:"flow-brain-outbox",error:error.message};
@@ -3485,6 +3485,7 @@ function cleanPublicationBlogDraft(value) {
 
 function cleanPublicationPayload(value) {
   const action = ["draft", "review", "schedule", "publish"].includes(value?.action) ? value.action : "draft";
+  const manual = value?.manual === true || value?.options?.manual === true;
   const scheduledAt = ["review", "schedule"].includes(action) && value?.scheduledAt ? new Date(value.scheduledAt) : null;
   const imageUrl = safeUrl(value?.imageUrl);
   const target = cleanPublicationTarget({
@@ -3512,6 +3513,13 @@ function cleanPublicationPayload(value) {
     : null;
   return {
     action,
+    manual,
+    ...Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId"].map(key=>[key,String(value?.[key] || "").trim().slice(0,200)])),
+    sourceUrl: safeUrl(value?.sourceUrl),
+    contextUrl: safeUrl(value?.contextUrl),
+    communityUrl: safeUrl(value?.communityUrl || value?.options?.communityUrl),
+    rulesUrl: safeUrl(value?.rulesUrl || value?.options?.rulesUrl),
+    participationType: ["reply","post","link","article"].includes(value?.participationType) ? value.participationType : "post",
     caption,
     captionHtml,
     ...(typeof value?.originalCaption === "string" ? { originalCaption: value.originalCaption.slice(0, 50000) } : {}),
@@ -3525,6 +3533,9 @@ function cleanPublicationPayload(value) {
     tag: String(value?.tag || "").trim().slice(0, 120),
     audience: ["public", "followers", "close"].includes(value?.audience) ? value.audience : "public",
     options: {
+      manual,
+      communityUrl:safeUrl(value?.communityUrl || value?.options?.communityUrl),
+      rulesUrl:safeUrl(value?.rulesUrl || value?.options?.rulesUrl),
       title: typeof value?.options?.title === "string" ? value.options.title.trim().slice(0, 100) : "",
       draftScheduledAt: value?.options?.draftScheduledAt && !Number.isNaN(new Date(value.options.draftScheduledAt).getTime()) ? new Date(value.options.draftScheduledAt).toISOString() : null,
       blogArticleDraft: cleanPublicationBlogDraft(value?.options?.blogArticleDraft),
@@ -7531,8 +7542,8 @@ app.post("/api/generator", requireAuth, async (req, res) => {
   }
 });
 
-function publicationCorrectionContext(targetId, note = "") {
-  return { targetId, origen: "editor-publicacion", material: String(note || "").trim().slice(0, 2000) };
+function publicationCorrectionContext(targetId, note = "", trace = {}) {
+  return { targetId, origen: "editor-publicacion", material: String(note || "").trim().slice(0, 2000), ...Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId"].filter(key=>trace[key]).map(key=>[key,String(trace[key]).slice(0,200)])) };
 }
 
 app.post("/api/generator/feedback", requireAuth, async (req, res) => {
@@ -7542,7 +7553,7 @@ app.post("/api/generator/feedback", requireAuth, async (req, res) => {
     antes: body.original ?? body.antes,
     despues: body.edited ?? body.despues,
     donde: body.where || body.donde || (context.targetId ? `Publicación · ${context.targetId}` : "Generador"),
-    context: context.origen === "editor-publicacion" ? publicationCorrectionContext(context.targetId, context.material) : context,
+    context: context.origen === "editor-publicacion" ? publicationCorrectionContext(context.targetId, context.material, context) : context,
     ...(body.id ? { id: body.id } : {}),
   };
   try {
@@ -7772,6 +7783,7 @@ montarVisibilidad(app, {
   publicOrigin,
   publicationMediaDirectory,
   feedback:event=>enqueueFeedback(dataDirectory,event),
+  registerManualDelivery: body => isBrain() ? remote("/api/internal/brain/manual-delivery",{method:"POST",body,toFlow:true}) : registerManualDelivery(body,{trustedCorrection:true}),
 });
 
 app.post("/api/publications/posts/:id/resume", requireAuth, async (req, res) => {
@@ -8130,7 +8142,7 @@ async function registerPublicationCorrection(post) {
   const before = post.originalCaption;
   if (!before?.trim() || !post.caption?.trim() || before.trim() === post.caption.trim()) return null;
   const where = `Publicación · ${post.targetId}`;
-  const context = publicationCorrectionContext(post.targetId, post.feedbackNote);
+  const context = publicationCorrectionContext(post.targetId, post.feedbackNote, post);
   try {
     if (!isExecutor()) return await registrarCorreccion({ antes:before, despues:post.caption, donde:where, context });
     const id = "publication-correction:" + crypto.createHash("sha256").update(JSON.stringify({before,after:post.caption,where,context})).digest("hex");
@@ -8141,13 +8153,49 @@ async function registerPublicationCorrection(post) {
   }
 }
 
+async function registerManualDelivery(body = {}, {trustedCorrection=false} = {}) {
+  const publicUrl=safeUrl(body.publicUrl), caption=String(body.caption||" ").trim().slice(0,50000);
+  if(!publicUrl||!caption)throw Object.assign(new Error("Indica el texto y el enlace real de lo publicado."),{status:400});
+  const targetId=String(body.targetId||"manual").trim().slice(0,100), targetName=String(body.targetName||targetId).trim().slice(0,100);
+  if(!/^[a-zA-Z0-9._:-]+$/.test(targetId))throw Object.assign(new Error("Destino manual no válido."),{status:400});
+  const key=String(body.id||body.postId||`manual:${targetId}:${publicUrl}`).slice(0,500);
+  const id=body.postId ? String(body.postId) : 'manual-'+crypto.createHash('sha256').update(key).digest('hex').slice(0,32);
+  let post,duplicate=false,calendarError=null;
+  await withJsonFileLocks([publicationPostsFile,calendarTasksFile],async()=>{
+    const posts=await readPublicationPosts(),existing=posts.find(p=>p.id===id);
+    if(existing?.publishedAt){if(existing.publicUrl!==publicUrl)throw Object.assign(new Error("Esta entrega ya está registrada con otro enlace."),{status:409});post=existing;duplicate=true;await rememberPublishedCalendarTask(post).catch(error=>{calendarError=error.message;});return;}
+    if(existing&&!existing.manual)throw Object.assign(new Error("La entrega pertenece a un publicador automático."),{status:409});
+    const now=new Date().toISOString();
+    const payload=cleanPublicationPayload({...body,action:'publish',manual:true,target:{id:targetId,name:targetName,kind:'comunidad',webhookPath:''},caption});
+    post={...existing,...payload,...(trustedCorrection&&body.correctionAlreadyRecorded&&typeof body.correctionId==='string'?{correctionId:body.correctionId.slice(0,200)}:{}),id,action:'publish',status:'published_by_user_confirmation',manual:true,deliveryMode:'a mano',publicUrl,finalUrl:publicUrl,confirmedBy:'user',publishedAt:now,createdAt:existing?.createdAt||now,updatedAt:now,lastError:null,result:{ok:true,status:'published_by_user_confirmation',publicUrl},manualDeliveryKey:key};
+    if(!post.originalCaption?.trim())post.originalCaption=existing?.originalCaption||caption;
+    await writePublicationPosts([post,...posts.filter(p=>p.id!==id)].slice(0,200));
+    await rememberPublishedCalendarTask(post).catch(error=>{calendarError=error.message;});
+  });
+  // The confirmed delivery is durable before feedback; its failure cannot turn
+  // an already completed manual publication into a publication error.
+  const training=await rememberPublicationInTraining(post);
+  const feedback=post.correctionId?{ok:true,stored:true,status:"already_recorded",correctionId:post.correctionId,message:"La corrección de esta versión ya estaba registrada en Cerebro."}:await registerPublicationCorrection(post);
+  return {ok:true,post,duplicate,feedback,calendarError,...publicationTrainingResponse(training)};
+}
+
+app.post('/api/internal/brain/manual-delivery',async(req,res)=>{
+  if(isBrain()||!bridgeAuthorized(req))return res.status(401).json({error:'No autorizado'});
+  try{res.json(await registerManualDelivery(req.body,{trustedCorrection:true}));}catch(error){res.status(error.status||500).json({error:error.message});}
+});
+app.post('/api/publications/manual-delivery',requireAuth,async(req,res)=>{
+  try{res.json(await registerManualDelivery(req.body));}catch(error){res.status(error.status||500).json({error:error.message});}
+});
+
 async function handlePublicationSubmit(req, res) {
   let payload;
   try {
     const targets = await readPublicationTargets();
     const requestedTargetId = String(req.body?.targetId || req.body?.target?.id || "instagram");
-    const target = targets.find((item) => item.id === requestedTargetId) || targets.find((item) => item.id === "instagram");
+    const manual = req.body?.manual === true || req.body?.options?.manual === true;
+    const target = manual ? {id:requestedTargetId,name:req.body?.target?.name||req.body?.targetName||requestedTargetId,kind:"comunidad",webhookPath:""} : targets.find((item) => item.id === requestedTargetId) || targets.find((item) => item.id === "instagram");
     payload = cleanPublicationPayload({ ...req.body, target });
+    if(manual && payload.action !== "draft")return res.status(409).json({error:"Este destino tiene entrega manual: revisa el texto, publícalo en el sitio y registra su enlace real."});
     if (!payload.caption && !(payload.action === "draft" && (payload.imageUrl || payload.videoUrl))) {
       return res.status(400).json({ error: "El caption es obligatorio" });
     }

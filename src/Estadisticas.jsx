@@ -103,7 +103,7 @@ function leerArchivo(archivo) {
   });
 }
 
-function FormularioManual({ inicial, onGuardar, onCancelar, guardando }) {
+function FormularioManual({ inicial, onGuardar, onCancelar, guardando, canales = [] }) {
   const [e, setE] = useState(inicial);
   const cambiar = (patch) => setE((x) => ({ ...x, ...patch }));
   return (
@@ -115,11 +115,9 @@ function FormularioManual({ inicial, onGuardar, onCancelar, guardando }) {
       }}
     >
       <div className="est-form-fila">
-        <label>Red
-          <select value={e.canal} onChange={(ev) => cambiar({ canal: ev.target.value })}>
-            <option>Instagram</option>
-            <option>LinkedIn</option>
-          </select>
+        <label>Red o comunidad
+          <input list="stats-manual-canales" value={e.canal} maxLength={100} onChange={ev=>cambiar({canal:ev.target.value})} placeholder="LinkedIn, foro del barrio…" required />
+          <datalist id="stats-manual-canales">{[...new Set(["Instagram","LinkedIn","Mastodon","Menéame",...canales])].map(c=><option key={c} value={c}/>)}</datalist>
         </label>
         <label>Qué es
           <select value={e.tipo} onChange={(ev) => cambiar({ tipo: ev.target.value })}>
@@ -455,7 +453,7 @@ export default function Estadisticas({ api, Antiguo }) {
             {formulario && (
               <section className="panel est-panel">
                 <h3>Revisa y guarda</h3>
-                <FormularioManual inicial={formulario} guardando={trabajando === "guardar"} onGuardar={guardarManual} onCancelar={() => setFormulario(null)} />
+                <FormularioManual inicial={formulario} canales={canalesContenido.filter(c=>c!=="Todo")} guardando={trabajando === "guardar"} onGuardar={guardarManual} onCancelar={() => setFormulario(null)} />
               </section>
             )}
 
@@ -479,7 +477,7 @@ export default function Estadisticas({ api, Antiguo }) {
                       {c.imagen ? <img src={c.imagen} alt="" loading="lazy" /> : <div className="est-sin-imagen">{c.canal.slice(0, 2)}</div>}
                       <div>
                         <a href={c.url || undefined} target="_blank" rel="noreferrer">{c.titulo}</a>
-                        <small>{c.canal} · {c.fecha ? new Date(`${c.fecha}T12:00:00`).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "sin fecha"}{c.manual ? ` · ${c.origen}` : ""}{c.sinDatos ? " · Pinterest aún no da sus números" : ""}</small>
+                        <small>{c.canal} · {c.fecha ? new Date(`${c.fecha}T12:00:00`).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "sin fecha"}{c.manual ? ` · ${c.origen}` : ""}{c.sinDatos ? c.canal === "Pinterest" ? " · Pinterest aún no da sus números" : " · Sin métricas registradas" : ""}</small>
                       </div>
                       <span>{resumenMetricas(c.metricas, c.visitasWeb)}</span>
                     </article>

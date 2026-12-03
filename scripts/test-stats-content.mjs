@@ -38,3 +38,11 @@ assert.equal(enriquecerContenido([{ flowPostId: 'newsletter-a' }], [post('newsle
 assert.equal(enriquecerContenido([{ flowPostId: 'newsletter-a' }], [post('newsletter-a', { targetId: 'newsletter' })])[0].texto, undefined);
 assert.equal(enriquecerContenido([], posts).length, 0, 'Local posts do not fabricate analytical rows.');
 console.log('PASS: enrichment uses unique confirmed identities, preserves source metrics and media, distinguishes missing tracking from zero, and retains meaningful URL queries.');
+
+const {contenidoManualSinMedir}=await import('../stats-content.mjs');
+const communityPost={id:'manual-forum',manual:true,publishedAt:'2026-12-03T10:00:00Z',target:{name:'Foro vecinal'},caption:'Una aportación',publicUrl:'https://example.test/t/123',opportunityId:'op-1'};
+const unmeasured=contenidoManualSinMedir([communityPost],[],'2026-12');
+assert.equal(unmeasured.length,1);assert.equal(unmeasured[0].canal,'Foro vecinal');assert.equal(unmeasured[0].opportunityId,'op-1');assert.equal(unmeasured[0].sinDatos,true);assert.deepEqual(unmeasured[0].metricas,{});
+assert.equal(contenidoManualSinMedir([communityPost],[{url:communityPost.publicUrl,metricas:{impresiones:0}}],'2026-12').length,0);
+assert.equal(contenidoManualSinMedir([communityPost],[],'2026-11').length,0);
+console.log('PASS: confirmed community delivery stays unmeasured until metrics exist; exact URL avoids duplicate and zero remains an observed value.');
