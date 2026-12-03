@@ -167,6 +167,7 @@ export default function Estadisticas({ api, Antiguo }) {
   const [year, setYear] = useState(hoy.getFullYear());
   const [month, setMonth] = useState(hoy.getMonth() + 1);
   const [datos, setDatos] = useState(null);
+  const [loadedPeriod, setLoadedPeriod] = useState({year:hoy.getFullYear(),month:hoy.getMonth()+1});
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState("");
   const [aviso, setAviso] = useState("");
@@ -184,11 +185,11 @@ export default function Estadisticas({ api, Antiguo }) {
     let vivo = true;
     (async () => {
       setCargando(true);
-      setDatos(null);
+
       setError("");
       try {
         const r = await api(`/estadisticas?year=${year}&month=${month}${peticion.fresco ? "&fresco=1" : ""}`);
-        if (vivo) setDatos(r);
+        if (vivo) { setDatos(r); setLoadedPeriod({year,month}); }
       } catch (e) {
         if (vivo) setError(e.message);
       } finally {
@@ -333,15 +334,16 @@ export default function Estadisticas({ api, Antiguo }) {
           </div>
         </header>
 
-        {(error || aviso) && <div className={`publication-feedback ${error ? "error" : "success"}`}>{error || aviso}</div>}
+        {(error || aviso) && <div role={error ? "alert" : "status"} className={`publication-feedback ${error ? "error" : "success"}`}>{error || aviso}</div>}
 
         {!datos && cargando && <p className="est-vacio">Juntando los números de todos los canales…</p>}
 
         {datos && (
           <>
             <p className="est-frase">{datos.frase}</p>
-            <LookerReport key={`${year}-${month}`} datos={datos} year={year} month={month} />
-            <details className="lr-legacy"><summary>Datos detallados, importaciones y conexiones</summary>
+            {cargando && <p role="status">Actualizando el periodo… Se conserva el informe anterior hasta que lleguen los datos.</p>}
+            <LookerReport datos={datos} year={loadedPeriod.year} month={loadedPeriod.month} onManageSource={id => { document.getElementById('estadisticas-datos-avanzados').open = true; requestAnimationFrame(() => document.getElementById('estadisticas-fuente-'+id)?.scrollIntoView({block:'center',behavior:'smooth'})); }} />
+            <details id="estadisticas-datos-avanzados" className="lr-legacy"><summary>Datos detallados, importaciones y conexiones</summary>
 
             <section className="panel est-panel">
               <h3>Qué está viendo la gente</h3>
@@ -419,7 +421,7 @@ export default function Estadisticas({ api, Antiguo }) {
                   <p>{f.youtube?.detalle || "Sin conectar."} <a href="/oauth/youtube/start">Conectar YouTube</a></p>
                 )}
               </article>
-              <article>
+              <article id="estadisticas-fuente-instagram">
                 <header><b>Instagram</b><small>a mano</small></header>
                 {redes.instagram ? (
                   <ul>
@@ -434,7 +436,7 @@ export default function Estadisticas({ api, Antiguo }) {
                   <input type="file" accept="image/*" hidden onChange={(ev) => { subirCaptura(ev.target.files?.[0]); ev.target.value = ""; }} />
                 </label>
               </article>
-              <article>
+              <article id="estadisticas-fuente-linkedin">
                 <header><b>LinkedIn</b><small>con el Excel</small></header>
                 {redes.linkedin ? (
                   <ul>
@@ -514,7 +516,7 @@ export default function Estadisticas({ api, Antiguo }) {
               <h3>Conexiones</h3>
               <div className="est-conexiones">
                 {conexiones.map((c) => (
-                  <div key={c.id} className={`est-conexion ${c.estado || ""}`}>
+                  <div id={"estadisticas-fuente-"+c.id} key={c.id} className={`est-conexion ${c.estado || ""}`}>
                     <b>{c.nombre}</b>
                     <span>{ESTADO_TEXTO[c.estado] || "—"}</span>
                     {c.detalle && <small>{c.detalle}</small>}

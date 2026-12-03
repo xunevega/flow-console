@@ -331,7 +331,10 @@ function jsonMutationFilesForRequest(req) {
   if (pathName.startsWith("/api/groups")) add(groupsFile);
   if (pathName.startsWith("/api/forums")) add(forumConfigFile);
   if (pathName.startsWith("/api/notices")) add(noticesFile);
-  if (pathName.startsWith("/api/calendar/tasks")) add(calendarTasksFile);
+  if (pathName.startsWith("/api/calendar/tasks")) {
+    add(calendarTasksFile);
+    add(publicationPostsFile);
+  }
   if (pathName.startsWith("/api/calendar/notes")) add(calendarNotesFile);
   if (pathName.startsWith("/api/calendar/signals") || pathName.startsWith("/api/internal/calendar/signals")) add(calendarSignalsFile);
   if (
@@ -2760,6 +2763,31 @@ async function writeCalendarTasks(tasks) {
   });
 }
 
+// Caller holds both JSON locks, also used by the publication scheduler. Match only
+// persisted IDs, never titles or text that might belong to another publication.
+async function removeCalendarTasks(tasks, removedTasks) {
+  const removedIds = new Set(removedTasks.map(task => task.id));
+  const posts = await readPublicationPosts();
+  const linked = post => removedTasks.some(task => task.publicationPostId === post.id
+    || post.calendarTaskId === task.id || task.id === `publication-scheduled-${post.id}`);
+  const pending = posts.filter(post => linked(post) && !post.publishedAt && !confirmedPublicationStatus(post.status));
+  if (pending.some(post => ["publishing", "robot_publishing", "robot_queued"].includes(post.status))) {
+    throw Object.assign(new Error("Una publicación vinculada se está enviando. Espera al resultado antes de borrar su tarea."), { status: 409 });
+  }
+  const cancelledIds = new Set(pending.filter(post => post.action === "schedule" || ["schedule", "scheduled"].includes(post.status)).map(post => post.id));
+  if (cancelledIds.size) {
+    const now = new Date().toISOString();
+    await writePublicationPosts(posts.map(post => cancelledIds.has(post.id)
+      ? { ...post, action: "draft", status: "draft", scheduledAt: null, updatedAt: now, scheduleCancelledAt: now }
+      : post));
+  }
+  // Cancel the outbound delivery first: even a disk failure removing the task
+  // must not leave an unreviewed delivery eligible for the scheduler.
+  const remaining = tasks.filter(task => !removedIds.has(task.id));
+  await writeCalendarTasks(remaining);
+  return { tasks: remaining, cancelledPublicationIds: [...cancelledIds] };
+}
+
 function cleanStatsMetric(value) {
   return Math.max(0, Math.round(Number(value) || 0));
 }
@@ -3358,11 +3386,12 @@ function blogCategoryFromPayload(payload) {
 }
 
 function aeternalBlogPayload(payload) {
+  const draft = cleanPublicationBlogDraft(payload?.options?.blogArticleDraft) || {};
   const plain = stripHtml(payload?.captionHtml) || String(payload?.caption || "").trim();
   const lines = plain.split(/\n+/).map((line) => line.trim()).filter(Boolean);
   const firstLine = lines[0] || "Nueva nota de taller";
   const firstSentence = firstLine.match(/^(.{35,}?[.!?])\s/)?.[1] || firstLine;
-  const title = trimAtWord(firstSentence.replace(/^#+\s*/, ""), 110) || "Nueva nota de taller";
+  const title = draft.title || trimAtWord(firstSentence.replace(/^#+\s*/, ""), 110) || "Nueva nota de taller";
   const excerptSource = lines.slice(1).join(" ") || plain;
   const excerpt = trimAtWord(excerptSource, 220) || trimAtWord(plain, 220);
   const lede = trimAtWord(lines.find((line) => line !== firstLine) || plain, 300);
@@ -3375,20 +3404,20 @@ function aeternalBlogPayload(payload) {
   const words = plain.split(/\s+/).filter(Boolean).length;
   const { category, cat_class } = blogCategoryFromPayload(payload);
   return {
-    slug: `${slugifyBlogTitle(title)}-${publicationFingerprint(payload).slice(0, 8)}`,
+    slug: draft.slug || `${slugifyBlogTitle(title)}-${publicationFingerprint(payload).slice(0, 8)}`,
     title,
-    category,
-    cat_class,
-    minutes: Math.max(1, Math.min(99, Math.ceil(words / 190))),
-    excerpt,
-    lede,
+    category: draft.category || category,
+    cat_class: draft.cat_class || cat_class,
+    minutes: draft.minutes || Math.max(1, Math.min(99, Math.ceil(words / 190))),
+    excerpt: draft.excerpt || excerpt,
+    lede: draft.lede || lede,
     body,
     image_url: imageUrl,
     media_url: mediaUrl,
     cta_note: "",
     cta_text: "",
     cta_href: "contacto.php",
-    published: 1,
+    published: draft.published ?? 1,
   };
 }
 
@@ -3558,6 +3587,21 @@ function cleanPublicationHtml(value) {
     .trim();
 }
 
+function cleanPublicationBlogDraft(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const field = (name, limit) => typeof value[name] === "string" ? stripHtml(value[name]).trim().slice(0, limit) : "";
+  return {
+    title: field("title", 200),
+    slug: field("slug", 160).replace(/[^a-z0-9-]/gi, ""),
+    excerpt: field("excerpt", 500),
+    lede: field("lede", 1000),
+    category: field("category", 80),
+    cat_class: typeof value.cat_class === "string" && /^cat-[a-z]+$/.test(value.cat_class) ? value.cat_class : "",
+    ...(Number.isFinite(Number(value.minutes)) && Number(value.minutes) > 0 ? { minutes: Math.max(1, Math.min(99, Math.round(Number(value.minutes)))) } : {}),
+    published: value.published === 0 || value.published === false ? 0 : 1,
+  };
+}
+
 function cleanPublicationPayload(value) {
   const action = ["draft", "review", "schedule", "publish"].includes(value?.action) ? value.action : "draft";
   const scheduledAt = ["review", "schedule"].includes(action) && value?.scheduledAt ? new Date(value.scheduledAt) : null;
@@ -3598,6 +3642,9 @@ function cleanPublicationPayload(value) {
     tag: String(value?.tag || "").trim().slice(0, 120),
     audience: ["public", "followers", "close"].includes(value?.audience) ? value.audience : "public",
     options: {
+      title: typeof value?.options?.title === "string" ? value.options.title.trim().slice(0, 100) : "",
+      draftScheduledAt: value?.options?.draftScheduledAt && !Number.isNaN(new Date(value.options.draftScheduledAt).getTime()) ? new Date(value.options.draftScheduledAt).toISOString() : null,
+      blogArticleDraft: cleanPublicationBlogDraft(value?.options?.blogArticleDraft),
       linkUrl: safeUrl(value?.options?.linkUrl),
       hideLikes: Boolean(value?.options?.hideLikes),
       noComments: Boolean(value?.options?.noComments),
@@ -3619,6 +3666,7 @@ function publicationFingerprint(value = {}) {
       imageUrl: String(value.imageUrl || "").trim(),
       videoUrl: String(value.videoUrl || "").trim(),
       linkUrl: safeUrl(value.options?.linkUrl),
+      ...(value.options?.title ? { title: String(value.options.title).trim().slice(0, 100) } : {}),
       targetId: String(value.targetId || value.target?.id || "instagram").trim().toLowerCase(),
       day: String(value.scheduledAt || value.publishedAt || value.createdAt || new Date().toISOString()).slice(0, 10),
     }))
@@ -4284,10 +4332,10 @@ async function searchConsoleMonthlyStats({ year, month }) {
   };
 }
 
-function youtubeTitleAndDescription(caption) {
+function youtubeTitleAndDescription(caption, explicitTitle = "") {
   const text = String(caption || "").trim();
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const rawTitle = lines[0] || "Flow Console";
+  const rawTitle = String(explicitTitle || "").trim() || lines[0] || "Flow Console";
   const title = rawTitle.length > 100 ? `${rawTitle.slice(0, 97).trimEnd()}...` : rawTitle;
   return {
     title,
@@ -4379,7 +4427,7 @@ async function publishToYouTube(payload) {
   if (!videoUrl) throw new Error("Sube o indica un vídeo para publicar en YouTube");
   const accessToken = await youtubeAccessToken();
   const media = await readPublicationVideo(videoUrl);
-  const { title, description } = youtubeTitleAndDescription(payload.caption);
+  const { title, description } = youtubeTitleAndDescription(payload.caption, payload.options?.title);
   const metadata = {
     snippet: {
       title,
@@ -4429,10 +4477,10 @@ async function publishToYouTube(payload) {
   };
 }
 
-function pinterestTitleAndDescription(caption) {
+function pinterestTitleAndDescription(caption, explicitTitle = "") {
   const text = String(caption || "").trim();
   const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-  const rawTitle = lines[0] || "Aeternal Flow";
+  const rawTitle = String(explicitTitle || "").trim() || lines[0] || "Aeternal Flow";
   const title = rawTitle.length > 100 ? `${rawTitle.slice(0, 97).trimEnd()}...` : rawTitle;
   return {
     title,
@@ -4446,7 +4494,7 @@ async function publishToPinterest(payload) {
   }
   const imageUrl = safeUrl(payload.imageUrl);
   if (!imageUrl) throw new Error("Pinterest necesita una URL pública de imagen");
-  const { title, description } = pinterestTitleAndDescription(payload.caption);
+  const { title, description } = pinterestTitleAndDescription(payload.caption, payload.options?.title);
   const body = {
     board_id: pinterestBoardId,
     title,
@@ -5732,6 +5780,7 @@ function noticeFromItem(execution, workflow, candidate, index, state) {
     subject,
     preview: body.replace(/\s+/g, " ").slice(0, 180),
     body,
+    ...(typeof noticeState.publicationDraft === "string" ? { publicationDraft: noticeState.publicationDraft, publicationDraftUpdatedAt: noticeState.publicationDraftUpdatedAt } : {}),
     status: noticeState.status || execution.status || "unknown",
     startedAt: execution.startedAt || null,
     stoppedAt: execution.stoppedAt || null,
@@ -6626,22 +6675,23 @@ app.post("/api/calendar/tasks/:id/prepare-instagram", requireAuth, async (req, r
 
 app.delete("/api/calendar/tasks", requireAuth, async (_, res) => {
   try {
-    await writeCalendarTasks([]);
-    res.json({ ok: true, tasks: [] });
+    const tasks = await readCalendarTasks();
+    const result = await removeCalendarTasks(tasks, tasks);
+    res.json({ ok: true, ...result });
   } catch (error) {
-    res.status(500).json({ error: `No se pudieron borrar las tareas: ${error.message}` });
+    res.status(error.status || 500).json({ error: `No se pudieron borrar las tareas: ${error.message}` });
   }
 });
 
 app.delete("/api/calendar/tasks/:id", requireAuth, async (req, res) => {
   try {
     const tasks = await readCalendarTasks();
-    const nextTasks = tasks.filter((task) => task.id !== req.params.id);
-    if (nextTasks.length === tasks.length) return res.status(404).json({ error: "Tarea no encontrada" });
-    await writeCalendarTasks(nextTasks);
-    res.json({ ok: true });
+    const removed = tasks.filter(task => task.id === req.params.id);
+    if (!removed.length) return res.status(404).json({ error: "Tarea no encontrada" });
+    const result = await removeCalendarTasks(tasks, removed);
+    res.json({ ok: true, ...result });
   } catch (error) {
-    res.status(500).json({ error: `No se pudo borrar la tarea: ${error.message}` });
+    res.status(error.status || 500).json({ error: `No se pudo borrar la tarea: ${error.message}` });
   }
 });
 
@@ -6651,12 +6701,11 @@ app.delete("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
     const task = tasks.find((item) => item.id === req.params.id);
     if (!task) return res.status(404).json({ error: "Tarea no encontrada" });
     const groupId = task.recurrence?.groupId || task.id;
-    const nextTasks = tasks.filter((item) => item.id !== task.id && item.recurrence?.groupId !== groupId);
-    const deleted = tasks.length - nextTasks.length;
-    await writeCalendarTasks(nextTasks);
-    res.json({ ok: true, deleted, tasks: nextTasks });
+    const removed = tasks.filter(item => item.id === task.id || item.recurrence?.groupId === groupId);
+    const result = await removeCalendarTasks(tasks, removed);
+    res.json({ ok: true, deleted: removed.length, ...result });
   } catch (error) {
-    res.status(500).json({ error: `No se pudo borrar la programación: ${error.message}` });
+    res.status(error.status || 500).json({ error: `No se pudo borrar la programación: ${error.message}` });
   }
 });
 
@@ -7278,6 +7327,13 @@ app.patch("/api/notices/:id", requireAuth, async (req, res) => {
     const id = String(req.params.id || "").slice(0, 160);
     const state = await readNoticesState();
     const current = state[id] || {};
+    if (Object.hasOwn(req.body || {}, "publicationDraft")) {
+      if (typeof req.body.publicationDraft !== "string" || req.body.publicationDraft.length > 50000) {
+        return res.status(400).json({ error: "El borrador debe ser texto de hasta 50.000 caracteres." });
+      }
+      current.publicationDraft = req.body.publicationDraft;
+      current.publicationDraftUpdatedAt = new Date().toISOString();
+    }
     for (const key of ["read", "archived", "trashed"]) {
       if (typeof req.body?.[key] === "boolean") current[key] = req.body[key];
     }
@@ -7868,7 +7924,7 @@ app.delete("/api/publications/posts/:id", requireAuth, async (req, res) => {
       const posts = await readPublicationPosts();
       const post = posts.find(item => item.id === req.params.id);
       if (!post) return res.status(404).json({ error: "Entrega no encontrada" });
-      if (["publishing", "robot_publishing"].includes(post.status)) return res.status(409).json({ error: "Está publicándose. Espera al resultado antes de eliminarla." });
+      if (["publishing", "robot_publishing", "robot_queued"].includes(post.status)) return res.status(409).json({ error: "Está enviándose. Espera al resultado antes de eliminarla." });
       const tasks = await readCalendarTasks();
       const linked = task => task.publicationPostId === post.id || task.id === post.calendarTaskId;
       await writePublicationPosts(posts.filter(item => item.id !== post.id));
@@ -8201,7 +8257,7 @@ async function handlePublicationSubmit(req, res) {
     const requestedTargetId = String(req.body?.targetId || req.body?.target?.id || "instagram");
     const target = targets.find((item) => item.id === requestedTargetId) || targets.find((item) => item.id === "instagram");
     payload = cleanPublicationPayload({ ...req.body, target });
-    if (!payload.caption && !(payload.action === "draft" && payload.imageUrl)) {
+    if (!payload.caption && !(payload.action === "draft" && (payload.imageUrl || payload.videoUrl))) {
       return res.status(400).json({ error: "El caption es obligatorio" });
     }
     if (["review", "schedule"].includes(payload.action) && !payload.scheduledAt) {

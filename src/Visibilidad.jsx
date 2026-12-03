@@ -1,5 +1,7 @@
 import EditorTexto from "./EditorTexto.jsx";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChanges.js";
+import "./workspace-usability.css";
 import Distribucion from "./Distribucion.jsx";
 
 // Pantalla de Visibilidad: Flow propone qué escribir, escribe el borrador, y al aprobarlo
@@ -7,10 +9,9 @@ import Distribucion from "./Distribucion.jsx";
 // El trabajo lo hace el servidor (visibilidad.mjs); aquí solo se enseña y se aprueba.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short" }) : "");
-const manana = () => new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
-// Redes que Flow puede programar en el calendario (las demás se copian y se publican a mano).
-const PROGRAMABLES = { linkedin: "LinkedIn" };
+// Canales que pueden abrir el publicador existente; el resto conserva la entrega manual.
+const PUBLICADORES = {linkedin:"linkedin",linkedin_article:"linkedin",linkedin_newsletter:"linkedin",instagram:"instagram",pinterest:"pinterest",blog:"blog",youtube:"youtube",youtube_long:"youtube",tiktok:"tiktok",reels:"instagram"};
 const DESTINOS = { linkedin:"https://www.linkedin.com/feed/", linkedin_article:"https://www.linkedin.com/", linkedin_newsletter:"https://www.linkedin.com/", substack:"https://substack.com/", substack_notes:"https://substack.com/notes", medium:"https://medium.com/new-story", reddit:"https://www.reddit.com/", pinterest:"https://www.pinterest.com/pin-builder/", instagram:"https://www.instagram.com/", youtube:"https://studio.youtube.com/", youtube_long:"https://studio.youtube.com/", tiktok:"https://www.tiktok.com/upload", reels:"https://www.instagram.com/" };
 const FORMATOS = { blog:[1200,628],linkedin:[1200,628],linkedin_article:[1200,628],linkedin_newsletter:[1200,628],substack:[1200,628],substack_notes:[1080,1080],medium:[1200,628],reddit:[1200,628],pinterest:[1000,1500],instagram:[1080,1350],youtube_long:[1920,1080],youtube:[1080,1920],tiktok:[1080,1920],reels:[1080,1920] };
 const VIDEO = new Set(["youtube","youtube_long","tiktok","reels"]);
@@ -30,17 +31,20 @@ function Estado({ ok, si, no }) {
   return <span className={`vis-estado ${ok ? "ok" : "mal"}`}>{ok ? si : no}</span>;
 }
 
-function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, imagen, recargar }) {
+function Version({ red, nombre, textoVersion, api, avisar, articulo, imagen, recargar, onOpenPublication }) {
   const [texto, setTexto] = useState(textoVersion);
+  const [savedText,setSavedText]=useState(textoVersion);
+  const previousVersion=useRef(textoVersion);
+  useUnsavedChanges(texto!==savedText,"la versión de "+nombre);
   const [media, setMedia] = useState(articulo.medios?.[red] || "");
   const savedMedia=articulo.medios?.[red]||"";
   useEffect(()=>setMedia(savedMedia),[savedMedia]);
   const [enlace, setEnlace] = useState(articulo.enlaces?.[red] || "");
   const [trabajando,setTrabajando] = useState(false);
-  useEffect(()=>setTexto(textoVersion),[textoVersion]);
+  useEffect(()=>{const previous=previousVersion.current;setTexto(current=>current===previous?textoVersion:current);previousVersion.current=textoVersion;setSavedText(textoVersion);},[textoVersion]);
   async function guardarVersion() {
     setTrabajando(true);
-    try { await api(`/visibilidad/borradores/${articulo.id}/versiones/${red}`,{method:"PATCH",body:JSON.stringify({texto})}); setHecho("Versión guardada"); }
+    try { await api(`/visibilidad/borradores/${articulo.id}/versiones/${red}`,{method:"PATCH",body:JSON.stringify({texto})}); setSavedText(texto); setHecho("Versión guardada"); }
     catch(e){avisar(e.message,true);} finally{setTrabajando(false);}
   }
   async function guardarMedia(dataUrl,type,name) {
@@ -63,8 +67,6 @@ function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, ima
     setTrabajando(true);
     try{await api(`/visibilidad/borradores/${articulo.id}/enlaces/${red}`,{method:"PUT",body:JSON.stringify({url:enlace})});setHecho("Publicación registrada por ti");}catch(e){avisar(e.message,true);}finally{setTrabajando(false);}
   }
-  const [dia, setDia] = useState(manana);
-  const [hora, setHora] = useState("10:00");
   const [hecho, setHecho] = useState("");
   const copiar = async () => {
     try {
@@ -74,16 +76,15 @@ function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, ima
       setHecho("No se pudo copiar");
     }
   };
-  const programar = async () => {
+  const abrirPublicador = async () => {
+    setTrabajando(true);
     try {
-      await api("/calendar/tasks", {
-        method: "POST",
-        body: JSON.stringify({ title: `${nombre}: ${titulo}`.slice(0, 180), notes: texto, dueDate: dia, time: hora, project: PROGRAMABLES[red] }),
-      });
-      setHecho(`Programado el ${dia} a las ${hora}`);
-    } catch (error) {
-      avisar(error.message, true);
-    }
+      if(texto!==savedText) await api(`/visibilidad/borradores/${articulo.id}/versiones/${red}`,{method:'PATCH',body:JSON.stringify({texto})});
+      setSavedText(texto);
+      await new Promise(resolve=>requestAnimationFrame(resolve));
+      const targetId=PUBLICADORES[red];
+      onOpenPublication({source:'publication',targetId,caption:texto,imageUrl:VIDEO.has(red)?'':media?'/media/publications/'+encodeURIComponent(media):imagen?'/media/publications/'+encodeURIComponent(imagen):'',videoUrl:VIDEO.has(red)&&media?'/media/publications/'+encodeURIComponent(media):'',linkedinMode:['linkedin_article','linkedin_newsletter'].includes(red)?'article':'post',linkUrl:articulo.url||'',updatedAt:Date.now()});
+    } catch(error){avisar(error.message,true);}finally{setTrabajando(false);}
   };
   return (
     <article className="vis-version">
@@ -93,7 +94,7 @@ function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, ima
           <button type="button" className="button ghost" onClick={copiar}>Copiar</button>
         </div>
       </header>
-      <textarea rows={8} value={texto} onChange={e=>setTexto(e.target.value)} />
+      <textarea rows={8} disabled={trabajando} value={texto} onChange={e=>setTexto(e.target.value)} />
       <div className="vis-acciones">
         <button type="button" className="button ghost" disabled={trabajando||!texto.trim()} onClick={guardarVersion}>Guardar versión</button>
         <button type="button" className="button danger" disabled={trabajando} onClick={async () => {
@@ -109,13 +110,7 @@ function Version({ red, nombre, textoVersion, titulo, api, avisar, articulo, ima
       {media && (VIDEO.has(red) ? <video controls src={"/media/publications/"+encodeURIComponent(media)} style={{maxWidth:"100%"}}/> : <img src={"/media/publications/"+encodeURIComponent(media)} alt="Versión visual" style={{maxWidth:220,maxHeight:220}}/>)}
       {media && <a href={"/media/publications/"+encodeURIComponent(media)} download>Descargar archivo</a>}
       {DESTINOS[red] && <div className="vis-acciones"><input type="url" placeholder="URL de la publicación real" value={enlace} onChange={e=>setEnlace(e.target.value)}/><button type="button" className="button ghost" disabled={trabajando||!enlace.trim()} onClick={confirmar}>Registrar publicada</button></div>}
-      {PROGRAMABLES[red] && (
-        <div className="vis-programar">
-          <input type="date" value={dia} onChange={(e) => setDia(e.target.value)} />
-          <input type="time" value={hora} onChange={(e) => setHora(e.target.value)} />
-          <button type="button" className="button ghost" onClick={programar}>Programar en el calendario</button>
-        </div>
-      )}
+      {PUBLICADORES[red] && onOpenPublication && <button type="button" className="button" disabled={trabajando||!texto.trim()} onClick={abrirPublicador}>Revisar y publicar en Publicación →</button>}
       {hecho && <small>{hecho}</small>}
     </article>
   );
@@ -127,13 +122,15 @@ function Recomendaciones({lista,redes}) {
   if(!lista?.length)return null;
   return <div className="vis-lista">{lista.map(r=><article key={r.canal}><b>{redes[r.canal]||r.canal} · {PRIORIDAD[r.prioridad]}</b><p>{r.motivo}</p><small>{[r.formato,r.momento].filter(Boolean).join(" · ")}</small></article>)}</div>;
 }
-function Borrador({ b, fichas, redes, api, recargar, avisar }) {
-  const [abierto, setAbierto] = useState(false);
-  const [titulo, setTitulo] = useState(b.titulo);
+function recoverArticle(b) { try { const draft=JSON.parse(localStorage.getItem('flow-article-draft:'+b.id)||'null');return b.estado!=='publicado'&&draft?.revision===b.actualizado?draft:null; } catch { return null; } }
+function Borrador({ b, fichas, redes, api, recargar, avisar, onOpenPublication }) {
+  const [recovered]=useState(()=>recoverArticle(b));
+  const [abierto, setAbierto] = useState(Boolean(recovered));
+  const [titulo, setTitulo] = useState(recovered?.titulo ?? b.titulo);
   const [redActiva, setRedActiva] = useState("");
-  const [descripcion, setDescripcion] = useState(b.descripcion);
-  const [cuerpo, setCuerpo] = useState(b.cuerpo);
-  const [imagen, setImagen] = useState(b.imagen || "");
+  const [descripcion, setDescripcion] = useState(recovered?.descripcion ?? b.descripcion);
+  const [cuerpo, setCuerpo] = useState(recovered?.cuerpo ?? b.cuerpo);
+  const [imagen, setImagen] = useState(recovered?.imagen ?? b.imagen ?? "");
   const [biblioteca, setBiblioteca] = useState([]);
   const [recomendaciones,setRecomendaciones]=useState(b.recomendaciones||[]);
   const [elegidos,setElegidos]=useState(b.recomendaciones?.length?sugeridos(b.recomendaciones):Object.keys(redes).filter(k=>!VIDEO.has(k)));
@@ -193,6 +190,8 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
   };
   const [ocupado, setOcupado] = useState("");
   const cambiado = titulo !== b.titulo || descripcion !== b.descripcion || cuerpo !== b.cuerpo || imagen !== (b.imagen || "");
+  useUnsavedChanges(cambiado,"el artículo «"+titulo+"»");
+  useEffect(()=>{try{if(cambiado)localStorage.setItem('flow-article-draft:'+b.id,JSON.stringify({revision:b.actualizado,titulo,descripcion,cuerpo,imagen}));else localStorage.removeItem('flow-article-draft:'+b.id);}catch{ /* El borrador local no sustituye al guardado en Flow. */ }},[cambiado,b.id,b.actualizado,titulo,descripcion,cuerpo,imagen]);
   const ficha = fichas.find((f) => f.id === b.producto);
 
   const guardar = async () => {
@@ -233,7 +232,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
 
   return (
     <article className={`vis-borrador ${b.estado}`}>
-      <header onClick={() => setAbierto(!abierto)}>
+      <header><button type="button" className="workspace-disclosure" aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>
         <div>
           <b>{b.titulo}</b>
           <small>
@@ -242,8 +241,8 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
             {b.busqueda ? ` · «${b.busqueda}»` : ""}
           </small>
         </div>
-        <span>{abierto ? "▾" : "▸"}</span>
-      </header>
+        <span aria-hidden="true">{abierto ? "▾" : "▸"}</span>
+      </button></header>
 
       {abierto && b.estado !== "publicado" && (
         <div className="vis-editor">
@@ -301,7 +300,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar }) {
               {Object.keys(b.versiones || {}).map(red => <option key={red} value={red}>{redes[red] || red}</option>)}
             </select>
           </label>
-          <div className="vis-versiones">{Object.entries(b.versiones || {}).map(([red,t]) => <div key={red} hidden={red !== (Object.hasOwn(b.versiones || {}, redActiva) ? redActiva : Object.keys(b.versiones || {})[0])}><Version red={red} nombre={redes[red]||red} textoVersion={t} titulo={b.titulo} api={api} avisar={avisar} articulo={b} imagen={imagen} recargar={recargar}/></div>)}</div>
+          <div className="vis-versiones">{Object.entries(b.versiones || {}).map(([red,t]) => <div key={red} hidden={red !== (Object.hasOwn(b.versiones || {}, redActiva) ? redActiva : Object.keys(b.versiones || {})[0])}><Version red={red} nombre={redes[red]||red} textoVersion={t} titulo={b.titulo} api={api} avisar={avisar} articulo={b} imagen={imagen} recargar={recargar} onOpenPublication={onOpenPublication}/></div>)}</div>
         </details>}
       </div>}
     </article>
@@ -313,6 +312,8 @@ function Fichas({ fichas, api, recargar, avisar }) {
   const [actualizando, setActualizando] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const editado = JSON.stringify(lista) !== JSON.stringify(fichas);
+  const previousFichas=useRef(fichas);
+  useUnsavedChanges(editado,"las fichas de proyectos");
   const actualizar = async () => {
     setActualizando(true);
     try {
@@ -322,12 +323,13 @@ function Fichas({ fichas, api, recargar, avisar }) {
     } catch (error) { avisar(error.message, true); }
     finally { setActualizando(false); }
   };
-  useEffect(() => setLista(fichas), [fichas]);
+  useEffect(() => {const previous=previousFichas.current;setLista(current=>JSON.stringify(current)===JSON.stringify(previous)?fichas:current);previousFichas.current=fichas;}, [fichas]);
   const cambiar = (i, campo, valor) => setLista(lista.map((f, j) => (j === i ? { ...f, [campo]: valor } : f)));
   const guardar = async () => {
     setGuardando(true);
     try {
-      await api("/visibilidad/fichas", { method: "PUT", body: JSON.stringify({ fichas: lista }) });
+      const saved=await api("/visibilidad/fichas", { method: "PUT", body: JSON.stringify({ fichas: lista }) });
+      setLista(saved.fichas);
       await recargar();
       avisar("Fichas guardadas.");
     } catch (error) {
@@ -367,7 +369,9 @@ function Fichas({ fichas, api, recargar, avisar }) {
 }
 
 export default function Visibilidad({ api, onOpenPublication, modo = "visibilidad" }) {
-  const [apartado, setApartado] = useState("");
+  const [apartado, setApartado] = useState(()=>{try{const saved=sessionStorage.getItem('flow-visibility-section:'+modo);return (modo==='editorial'?['plan','especiales']:['distribucion','oportunidades','articulos','proyectos']).includes(saved)?saved:'';}catch{return '';}});
+  const [articleQuery,setArticleQuery]=useState('');
+  function changeApartado(id){if(!confirmWorkspaceNavigation())return;setApartado(id);try{sessionStorage.setItem('flow-visibility-section:'+modo,id);}catch{ /* La navegación sigue disponible sin almacenamiento local. */ }}
   const [datos, setDatos] = useState(null);
   const [ocupado, setOcupado] = useState("");
   const [mensaje, setMensaje] = useState({ texto: "", error: false });
@@ -419,7 +423,7 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
       await api("/visibilidad/borradores", { method: "POST", body: JSON.stringify(idea) });
       await recargar();
       setTema("");
-      setApartado("articulos");
+      setApartado("articulos");try{sessionStorage.setItem("flow-visibility-section:"+modo,"articulos");}catch{ /* Sin almacenamiento local la pantalla sigue disponible. */ }
       avisar("Borrador listo: abre el artículo para revisarlo.");
     } catch (error) {
       avisar(error.message, true);
@@ -453,7 +457,7 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
           {modo === "editorial" ? "Prepara la próxima lectura del correo o un especial ocasional. La redacción, la maquetación y el envío están aquí, en Publicación." : "Elige dónde publicar tus artículos, adapta cada versión al sitio y conserva el enlace de cada entrega. Añade comunidades con sus normas; las conversaciones siguen en Avisos."}
         </p>
 
-        {mensaje.texto && <div className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
+        {mensaje.texto && <div role={mensaje.error ? "alert" : "status"} className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
         {!datos && !mensaje.error && <p className="est-vacio">Cargando…</p>}
 
         {datos && (
@@ -466,12 +470,12 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
                 ["oportunidades", "O", "Oportunidades editoriales", "Explora ideas y prepara un texto a partir de un tema.", "#448675"],
                 ["articulos", "A", "Artículos", "Revisa borradores, publica y adapta las versiones para cada destino.", "#426b9b"],
                 ["proyectos", "P", "Documentación de proyectos", "Actualiza características y búsquedas en foros desde Æternal Flow.", "#75658e"],
-              ].filter(([id]) => modo === "editorial" ? ["plan","especiales"].includes(id) : !["plan","especiales"].includes(id)).map(([id,icon,nombre,descripcion,color]) => <button type="button" key={id} onClick={() => setApartado(id)} aria-label={`Abrir ${nombre}`}>
+              ].filter(([id]) => modo === "editorial" ? ["plan","especiales"].includes(id) : !["plan","especiales"].includes(id)).map(([id,icon,nombre,descripcion,color]) => <button type="button" key={id} onClick={() => changeApartado(id)} aria-label={`Abrir ${nombre}`}>
                 <span className="vis-section-icon" style={{background:color}} aria-hidden="true">{icon}</span>
                 <strong>{nombre}</strong><span className="vis-section-description">{descripcion}</span><span className="vis-section-open">Abrir →</span>
               </button>)}
             </nav>
-            {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => setApartado("")}>{modo === "editorial" ? "← Planificación" : "← Apartados de Visibilidad"}</button></div>}
+            {apartado && <div className="vis-section-back"><button type="button" className="button" onClick={() => changeApartado("")}>{modo === "editorial" ? "← Planificación" : "← Apartados de Visibilidad"}</button></div>}
             {apartado === "distribucion" && <Distribucion api={api} onOpenPublication={onOpenPublication} />}
             <section className="panel est-panel" hidden={apartado !== "especiales"}>
               <div className="est-panel-cab"><h3>Especiales ocasionales</h3></div>
@@ -586,11 +590,11 @@ export default function Visibilidad({ api, onOpenPublication, modo = "visibilida
             </section>
 
             <section className="panel est-panel" hidden={apartado !== "articulos"}>
-              <div className="est-panel-cab"><h3>Artículos</h3></div>
+              <div className="est-panel-cab"><h3>Artículos</h3></div><label>Buscar artículo<input type="search" value={articleQuery} onChange={e=>setArticleQuery(e.target.value)} placeholder="Título o contenido…"/></label>
               {!datos.borradores.length && <p className="est-vacio">Aún no hay borradores.</p>}
               <div className="vis-borradores">
-                {datos.borradores.map((b) => (
-                  <Borrador key={`${b.id}-${b.actualizado}`} b={b} fichas={fichas} redes={datos.redes || {}} api={api} recargar={recargar} avisar={avisar} />
+                {datos.borradores.filter(b=>(b.titulo+' '+b.cuerpo).toLocaleLowerCase().includes(articleQuery.toLocaleLowerCase())).map((b) => (
+                  <Borrador key={b.id} b={b} fichas={fichas} redes={datos.redes || {}} api={api} recargar={recargar} avisar={avisar} onOpenPublication={onOpenPublication} />
                 ))}
               </div>
             </section>

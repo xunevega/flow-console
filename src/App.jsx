@@ -1,8 +1,11 @@
+import ContentLibrary from "./ContentLibrary.jsx";
+import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChanges.js";
+import "./workspace-ux.css";
 import PublicationImageEditor from "./PublicationImageEditor.jsx";
 import NotesWorkspace from "./NotesWorkspace.jsx";
 import CalendarTimeGrid from "./CalendarTimeGrid.jsx";
 import {clock as calendarClock,duration as calendarDuration} from "./calendar-layout.mjs";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
@@ -2096,6 +2099,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   const [copied, setCopied] = useState(false);
   const [publicationMode, setPublicationMode] = useState(false);
   const [publicationDraft, setPublicationDraft] = useState("");
+  const [publicationDraftOwner, setPublicationDraftOwner] = useState('');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -2180,27 +2184,45 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   const selected = visibleNotices.find((notice) =>
     notice.id === selectedId || (notice.groupedNoticeIds || []).includes(selectedId)
   ) || null;
-  const selectedDraftText = selected ? extractDraftText(selected.body) : "";
+  const selectedDraftText = selected ? (selected.publicationDraft ?? extractDraftText(selected.body)) : "";
+  const noticeDirty = Boolean(selected && publicationDraftOwner === selected.id && publicationDraft !== selectedDraftText);
+  const clearNoticePending = useUnsavedChanges(noticeDirty, 'la respuesta del aviso');
   const selectedMatchesRequestedNotice = Boolean(selected && (
     selected.id === selectedNoticeId || (selected.groupedNoticeIds || []).includes(selectedNoticeId)
   ));
 
   useEffect(() => {
+    let recovered;
+    try { recovered = selected?.id ? localStorage.getItem('flow-notice-edit:' + selected.id) : null; } catch { /* Server editing remains available. */ }
+    setPublicationDraft(recovered ?? selectedDraftText);
+    setPublicationDraftOwner(selected?.id || '');
+  }, [initialPublicationMode, selectedDraftText, selectedMatchesRequestedNotice, selected?.id]);
+  useEffect(() => {
     setPublicationMode(Boolean(initialPublicationMode && selectedMatchesRequestedNotice));
-    setPublicationDraft(selectedDraftText);
-  }, [initialPublicationMode, selectedDraftText, selectedMatchesRequestedNotice]);
+  }, [initialPublicationMode, selectedMatchesRequestedNotice, selected?.id]);
+  useEffect(() => {
+    if (!selected?.id || publicationDraftOwner !== selected.id) return;
+    try {
+      if (noticeDirty) localStorage.setItem('flow-notice-edit:' + selected.id, publicationDraft);
+      else localStorage.removeItem('flow-notice-edit:' + selected.id);
+    } catch { /* Show unsaved state if storage is unavailable. */ }
+  }, [selected?.id, publicationDraftOwner, publicationDraft, noticeDirty]);
 
   async function patchNoticeGroup(notice, patch) {
     const ids = notice?.groupedNoticeIds?.length ? notice.groupedNoticeIds : [notice?.id].filter(Boolean);
-    if (!ids.length) return;
-    setMessage("");
-    await Promise.all(ids.map((id) => api(`/notices/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    })));
-    setNotices((current) => current.map((notice) =>
-      ids.includes(notice.id) ? { ...notice, ...patch } : notice
-    ));
+    if (!ids.length || busy) return false;
+    setBusy('notice-save'); setMessage(''); setError('');
+    try {
+      await Promise.all(ids.map(id => api(`/notices/${encodeURIComponent(id)}`, {method:'PATCH',body:JSON.stringify(patch)})));
+      if (Object.hasOwn(patch, 'publicationDraft')) {
+        try { localStorage.removeItem('flow-notice-edit:' + notice.id); } catch { /* Optional local recovery. */ }
+        clearNoticePending();
+      }
+      setNotices(current => current.map(item => ids.includes(item.id) ? {...item,...patch} : item));
+      setMessage(Object.hasOwn(patch, 'publicationDraft') ? 'Texto final guardado en Flow.' : 'Aviso actualizado.');
+      return true;
+    } catch (error) { setError(error.message); return false; }
+    finally { setBusy(''); }
   }
 
   async function deleteNoticeGroup(notice) {
@@ -2215,6 +2237,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   }
 
   async function selectNotice(notice) {
+    if (notice.id !== selectedId && !confirmWorkspaceNavigation()) return;
     setSelectedId(notice.id);
     if (window.matchMedia("(max-width:760px)").matches) requestAnimationFrame(()=>readerRef.current?.scrollIntoView({block:"start"}));
     if (!notice.read) {
@@ -2269,14 +2292,14 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 
   async function copyBody() {
     if (!selected) return;
-    await navigator.clipboard.writeText(publicationMode ? publicationDraft : extractDraftText(selected.body));
+    try { await navigator.clipboard.writeText(publicationMode ? publicationDraft : selectedDraftText); }
+    catch { setError('No se pudo copiar. Selecciona el texto y cópialo manualmente.'); return; }
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
   }
 
   function openPublicationPrep() {
     if (!selected) return;
-    setPublicationDraft(extractDraftText(selected.body));
     setPublicationMode(true);
   }
 
@@ -2320,7 +2343,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
             ["archive", "Archivados"],
             ["trash", "Papelera"],
           ].map(([id, label]) => (
-            <button key={id} className={folder === id ? "active" : ""} onClick={() => setFolder(id)}>
+            <button key={id} className={folder === id ? "active" : ""} onClick={() => { if (confirmWorkspaceNavigation()) setFolder(id); }}>
               <span className={`folder-icon ${id}`}>{label.slice(0, 1)}</span>
               <strong>{label}</strong>
               <b>{folderCounts[id]}</b>
@@ -2329,9 +2352,9 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
         </nav>
         <div className="mailbox-heading">ORÍGENES</div>
         <nav className="mailbox-list" aria-label="Orígenes de avisos">
-          <button className={workflowId === "all" ? "active" : ""} onClick={() => setWorkflowId("all")}><span>Todos los avisos</span><b>{folderNotices.length}</b></button>
+          <button className={workflowId === "all" ? "active" : ""} onClick={() => { if (confirmWorkspaceNavigation()) setWorkflowId("all"); }}><span>Todos los avisos</span><b>{folderNotices.length}</b></button>
           {Object.entries(ETIQUETA).filter(([tipo]) => flowNotices.some((a) => a.tipo === tipo)).map(([tipo, label]) => (
-            <button key={tipo} className={workflowId === `flow:${tipo}` ? "active" : ""} onClick={() => setWorkflowId(`flow:${tipo}`)}>
+            <button key={tipo} className={workflowId === `flow:${tipo}` ? "active" : ""} onClick={() => { if (confirmWorkspaceNavigation()) setWorkflowId(`flow:${tipo}`); }}>
               <span>Flow · {label}</span><b>{folderNotices.filter((n) => n.workflowId === `flow:${tipo}`).length}</b>
             </button>
           ))}
@@ -2348,7 +2371,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
                   <button
                     key={workflow.id}
                     className={workflowId === workflow.id ? "active" : ""}
-                    onClick={() => setWorkflowId(workflow.id)}
+                    onClick={() => { if (confirmWorkspaceNavigation()) setWorkflowId(workflow.id); }}
                   >
                     <i style={{ background: GROUP_COLORS[index % GROUP_COLORS.length] }} />
                     <span title={workflow.name}>
@@ -2373,7 +2396,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
           <input
             type="search"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => { if (!noticeDirty || confirmWorkspaceNavigation()) setSearch(event.target.value); }}
             placeholder="Buscar"
             aria-label="Buscar avisos"
           />
@@ -2386,8 +2409,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
             finally { setReviewing(false); }
           }}>{reviewing ? "REVISANDO…" : "REVISAR FLOW"}</Button>
         </header>
-        {error && <div className="notice error">{error}</div>}
-        {message && <div className="notice success">{message}</div>}
+        {error && <div role="alert" className="notice error">{error}</div>}
+        {message && <div role="status" className="notice success">{message}</div>}
         <div className="message-list-scroll">
           <div className="message-list">
             {loading && <div className="mail-empty">Leyendo avisos...</div>}
@@ -2431,19 +2454,21 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
               <span className={`reader-status ${statusTone(selected.status)}`}>{executionStatusLabel(selected.status)}</span>
             </header>
             <div className="reader-actions">
-              <Button kind="danger" disabled={Boolean(busy)} onClick={() => deleteNoticeGroup(selected)}>{busy === "delete" ? "BORRANDO…" : "BORRAR"}</Button>
+
               <Button onClick={copyBody}>{copied ? "COPIADO" : publicationMode ? "COPIAR TEXTO" : "COPIAR BORRADOR"}</Button>
               {selected && !selected.trashed && !publicationMode && <Button kind="primary" className="publish-primary" onClick={openPublicationPrep}>PREPARAR PUBLICACIÓN</Button>}
               {selectedPrimaryUrl && selectedIsHnMonitor && <a className="button primary" href={selectedPrimaryUrl} target="_blank" rel="noreferrer">ABRIR HN</a>}
               {selected.canRun && <Button kind={selectedIsHnMonitor ? undefined : "primary"} onClick={runWorkflow} disabled={Boolean(busy)}>{workflowRunButtonLabel(selected, busy === "run")}</Button>}
               {selected.canRetry && <Button kind="warning" onClick={retry} disabled={Boolean(busy)}>{busy === "retry" ? "REINTENTANDO..." : "REINTENTAR"}</Button>}
               {selected.formUrl && <a className="button ghost" href={selected.formUrl} target="_blank" rel="noreferrer">ABRIR FORMULARIO</a>}
-              {!selected.trashed && publicationMode && <Button kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>PUBLICACIÓN HECHA</Button>}
-              {selected.status === "managed" && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}
+              {!selected.trashed && publicationMode && <Button kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false, publicationDraft })}>PUBLICACIÓN HECHA</Button>}
+              <details className="reader-secondary-actions"><summary>Más acciones</summary>
+              <Button kind="danger" disabled={Boolean(busy)} onClick={() => deleteNoticeGroup(selected)}>{busy === "delete" ? "BORRANDO…" : "BORRAR"}</Button>              {selected.status === "managed" && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}
               {!selected.archived && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { archived: true })}>ARCHIVAR</Button>}
               {selected.archived && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { archived: false })}>MOVER A ENTRADA</Button>}
               {!selected.trashed && <Button kind="danger" onClick={() => patchNoticeGroup(selected, { trashed: true })}>PAPELERA</Button>}
               {selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { trashed: false, archived: false })}>RESTAURAR</Button>}
+              </details>
             </div>
             {selected.canRun && <p className="reader-action-hint">{workflowRunHint(selected)}</p>}
             {selected.groupCount > 1 && (
@@ -2465,17 +2490,20 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
                     <strong>Pantalla de publicación</strong>
                     <span>Edita el borrador, copia el texto y abre el foro para publicarlo manualmente.</span>
                   </div>
-                  <Button type="button" onClick={() => setPublicationMode(false)}>VOLVER AL AVISO</Button>
+                  <Button type="button" onClick={() => { if (!noticeDirty || confirmWorkspaceNavigation()) setPublicationMode(false); }}>VOLVER AL AVISO</Button>
                 </header>
                 <textarea
                   value={publicationDraft}
+                  disabled={Boolean(busy)}
                   onChange={(event) => setPublicationDraft(event.target.value)}
                   aria-label="Borrador editable para publicar"
                 />
+                <p role="status">{busy === 'notice-save' ? 'Guardando…' : noticeDirty ? 'Cambios sin guardar · recuperación local' : 'Texto guardado'}</p>
                 <footer>
+                  <Button type="button" disabled={Boolean(busy)||!noticeDirty} onClick={() => patchNoticeGroup(selected, {publicationDraft})}>Guardar borrador</Button>
                   <Button type="button" onClick={copyBody}>{copied ? "COPIADO" : "COPIAR TEXTO"}</Button>
                   {selectedPublicationUrl && <a className="button primary publish-primary" href={selectedPublicationUrl} target="_blank" rel="noreferrer">{selectedPublicationLabel}</a>}
-                  <Button type="button" kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>PUBLICADO</Button>
+                  <Button type="button" kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false, publicationDraft })}>PUBLICADO</Button>
                 </footer>
               </section>
             ) : (
@@ -2512,6 +2540,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   const [expandedSignalIds, setExpandedSignalIds] = useState(() => new Set());
   const [selectedTaskId, setSelectedTaskId] = useState("");
   const [taskEditorMode, setTaskEditorMode] = useState("");
+  const [taskDirty, setTaskDirty] = useState(false);
+  useUnsavedChanges(Boolean(taskEditorMode) && taskDirty, 'la tarea del calendario');
   const [taskDraft, setTaskDraft] = useState(() => ({
     title: "",
     notes: "",
@@ -2823,6 +2853,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
         repeatUntil: recurrence.until || "",
         repeatWeekdays: recurrence.weekdays || [],
       });
+      setTaskDirty(false);
       setTaskEditorMode("edit");
       return;
     }
@@ -2859,6 +2890,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   }
 
   function resetTaskDraft(day = selectedDate) {
+    setTaskDirty(false);
     setSelectedTaskId("");
     setTaskDraft({
       title: "",
@@ -2881,10 +2913,23 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     setTaskEditorMode("new");
   }
 
+  function closeTaskEditor() {
+    if (savingTask) return false;
+    if (taskDirty && !window.confirm('Hay cambios sin guardar en esta tarea. ¿Descartarlos y cerrar?')) return false;
+    resetTaskDraft(); setTaskEditorMode("");
+    return true;
+  }
   function viewSelectedDayTasks() {
-    resetTaskDraft();
-    setTaskEditorMode("");
-    setScrollToDay(true);
+    if (closeTaskEditor()) setScrollToDay(true);
+  }
+  function taskModalKeys(event) {
+    if (event.key === 'Escape') { event.preventDefault(); closeTaskEditor(); }
+    if (event.key === 'Tab') {
+      const nodes = [...event.currentTarget.querySelectorAll('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href]')].filter(node => node.getClientRects().length);
+      const first = nodes[0], last = nodes.at(-1);
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+    }
   }
 
   async function saveTask(event) {
@@ -2896,11 +2941,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
       const payload = {
         ...taskDraft,
         project: genericTask ? "Tarea" : taskDraft.project,
-        title: genericTask
-          ? taskDraft.title.trim()
-          : editingTask
-            ? taskDraft.title
-            : `Publicar en ${taskDraft.project || defaultPublicationTarget || "Publicaciones"}`,
+        title: taskDraft.title.trim() || (genericTask ? 'Tarea' : `Publicar en ${taskDraft.project || defaultPublicationTarget || "Publicaciones"}`),
         notes: taskDraft.notes,
         repeatWeekdays: [],
       };
@@ -3005,16 +3046,17 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   async function deleteTaskById(taskId) {
     const task = tasks.find((item) => item.id === taskId);
     if (!task) return;
-    const previous = tasks;
-    setTasks((current) => current.filter((item) => item.id !== taskId));
-    setSelectedTaskId("");
+    const linked = task.publicationPostId || task.publicationId || task.id.startsWith('publication-scheduled-');
+    if (!window.confirm(linked ? `¿Cancelar la publicación programada «${task.title}» y quitarla del calendario? La pieza quedará como borrador en Publicación.` : `¿Borrar la tarea «${task.title}»? No podrás deshacerlo.`)) return;
     setError("");
     try {
-      await api(`/calendar/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+      const result = await api(`/calendar/tasks/${encodeURIComponent(taskId)}`, { method: "DELETE" });
+      setTasks(result.tasks || tasks.filter(item => item.id !== taskId));
+      setSelectedTaskId("");
+      setInfo(result.cancelledPublicationIds?.length ? 'Programación cancelada. La pieza está en Borradores y publicaciones.' : 'Tarea borrada.');
       resetTaskDraft();
       setTaskEditorMode("");
     } catch (deleteError) {
-      setTasks(previous);
       setError(deleteError.message);
     }
   }
@@ -3026,16 +3068,14 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     const series = tasks.filter((item) => item.id === task.id || item.recurrence?.groupId === groupId);
     const confirmed = window.confirm(`Vas a borrar toda esta programación: ${series.length} tareas. ¿Continuar?`);
     if (!confirmed) return;
-    const previous = tasks;
-    setTasks((current) => current.filter((item) => item.id !== task.id && item.recurrence?.groupId !== groupId));
-    setSelectedTaskId("");
     setError("");
     try {
-      await api(`/calendar/tasks/${encodeURIComponent(taskId)}/series`, { method: "DELETE" });
+      const result = await api(`/calendar/tasks/${encodeURIComponent(taskId)}/series`, { method: "DELETE" });
+      setTasks(result.tasks || tasks.filter(item => item.id !== task.id && item.recurrence?.groupId !== groupId));
+      setSelectedTaskId("");
       resetTaskDraft();
       setTaskEditorMode("");
     } catch (deleteError) {
-      setTasks(previous);
       setError(deleteError.message);
     }
   }
@@ -3311,19 +3351,15 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
       {taskEditorMode && (
         <div className="calendar-modal-backdrop" onMouseDown={(event) => {
           if (event.target === event.currentTarget) {
-            resetTaskDraft();
-            setTaskEditorMode("");
+            closeTaskEditor();
           }
         }}>
-          <section className="calendar-task-modal" role="dialog" aria-modal="true" aria-label={editingTask?"Editar tarea":"Crear tarea"} onKeyDown={e=>{if(e.key==="Escape"){resetTaskDraft();setTaskEditorMode("");}}}>
+          <section className="calendar-task-modal" role="dialog" aria-modal="true" aria-label={editingTask?"Editar tarea":"Crear tarea"} onKeyDown={taskModalKeys}>
             <header>
-              <button type="button" className="icon-button" aria-label="Mover">≡</button>
-              <button type="button" className="icon-button" onClick={() => {
-                resetTaskDraft();
-                setTaskEditorMode("");
-              }}>×</button>
+              <strong>{editingTask ? 'Editar tarea' : 'Crear tarea'}</strong>
+              <button type="button" className="icon-button" aria-label="Cerrar editor de tarea" onClick={closeTaskEditor}>×</button>
             </header>
-            <form onSubmit={saveTask}>
+            <form onSubmit={saveTask} onChange={() => setTaskDirty(true)}>
               <input
                 className="task-title-input"
                 autoFocus
@@ -3334,8 +3370,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 placeholder="Añade un título"
               />
               <div className="task-kind-tabs">
-                <button type="button" className={taskDraft.repeat === "none" ? "active" : ""} onClick={() => setTaskDraft((current) => ({ ...current, repeat: "none" }))}>Tarea puntual</button>
-                <button type="button" className={taskDraft.repeat !== "none" ? "active" : ""} onClick={() => setTaskDraft((current) => ({ ...current, repeat: current.repeat === "none" ? "weekly" : current.repeat }))}>Tarea repetitiva</button>
+                <button type="button" className={taskDraft.repeat === "none" ? "active" : ""} onClick={() => { setTaskDirty(true); setTaskDraft((current) => ({ ...current, repeat: "none" })); }}>Tarea puntual</button>
+                <button type="button" className={taskDraft.repeat !== "none" ? "active" : ""} onClick={() => { setTaskDirty(true); setTaskDraft((current) => ({ ...current, repeat: current.repeat === "none" ? "weekly" : current.repeat })); }}>Tarea repetitiva</button>
               </div>
               <div className="task-form-grid">
                 <label>
@@ -3377,7 +3413,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                   setTaskDraft((current) => ({
                     ...current,
                     project: value,
-                    title: value === GENERIC_TASK_PROJECT ? current.title : target ? `Publicar en ${target.name}` : current.title,
+                    title: current.title.trim() || (value !== GENERIC_TASK_PROJECT && target ? `Publicar en ${target.name}` : current.title),
                   }));
                 }}>
                   <option value={GENERIC_TASK_PROJECT}>Tarea</option>
@@ -3402,7 +3438,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 {editingTask?.recurrence?.groupId && <Button type="button" kind="danger" onClick={() => deleteTaskSeriesById(editingTask.id)}>Borrar serie</Button>}
                 <span />
                 <Button type="button" onClick={viewSelectedDayTasks}>Ver tareas</Button>
-                <Button type="button" onClick={() => { resetTaskDraft(); setTaskEditorMode(""); }}>Cancelar</Button>
+                <Button type="button" onClick={closeTaskEditor}>Cancelar</Button>
                 {editingTask?.recurrence?.groupId && <Button type="button" kind="primary" disabled={savingTask} onClick={saveTaskSeries}>{savingTask ? "Guardando..." : "Guardar serie"}</Button>}
                 <Button kind="primary" disabled={!taskDraft.title.trim() || savingTask}>{savingTask ? "Guardando..." : editingTask ? "Guardar" : "Crear"}</Button>
               </footer>
@@ -5302,12 +5338,16 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [composeRevision, setComposeRevision] = useState(0);
   const [imageEditorOpen,setImageEditorOpen]=useState(false);
   const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null);
-  const [caption, setCaption] = useState("");
+  const [publicationDirty, setPublicationDirty] = useState(false);
+  const [caption, setCaptionState] = useState("");
+  function setCaption(value) { setPublicationDirty(true); setCaptionState(value); }
   const [captionHtml, setCaptionHtml] = useState("");
   const [brainHashtags, setBrainHashtags] = useState([]);
   const [feedbackOriginal, setFeedbackOriginal] = useState("");
   const [feedbackNote, setFeedbackNote] = useState("");
-  const [imageUrl, setImageUrl] = useState("");
+  const [imageUrl, setImageUrlState] = useState("");
+  function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); }
+  const [publicationTitle, setPublicationTitle] = useState("");
   const [preparedInstagramUrl, setPreparedInstagramUrl] = useState("");
   const [publicationScheduledAt, setPublicationScheduledAt] = useState("");
   const [publicationLinkUrl, setPublicationLinkUrl] = useState("");
@@ -5372,9 +5412,27 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     [targets, selectedTargetId],
   );
 
+  const clearPublicationPending = useUnsavedChanges(publisherScreen === 'editor' && publicationDirty, 'la publicación');
+  const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
+  const latestPublicationSnapshot = useRef(recoveryJson);
+  useEffect(() => { latestPublicationSnapshot.current = recoveryJson; }, [recoveryJson]);
+  useEffect(() => {
+    if (!publicationDirty || (!caption.trim() && !imageUrl)) return;
+    const draft = { ...JSON.parse(recoveryJson), updatedAt: new Date().toISOString() };
+    writePublicationDraft(draft); setSavedDraft(draft);
+  }, [publicationDirty, caption, imageUrl, recoveryJson]);
+
+  const resumeIncomingPublication = useEffectEvent(post => { void resumePublication(post); });
   useEffect(() => {
     if (draftCaption?.source !== "publication") return;
     if(draftCaption.targetId==='newsletter'){setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
+    if (draftCaption.id && !draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status)) {
+      resumeIncomingPublication(draftCaption);
+      onCaptionConsumed?.();
+      return;
+    }
+    setEditingPostId(!draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status) ? (draftCaption.id || draftCaption.postId || '') : '');
+    setPublicationTitle(draftCaption.options?.title || draftCaption.publicationTitle || '');
     setCaption(String(draftCaption.caption || draftCaption.text || ""));
     setFeedbackOriginal(String(draftCaption.caption || draftCaption.text || "")); setBrainHashtags([]); setFeedbackNote("");
     setCaptionHtml(String(draftCaption.captionHtml || ""));
@@ -5383,8 +5441,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setPublicationLinkUrl(draftCaption.linkUrl || draftCaption.options?.linkUrl || "");
     setMediaSource(null);
     setMediaAspect("original");
-    setPublicationScheduledAt(toDatetimeLocalValue(draftCaption.scheduledAt || draftCaption.publicationScheduledAt || ""));
-    if (draftCaption.blogArticleDraft) setBlogArticleDraft(current => ({ ...current, ...draftCaption.blogArticleDraft }));
+    setPublicationScheduledAt(toDatetimeLocalValue(draftCaption.scheduledAt || draftCaption.options?.draftScheduledAt || draftCaption.publicationScheduledAt || ""));
+    setBlogArticleDraft({slug:'',title:'',category:'Datos',cat_class:'cat-teal',excerpt:'',lede:'',minutes:5,published:1,...(draftCaption.options?.blogArticleDraft || draftCaption.blogArticleDraft || {})});
+    setMediaAspect(draftCaption.options?.mediaAspect || 'original');
+    setMediaFit(draftCaption.options?.mediaFit || 'contain');
+    setMediaPosition(draftCaption.options?.mediaPosition || {x:0,y:0});
     setLinkedinMode(draftCaption.linkedinMode || draftCaption.options?.linkedinMode || "post");
     setTiktokMode(draftCaption.tiktokMode || draftCaption.options?.tiktokMode || "draft");
     setSelectedTargetId(draftCaption.targetId || draftCaption.target?.id || "instagram");
@@ -5444,7 +5505,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         setTargets(nextTargets);
         setChannelStatus(channelResult);
       })
-      .catch(() => {});
+      .catch(error => setError(`No se pudo cargar la biblioteca: ${error.message}`));
   }, []);
 
   const loadBlogArticles = useCallback(async () => {
@@ -5746,6 +5807,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
     const busyKey = options.busyKey || action;
     const mediaUrl = imageUrl;
+    const submittedSnapshot = latestPublicationSnapshot.current;
     const scheduledAt = action === "schedule" ? fromDatetimeLocalValue(publicationScheduledAt) : null;
     if (action === "schedule" && !scheduledAt) {
       setError("Elige fecha y hora para programar.");
@@ -5777,6 +5839,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           force: Boolean(options.force),
           options: {
             linkUrl: publicationLinkUrl,
+            title: publicationTitle,
+            draftScheduledAt: action === 'draft' ? fromDatetimeLocalValue(publicationScheduledAt) : null,
+            blogArticleDraft: selectedTarget.id === 'blog' ? blogArticleDraft : undefined,
             hideLikes: false,
             noComments: false,
             shareThreads: false,
@@ -5791,8 +5856,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 	      if(historyRef.current)historyRef.current.open=true;
           const confirmed = action === "publish" && (result.post.publishedAt || isConfirmedPublicationStatus(result.post.status));
           setEditingPostId(confirmed ? "" : result.post.id);
-          setPosts((current) => [result.post, ...current.filter((post) => post.id !== result.post.id)].slice(0, 50));
-          if (confirmed) {
+          setPosts((current) => [result.post, ...current.filter((post) => post.id !== result.post.id)]);
+          const editedWhileSaving = latestPublicationSnapshot.current !== submittedSnapshot;
+          if (!editedWhileSaving) {
+            setPublicationDirty(false); clearPublicationPending();
+            deletePublicationDraft(); setSavedDraft(null);
+          }
+          if (confirmed && !editedWhileSaving) {
             discardPublishedWorkspaceDraft(result.post);
             reset();
           }
@@ -5801,7 +5871,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 	      const learnedSignals = learned ? publicationLearningSignals(result.post) : [];
 	      const n8nBrain = result.result?.editorial_brain || result.post?.result?.editorial_brain;
 	      setMessage([
-	        action === "draft" ? "Cambios guardados en Flow. La entrega sigue sin publicar." : publicationResultMessage(action, result.post, selectedTarget.name),
+	        editedWhileSaving ? 'Se guardó la versión enviada. Los cambios que hiciste mientras tanto siguen pendientes en el editor.' : action === "draft" ? "Cambios guardados en Flow. La entrega sigue sin publicar." : publicationResultMessage(action, result.post, selectedTarget.name),
 	        learned
             ? (learnedSignals.length ? `Aprendido: ${learnedSignals.join(" ")}` : "Aprendido.")
             : "",
@@ -5880,10 +5950,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       setFeedbackOriginal(String(draft.caption || "")); setBrainHashtags([]); setFeedbackNote("");
       setCaption(String(draft.caption || "")); setCaptionHtml(String(draft.captionHtml || ""));
       setImageUrl(String(draft.videoUrl || draft.imageUrl || draft.media?.url || "")); setMediaSource(null); setImageEditorOpen(false);
-      setPublicationScheduledAt(draft.scheduledAt ? toDatetimeLocalValue(draft.scheduledAt) : "");
+      setPublicationScheduledAt(toDatetimeLocalValue(draft.scheduledAt || draft.options?.draftScheduledAt || ''));
       setPublicationLinkUrl(draft.options?.linkUrl || ""); setLinkedinMode(draft.options?.linkedinMode || "post"); setTiktokMode(draft.options?.tiktokMode || "draft");
       setMediaAspect(draft.options?.mediaAspect || "original"); setMediaFit(draft.options?.mediaFit || "contain"); setMediaPosition(draft.options?.mediaPosition || {x:0,y:0});
-      setBlogArticleDraft({slug:"",title:"",category:"Datos",cat_class:"cat-teal",excerpt:"",lede:"",minutes:5,published:1});
+      setPublicationTitle(draft.options?.title || '');
+      setBlogArticleDraft({slug:"",title:"",category:"Datos",cat_class:"cat-teal",excerpt:"",lede:"",minutes:5,published:1,...(draft.options?.blogArticleDraft || {})});
+      setPublicationDirty(false); clearPublicationPending();
       setPosts(current => current.map(item => item.id === draft.id ? draft : item));
       setComposeStep("content"); setPublisherScreen("editor");
       setMessage(result.wasScheduled ? "Entrega recuperada. La programación está pausada mientras editas; podrás volver a programarla o publicarla." : "Entrega recuperada. Edita el texto y la imagen, y después guarda o publica esta misma entrada.");
@@ -5941,33 +6013,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
-  function currentPublicationDraftPayload() {
-    return {
-      postId: editingPostId,
-      targetId: selectedTarget.id,
-      targetName: selectedTarget.name,
-      caption,
-      captionHtml,
-      imageUrl,
-      publicationScheduledAt,
-      publicationLinkUrl,
-      linkedinMode,
-      tiktokMode,
-      mediaAspect,
-      mediaFit,
-      mediaPosition,
-      blogArticleDraft,
-      updatedAt: new Date().toISOString(),
-    };
-  }
-
   async function saveWorkspaceDraft() {
-    if (editingPostId) { await submit("draft"); return; }
-    const draft = currentPublicationDraftPayload();
-    writePublicationDraft(draft);
-    setSavedDraft(draft);
-    setMessage("Borrador guardado. No se publica ni entra en historial.");
-    setError("");
+    await submit('draft');
   }
 
   function recoverWorkspaceDraft() {
@@ -5979,6 +6026,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setFeedbackOriginal(String(draft.caption || "")); setBrainHashtags([]); setFeedbackNote("");
     setCaptionHtml(String(draft.captionHtml || ""));
     setImageUrl(String(draft.imageUrl || ""));
+    setPublicationTitle(draft.publicationTitle || '');
     setPublicationLinkUrl(draft.publicationLinkUrl || "");
     setPublicationScheduledAt(String(draft.publicationScheduledAt || ""));
     setLinkedinMode(draft.linkedinMode || "post");
@@ -6001,6 +6049,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
+    deletePublicationDraft(); setSavedDraft(null); clearPublicationPending();
+    setPublicationTitle(''); setPreparedInstagramUrl('');
     setComposeRevision(current => current + 1);
     setComposeStep("content"); setImageEditorOpen(false);
     setFeedbackOriginal(""); setBrainHashtags([]); setFeedbackNote("");
@@ -6011,7 +6061,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setBlogArticleDraft({ slug: "", title: "", category: "Datos", cat_class: "cat-teal", excerpt: "", lede: "", minutes: 5, published: 1 });
     if (generatorDetailsRef.current) generatorDetailsRef.current.open = false;
     if (libraryRef.current) libraryRef.current.open = false;
-    setMessage(""); setError("");
+    setMessage(""); setError(""); setPublicationDirty(false);
     requestAnimationFrame(() => flowStepsRef.current?.scrollIntoView({ block: "start" }));
   }
 
@@ -6031,7 +6081,22 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setMessage("");
   }
 
+  async function useLibraryPublication(item) {
+    const post = item.raw;
+    if (['publishing','robot_publishing','robot_queued'].includes(post.status)) { setError('Esta publicación se está enviando. Espera al resultado antes de abrirla.'); return; }
+    if (!post.publishedAt && !isConfirmedPublicationStatus(post.status)) { await resumePublication(post); return; }
+    if (publicationDirty && !window.confirm('¿Usar este contenido como una publicación nueva? Sustituye el borrador abierto.')) return;
+    reset(); setSelectedTargetId(post.target?.id || post.targetId || 'instagram');
+    setCaption(String(post.caption || '')); setCaptionHtml(String(post.captionHtml || ''));
+    setImageUrl(String(post.videoUrl || post.imageUrl || '')); setPublicationTitle(post.options?.title || '');
+    setPublicationLinkUrl(post.publicUrl || post.finalUrl || post.options?.linkUrl || '');
+    setLinkedinMode(post.options?.linkedinMode || 'post'); setTiktokMode(post.options?.tiktokMode || 'draft');
+    setBlogArticleDraft(current => ({...current,...(post.options?.blogArticleDraft || {}),slug:''}));
+    setPublisherScreen('editor'); setMessage('Contenido cargado como pieza nueva. La publicación original se conserva.');
+  }
+
   const isVideoTarget = ["youtube", "tiktok"].includes(selectedTarget.id);
+  const supportsRichCaption = selectedTarget.id === 'blog' || (selectedTarget.id === 'linkedin' && linkedinMode === 'article');
   const selectedChannel = (channelStatus?.channels || []).find((channel) => channel.id === selectedTarget.id);
   const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && ["pinterest", "instagram"].includes(selectedTarget.id);
   const preflightBlocked = preflight?.level==='block'||preflight?.checks?.some((check) => check.level === "block");
@@ -6066,12 +6131,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     <div className="linkedin-article-adapter publication-draft-panel">
       <header>
         <strong>Borrador actual</strong>
-        <span>{editingPostId ? "Editando entrega guardada" : savedDraft ? "Guardado" : "Sin guardar"}</span>
+        <span>{savedDraft ? 'Recuperación local disponible' : 'Sin recuperación local'}</span>
       </header>
       <p>
         {savedDraft
           ? `${savedDraft.targetName || "Publicaciones"} · ${savedDraft.updatedAt ? new Date(savedDraft.updatedAt).toLocaleString("es-ES") : "sin fecha"}`
-          : "Guarda lo que estás escribiendo para volver después sin publicarlo ni meterlo en historial."}
+          : "Los cambios sin guardar se recuperan en este navegador. Guardar borrador crea una pieza en Flow, visible en la biblioteca."}
       </p>
       {savedDraft?.caption ? <p className="draft-snippet">{savedDraft.caption}</p> : null}
       <div className="history-row-actions">
@@ -6083,7 +6148,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   );
 
   return (
-    <main className="instagram-workspace">
+    <main className="instagram-workspace" onChangeCapture={() => { if (publisherScreen === "editor") setPublicationDirty(true); }} onInputCapture={() => { if (publisherScreen === "editor") setPublicationDirty(true); }}>
       <section className="instagram-shell">
         <header className="instagram-header">
           <div>
@@ -6144,6 +6209,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 </Button>
               </form>
             )}
+            <div className="publication-workspace-entry"><div><h3>Borradores y publicaciones</h3><p>Busca lo que ya tienes, retoma un borrador o reutiliza contenido publicado.</p></div><button type="button" className="button primary" onClick={() => setPublisherScreen('library')}>Abrir biblioteca</button></div>
             <div className="publication-hub-grid">
               <button type="button" onClick={() => setPublisherScreen("newsletter")}>
                 <i className="publication-platform-icon" style={{ background: "#a88135" }}>N</i>
@@ -6163,19 +6229,24 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   <strong>{target.name}</strong>
                   <span>
                     {target.id === "youtube"
-                      ? "Publicación directa por YouTube API."
+                      ? "Prepara un vídeo y publícalo en tu canal."
                       : target.id === "instagram"
-                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.level==='attention'?"Revisa la conexión con el publicador de n8n.":"Publica y programa por n8n con tu sesión de Instagram.")
+                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.level==='attention'?"El publicador necesita atención.":"Prepara una imagen, revisa el resultado y publica con tu sesión.")
                         : target.id === "tiktok"
                           ? "Prepara el vídeo para revisarlo en TikTok."
                         : target.id === "pinterest"
-                          ? "Publicación directa por Pinterest API."
-                      : target.webhookPath ? "Destino preparado para entregar publicaciones." : "Configura la entrega para activar publicaciones."}
+                          ? "Prepara una imagen, un título y su descripción."
+                      : target.webhookPath ? "Prepara el contenido y revisa cómo quedará antes de publicar." : "Configura la entrega para activar publicaciones."}
                   </span>
                   <b>{(channelStatus?.channels || []).find((channel) => channel.id === target.id)?.level === "pending" ? "PENDIENTE" : target.webhookPath ? "ABRIR" : "CONFIGURAR"}</b>
                 </button>
               ))}
             </div>
+          </section>
+        ) : publisherScreen === "library" ? (
+          <section className="panel publication-library-screen"><button type="button" className="button" onClick={() => setPublisherScreen('hub')}>← Destinos de publicación</button>
+            {message && <p role="status" className="notice success">{message}</p>}{error && <p role="alert" className="notice error">{error}</p>}
+            <ContentLibrary posts={posts} busy={Boolean(busy)} onUse={useLibraryPublication} onUseLabel="Abrir en el editor" renderActions={item => <div className="history-row-actions"><button type="button" disabled={Boolean(busy)} onClick={() => removePublication(item.raw)}>Eliminar de Flow</button>{isPublicationAwaitingConfirmation(item.raw.status) && <button type="button" disabled={Boolean(busy)} onClick={() => confirmPublication(item.raw.id)}>Confirmar publicación manual</button>}</div>} />
           </section>
         ) : publisherScreen === "newsletter" ? (
           <section className="stats-shell est">
@@ -6421,7 +6492,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </div>
                 )}
                 {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
-                {selectedTarget.id === "instagram" ? <div className="caption-editor"><p>Instagram admite texto, saltos de línea, emojis y hashtags. Los colores, tamaños y estilos del texto no se publican.</p><textarea className="instagram-caption publication-text-document" value={caption} maxLength={2200} rows={7} placeholder="Escribe el pie de foto para Instagram…" onChange={event => { setCaption(event.target.value); setCaptionHtml(""); }} /></div> : (
+                {['pinterest','youtube'].includes(selectedTarget.id) && <label className="publication-title-field">{selectedTarget.id === 'pinterest' ? 'Título del pin' : 'Título del vídeo'}<input value={publicationTitle} maxLength={100} onChange={event => setPublicationTitle(event.target.value)} placeholder="Título que aparecerá en el destino" /></label>}
+                {!supportsRichCaption ? <div className="caption-editor"><p>{selectedTarget.name} recibe texto, saltos de línea, emojis y hashtags. Los colores y tamaños no se envían.</p><textarea aria-label={['pinterest','youtube'].includes(selectedTarget.id) ? 'Descripción de la publicación' : 'Texto de la publicación'} className="instagram-caption publication-text-document" value={caption} maxLength={selectedTarget.id === 'instagram' ? 2200 : undefined} rows={7} placeholder={`Escribe el texto para ${selectedTarget.name}…`} onChange={event => { setCaption(event.target.value); setCaptionHtml(""); }} /></div> : (
                 <FormattedTextarea
                   className="instagram-caption publication-text-document"
                   compact
@@ -6452,7 +6524,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
-                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}{selectedTarget.id === "instagram" ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}<button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}{publicationTitle && ['pinterest','youtube'].includes(selectedTarget.id) && <h4>{publicationTitle}</h4>}{!supportsRichCaption ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}<button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
                 {preflight?.checks?.length ? (
@@ -6506,7 +6578,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     <div><span className="section-mark" />Historial reciente</div>
                     <span>Eliminar una entrega cancela su programación</span>
                   </div>
-                  {posts.length ? posts.filter(post=>(post.target?.id||post.targetId)===selectedTarget.id).slice(0, 12).map((post) => (
+                  <button type="button" className="button" onClick={() => setPublisherScreen('library')}>Ver todas y buscar en la biblioteca</button>
+                  {posts.some(post => (post.target?.id||post.targetId) === selectedTarget.id) ? posts.filter(post=>(post.target?.id||post.targetId)===selectedTarget.id).slice(0, 12).map((post) => (
                     <article key={post.id}>
                       <header>
                         <div>
@@ -6547,7 +6620,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
               </section>
             </div>
-            <footer className="publication-flow-navigation"><button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={reset}>Nueva publicación</button><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
+            <footer className="publication-flow-navigation"><span className="publication-save-status" role="status">{busy === 'draft' ? 'Guardando en Flow…' : publicationDirty ? 'Cambios sin guardar · recuperación local' : editingPostId ? 'Guardado en Flow' : 'Nueva publicación'}</span><button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={() => { if (!publicationDirty || window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?')) reset(); }}>Nueva publicación</button><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
           </div>
         )}
       </section>
@@ -7661,19 +7734,23 @@ export default function App() {
   }, [loadWorkflows]);
 
   async function logout() {
+    if (!confirmWorkspaceNavigation()) return;
     await api("/logout", { method: "POST", body: "{}" });
     setSession((current) => ({ ...current, authenticated: false }));
   }
 
   const navigate = useCallback((nextView) => {
+    if (!confirmWorkspaceNavigation()) return false;
     setView((current) => {
       if (current === nextView) return current;
       setViewHistory((history) => [...history, current].slice(-12));
       return nextView;
     });
+    return true;
   }, []);
 
   const goBack = useCallback(() => {
+    if (!confirmWorkspaceNavigation()) return;
     setViewHistory((history) => {
       const previous = history.at(-1) || "calendar";
       setView(previous);
@@ -7718,16 +7795,17 @@ export default function App() {
   }
 
   const openPublication = useCallback((post = null) => {
+    if (!navigate('instagram')) return;
     if (post) {
       setInstagramDraft({ ...post, source: "publication", updatedAt: Date.now() });
       const sourceDate = post.scheduledAt || post.publishedAt || post.createdAt || "";
       if (sourceDate) setCalendarFocusDateKey(dateKey(new Date(sourceDate)));
     }
     setPublicationForumContext({ workflowId: "", noticeId: "", publicationMode: false });
-    navigate("instagram");
   }, [navigate]);
 
   const openPublicationTarget = useCallback(async (targetId, task = null) => {
+    if (!navigate('instagram')) return;
     if (task?.dueDate) setCalendarFocusDateKey(task.dueDate);
     setPublicationForumContext({ workflowId: "", noticeId: "", publicationMode: false });
     let draft = {
@@ -7749,7 +7827,6 @@ export default function App() {
       }
     }
     setInstagramDraft(draft);
-    navigate("instagram");
   }, [navigate]);
 
   const consumeInstagramCaption = useCallback(() => {
@@ -7757,9 +7834,9 @@ export default function App() {
   }, []);
 
   const openWorkflow = useCallback((workflowId, context = null) => {
+    if (!navigate('management')) return;
     setSelectedId(workflowId);
     setManagementContext(context?.signalId ? context : null);
-    navigate("management");
   }, [navigate]);
 
   const closeManagementFromCalendar = useCallback(async (status) => {
@@ -7776,21 +7853,21 @@ export default function App() {
   }, [managementContext, navigate]);
 
 	  const openInbox = useCallback((noticeId = "", options = {}) => {
+        if (!navigate('inbox')) return;
 	    setInboxSelectedNoticeId(String(noticeId || ""));
 	    setInboxSelectedWorkflowId("");
 	    setInboxPublicationMode(Boolean(options.publicationMode));
-	    navigate("inbox");
 	    setInboxRefresh((current) => current + 1);
 	  }, [navigate]);
 
   const openForumNotice = useCallback((workflowId = "", noticeId = "", options = {}) => {
+    if (!navigate('instagram')) return;
     setPublicationForumContext({
       workflowId: String(workflowId || ""),
       noticeId: String(noticeId || ""),
       publicationMode: Boolean(options.publicationMode),
     });
     setInstagramDraft(null);
-    navigate("instagram");
   }, [navigate]);
 
   if (session.loading) return <div className="boot">INICIANDO FLOW CONSOLE...</div>;
@@ -7879,7 +7956,7 @@ export default function App() {
         </nav>
         <div className="top-actions">
           <Button onClick={goBack}>ATRÁS</Button>
-          <Button onClick={syncCurrentView}>↺ SYNC</Button>
+          {["calendar", "inbox"].includes(view) && <Button onClick={() => { if (confirmWorkspaceNavigation()) syncCurrentView(); }}>Actualizar</Button>}
           <Button onClick={logout}>SALIR</Button>
         </div>
       </header>
@@ -7947,7 +8024,7 @@ export default function App() {
       ) : view === "mivoz" ? (
         <MiVoz api={api} />
       ) : view === "visibilidad" ? (
-        <Visibilidad api={api} onOpenPublication={draft => { setInstagramDraft(draft); navigate("instagram"); }} />
+        <Visibilidad api={api} onOpenPublication={draft => { if (navigate('instagram')) setInstagramDraft(draft); }} />
       ) : view === "stats" ? (
         <Estadisticas api={api} Antiguo={StatsDashboard} />
       ) : (

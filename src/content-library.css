@@ -1,0 +1,50 @@
+/* Biblioteca de contenido. Usa los tokens de la plantilla común. */
+.app-shell .flow-content-library { color:var(--c-ink); margin-block:16px; }
+.app-shell .flow-library-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:16px; margin-bottom:16px; }
+.app-shell .flow-library-heading h4 { margin:0 0 6px; font-size:18px; }
+.app-shell .flow-library-heading p,.app-shell .flow-library-note,.app-shell .flow-library-date { color:var(--c-ink-3); font-size:13px; margin:4px 0 12px; }
+.app-shell .flow-library-filters { display:grid; grid-template-columns:minmax(190px,2fr) repeat(3,minmax(130px,1fr)); gap:12px; }
+.app-shell .flow-library-filters label { display:grid; gap:6px; font-size:13px; font-weight:600; }
+.app-shell .flow-library-filters input,.app-shell .flow-library-filters select { width:100%; min-width:0; margin:0; }
+.app-shell .flow-library-count { display:flex; align-items:center; gap:12px; color:var(--c-ink-3); font-size:13px; margin-block:12px; }
+.app-shell .flow-library-count button { min-height:32px; padding:4px 10px; font-size:12px; }
+.app-shell .flow-library-layout { display:grid; grid-template-columns:minmax(260px,1fr) minmax(270px,1fr); gap:16px; align-items:start; }
+.app-shell .flow-library-results > ul { display:grid; gap:8px; padding:0; margin:0; list-style:none; }
+.app-shell button.flow-library-item { display:flex; align-items:center; gap:12px; width:100%; padding:12px; min-height:92px; border:1px solid var(--c-line); border-radius:8px; background:var(--c-surface); color:var(--c-ink); text-align:left; box-shadow:none; white-space:normal; }
+.app-shell button.flow-library-item[aria-pressed=true] { border-color:var(--c-accent); background:var(--c-accent-soft); }
+.app-shell button.flow-library-item:hover { border-color:var(--c-accent); }
+.app-shell .flow-library-item img { width:64px; height:64px; flex:none; object-fit:contain; border:1px solid var(--c-line); background:white; border-radius:5px; }
+.app-shell .flow-library-file-icon { display:grid; place-items:center; width:64px; height:64px; flex:none; border-radius:5px; color:var(--c-ink-3); background:var(--c-surface-2); }
+.app-shell .flow-library-item-content { min-width:0; display:grid; gap:5px; }
+.app-shell .flow-library-item-content strong { font-size:14px; font-weight:600; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+.app-shell .flow-library-item-content time,.app-shell .flow-library-item-content small { font-size:12px; color:var(--c-ink-3); }
+.app-shell .flow-library-item-meta { display:flex; align-items:center; flex-wrap:wrap; gap:8px; color:var(--c-ink-2); font-size:12px; font-weight:500; }
+.app-shell .flow-content-status { display:inline-block; border-radius:5px; padding:3px 6px; background:var(--c-surface-2); color:var(--c-ink-2); font-size:11px; }
+.app-shell .flow-content-status.status-published { background:var(--c-ok-soft); color:var(--c-ok); }
+.app-shell .flow-content-status.status-error { background:var(--c-bad-soft); color:var(--c-bad); }
+.app-shell .flow-content-status.status-scheduled { background:var(--c-accent-soft); color:var(--c-accent-ink); }
+.app-shell .flow-library-preview { padding:18px; border:1px solid var(--c-line); border-radius:8px; background:var(--c-surface-2); min-width:0; }
+.app-shell .flow-library-preview h4 { margin:10px 0; font-size:17px; overflow-wrap:anywhere; }
+.app-shell .flow-library-preview > img,.app-shell .flow-library-preview > video { display:block; max-width:100%; max-height:280px; margin:12px auto; object-fit:contain; background:white; }
+.app-shell .flow-library-preview-text { max-height:360px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.6; margin-bottom:16px; }
+.app-shell .flow-library-preview > .button { margin:4px 8px 8px 0; }
+.app-shell .flow-library-preview details { margin:12px 0; color:var(--c-ink-3); font-size:12px; }
+.app-shell .flow-library-use { background:var(--c-accent); color:white; border-color:var(--c-accent); }
+.app-shell .flow-library-pagination { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:12px; font-size:12px; }
+.app-shell .flow-library-pagination button { padding:6px 12px; min-height:36px; }
+.app-shell .flow-library-empty { padding:24px 12px; color:var(--c-ink-3); font-size:14px; line-height:1.6; }
+.app-shell .distribution-workspace-state { display:flex; align-items:center; gap:12px; flex-wrap:wrap; padding:10px 12px; margin-block:12px; border-radius:6px; border:1px solid var(--c-line); background:var(--c-surface-2); font-size:13px; }
+.app-shell .distribution-workspace-state.is-error { background:var(--c-warn-soft); color:var(--c-warn); }
+.app-shell .distribution-version-state { font-size:12px; color:var(--c-ink-3); margin-block:8px; }
+.app-shell .distribution-version-state.is-dirty { color:var(--c-warn); }
+.app-shell .distribution-selected-source { display:flex; align-items:center; gap:12px; flex-wrap:wrap; font-size:13px; color:var(--c-ink-2); margin:12px 0; }
+@media (max-width:1000px) { .app-shell .flow-library-filters { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media (max-width:760px) { .app-shell .flow-library-layout { grid-template-columns:minmax(0,1fr); }.app-shell .flow-library-filters { grid-template-columns:minmax(0,1fr); }.app-shell .flow-library-item img,.app-shell .flow-library-file-icon { width:48px; height:48px; } }
+
+.app-shell .flow-library-date-range { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:end; gap:12px; min-width:0; margin:0; padding:10px 12px 12px; border:1px solid var(--c-line); border-radius:6px; }
+.app-shell .flow-library-date-range legend { padding:0 6px; color:var(--c-ink-2); font-size:13px; font-weight:600; }
+.app-shell .flow-library-date-range label { min-width:160px; }
+.app-shell .flow-library-date-range p { flex:1 1 200px; margin:0; color:var(--c-ink-3); font-size:12px; line-height:1.5; }
+.app-shell .flow-library-date-error { color:var(--c-bad); font-size:13px; }
+.app-shell .flow-library-item:focus-visible,.app-shell .flow-library-preview-text:focus-visible { outline:2px solid var(--c-accent); outline-offset:3px; }
+@media (max-width:760px) { .app-shell .flow-library-date-range label { flex:1 1 100%; } }
