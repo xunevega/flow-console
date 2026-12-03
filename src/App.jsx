@@ -1,3 +1,4 @@
+import PublicationImageEditor from "./PublicationImageEditor.jsx";
 import NotesWorkspace from "./NotesWorkspace.jsx";
 import CalendarTimeGrid from "./CalendarTimeGrid.jsx";
 import {clock as calendarClock,duration as calendarDuration} from "./calendar-layout.mjs";
@@ -916,7 +917,7 @@ function publicationResultMessage(action, post, targetName) {
     return url ? `TikTok preparado para revisar: ${url}` : "TikTok preparado para revisar.";
   }
   if (targetId === "instagram" && post?.deliveryMode === "a mano") {
-    return "Listo para Instagram. En el historial: Descargar, Copiar texto y, cuando lo publiques en la app, Ya publicado.";
+    return "Paquete guardado. Descarga la imagen y copia el texto desde esta pantalla. Después de publicarlo en Instagram, marca «Ya publicado» en el historial.";
   }
   if (status === "robot_queued") {
     return "Artículo en cola. El robot del Mac lo publicará en LinkedIn en unos minutos (con el Mac encendido) y aquí pondrá el enlace.";
@@ -4312,6 +4313,8 @@ function FormattedTextarea({
   placeholder,
   id,
   className = "",
+  allowInlineImages = true,
+  compact = false,
 }) {
   const editorRef = useRef(null);
   const imageInputRef = useRef(null);
@@ -4492,7 +4495,7 @@ function FormattedTextarea({
 
   return (
     <div className="caption-editor">
-      <details className="caption-format-menu" open>
+      <details className="caption-format-menu" open={!compact}>
         <summary>FORMATO</summary>
         <div className="caption-toolbar" aria-label="Opciones de edición de texto">
           <button type="button" title="Negrita" onClick={() => formatSelection("bold")}>B</button>
@@ -4528,8 +4531,8 @@ function FormattedTextarea({
               <span style={{ backgroundColor: color }} />
             </button>
           ))}
-          <button type="button" title="Insertar imagen" onClick={() => imageInputRef.current?.click()}>IMAGEN</button>
-          <button type="button" title="Insertar línea divisoria" onClick={insertDivider}>LÍNEA</button>
+          {allowInlineImages&&<button type="button" title="Insertar imagen" onClick={() => imageInputRef.current?.click()}>IMAGEN</button>}
+          {allowInlineImages&&<button type="button" title="Insertar línea divisoria" onClick={insertDivider}>LÍNEA</button>}
           <input
             ref={imageInputRef}
             className="caption-image-input"
@@ -5000,8 +5003,8 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
           <div>
             <h2>{targetFormat ? `Texto para ${targetFormat}` : "Texto para esta publicación"}</h2>
             <p>
-              {targetFormat ? `Sale listo para ${targetFormat}. ` : ""}
-              {generatorStatus?.brain
+              {embedded ? "Prepara una propuesta y pulsa Usar para llevarla al editor. " : targetFormat ? `Sale listo para ${targetFormat}. ` : ""}
+              {!embedded && (generatorStatus?.brain
                 ? "El cerebro escribe o orienta con el estilo guardado. Si no aporta texto, se usa n8n o ChatGPT y se dice."
                 : generatorStatus?.configured
                   ? "El cerebro está configurado pero no responde. Se genera con n8n o ChatGPT, no como si el cerebro hubiera escrito."
@@ -5009,7 +5012,7 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
                     ? "Sin cerebro. Genera con n8n y se dice."
                     : generatorStatus?.chatgpt
                       ? "Sin cerebro ni n8n. ChatGPT escribe el texto y se etiqueta como ChatGPT."
-                      : "Falta cerebro, n8n y OPENAI_API_KEY. No hay de dónde sacar texto."}
+                      : "Falta cerebro, n8n y OPENAI_API_KEY. No hay de dónde sacar texto.")}
             </p>
           </div>
           <button
@@ -5031,7 +5034,7 @@ function Generator({ embedded = false, onBack, onUseText, targetFormat = "", tar
 
         <div className="generator-layout">
           <form className="generator-form panel" onSubmit={generate}>
-            <Last30DaysLookupPanel className="generator-lookup-panel" onQueueResult={queueLookupResult} />
+            <details className="generator-lookup-optional"><summary>Buscar en mis materiales · opcional</summary><Last30DaysLookupPanel className="generator-lookup-panel" onQueueResult={queueLookupResult}/></details>
             <div className="generator-field">
               <label>Variables</label>
               <OptionGroup options={GENERATOR_OPTIONS.variantes} value={form.variantes} onChange={(value) => set("variantes", value)} />
@@ -5268,6 +5271,9 @@ function withNewsletterFooter(text, html = "") {
 }
 
 function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSaved, initialForumWorkflowId = "", initialForumNoticeId = "", initialForumPublicationMode = false }) {
+  const [composeStep,setComposeStep]=useState("content");
+  const [imageEditorOpen,setImageEditorOpen]=useState(false);
+  const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null);
   const [caption, setCaption] = useState("");
   const [captionHtml, setCaptionHtml] = useState("");
   const [imageUrl, setImageUrl] = useState("");
@@ -5293,6 +5299,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [channelStatus, setChannelStatus] = useState(null);
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [publisherScreen, setPublisherScreen] = useState("hub");
+  useEffect(()=>{if(publisherScreen==='editor')flowStepsRef.current?.scrollIntoView({block:'start'});},[composeStep,publisherScreen]);
+
   const [newsletterBrief,setNewsletterBrief]=useState("");
   const [targetDraft, setTargetDraft] = useState({
     name: "",
@@ -5311,7 +5319,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [mediaSource, setMediaSource] = useState(null);
   const [mediaFit, setMediaFit] = useState("cover");
   const [mediaPosition, setMediaPosition] = useState({ x: 0, y: 0 });
-  const [mediaDrag, setMediaDrag] = useState(null);
   const [preflight, setPreflight] = useState(null);
   const [visualAnalysis, setVisualAnalysis] = useState(null);
   const [visualBusy, setVisualBusy] = useState(false);
@@ -5545,6 +5552,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
+  async function applyEditedImage({dataUrl,aspect}){
+    setMediaBusy(true);setError('');try{const result=await api('/publications/media',{method:'POST',body:JSON.stringify({name:'imagen-editada.jpg',type:'image/jpeg',dataUrl,targetId:selectedTarget.id})});setImageUrl(result.url);setMediaSource({name:'imagen-editada.jpg',type:'image/jpeg',dataUrl});setMediaAspect(aspect);setImageEditorOpen(false);setMediaLoadFailed(false);setMessage('Imagen editada aplicada. Esta es la versión que se usará al publicar.');requestAnimationFrame(()=>flowStepsRef.current?.scrollIntoView({block:'start'}));}catch(e){setError(e.message);}finally{setMediaBusy(false);}
+  }
   async function generatePublicationImage() {
     if (!caption.trim()) {
       setError("Escribe el texto de la pieza para pedir el brief visual.");
@@ -5582,39 +5592,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   async function uploadMedia(event) {
     await uploadMediaFile(event.target.files?.[0]);
     event.target.value = "";
-  }
-
-  async function applyMediaAspect(nextAspect) {
-    setMediaAspect(nextAspect);
-    setMediaPosition({ x: 0, y: 0 });
-    if (isVideoTarget || !mediaSource?.dataUrl) {
-      if (imageUrl && !isVideoTarget) setMessage("Formato visual cambiado. Para generar el archivo recortado, vuelve a seleccionar la imagen desde el ordenador.");
-      return;
-    }
-    setMediaBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      const uploadDataUrl = await formatPublicationImage(mediaSource.dataUrl, nextAspect);
-      const result = await api("/publications/media", {
-        method: "POST",
-        body: JSON.stringify({
-          name: mediaSource.name,
-          type: nextAspect === "original" ? mediaSource.type : "image/jpeg",
-          dataUrl: uploadDataUrl,
-          targetId: selectedTarget.id,
-          scheduledAt: publicationScheduledAt || null,
-        }),
-      });
-      setImageUrl(result.url);
-      setMediaLoadFailed(false);
-      const formatLabel = PUBLICATION_MEDIA_ASPECTS.find((item) => item.id === nextAspect)?.label || nextAspect;
-      setMessage(formatLabel === "Original" ? "Imagen original preparada." : `Imagen recortada a ${formatLabel} y preparada.`);
-    } catch (formatError) {
-      setError(formatError.message);
-    } finally {
-      setMediaBusy(false);
-    }
   }
 
   function dropPublicationMedia(event) {
@@ -5748,7 +5725,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           },
         }),
       });
-	      setPosts((current) => [result.post, ...current.filter((post) => post.id !== result.post.id)].slice(0, 50));
+	      if(historyRef.current)historyRef.current.open=true;
+          setPosts((current) => [result.post, ...current.filter((post) => post.id !== result.post.id)].slice(0, 50));
 	      onPublicationSaved?.();
 	      const learned = Boolean(result.learned);
 	      const learnedSignals = learned ? publicationLearningSignals(result.post) : [];
@@ -5866,37 +5844,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setMessage("");
   }
 
-  function startMediaDrag(event) {
-    if (!imageUrl || isVideoTarget) return;
-    event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    if (mediaFit !== "cover") setMediaFit("cover");
-    setMediaDrag({
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      originX: mediaPosition.x,
-      originY: mediaPosition.y,
-    });
-  }
-
-  function moveMediaDrag(event) {
-    if (!mediaDrag || mediaDrag.pointerId !== event.pointerId) return;
-    event.preventDefault();
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const deltaX = ((event.clientX - mediaDrag.startX) / Math.max(bounds.width, 1)) * 45;
-    const deltaY = ((event.clientY - mediaDrag.startY) / Math.max(bounds.height, 1)) * 45;
-    const clamp = (value) => Math.max(-35, Math.min(35, value));
-    setMediaPosition({
-      x: clamp(mediaDrag.originX + deltaX),
-      y: clamp(mediaDrag.originY + deltaY),
-    });
-  }
-
-  function stopMediaDrag(event) {
-    if (mediaDrag?.pointerId === event.pointerId) setMediaDrag(null);
-  }
-
   function addNewsletterFooter() {
     const next = withNewsletterFooter(caption, captionHtml);
     setCaption(next.text);
@@ -5907,6 +5854,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (targetId === "linkedin") addNewsletterFooter();
     setSelectedTargetId(targetId);
     setPublisherScreen("editor");
+    setComposeStep("content");
     setError("");
     setMessage("");
   }
@@ -5914,8 +5862,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const isVideoTarget = ["youtube", "tiktok"].includes(selectedTarget.id);
   const selectedChannel = (channelStatus?.channels || []).find((channel) => channel.id === selectedTarget.id);
   const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && selectedTarget.id === "pinterest";
-  const preflightBlocked = preflight?.checks?.some((check) => check.level === "block");
-  const selectedMediaAspect = PUBLICATION_MEDIA_ASPECTS.find((option) => option.id === mediaAspect) || PUBLICATION_MEDIA_ASPECTS[0];
+  const preflightBlocked = preflight?.level==='block'||preflight?.checks?.some((check) => check.level === "block");
   const previewMediaFit = "contain";
   const publishButtonLabel = (() => {
     if (!selectedTarget.webhookPath) return "CONFIGURA ENTREGA";
@@ -5926,12 +5873,24 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (selectedTarget.id === "pinterest") return "PUBLICAR EN PINTEREST";
     if (selectedTarget.id === "linkedin" && linkedinMode === "article") return "PUBLICAR ARTÍCULO";
     if (selectedTarget.id === "linkedin") return "PUBLICAR EN LINKEDIN";
-    if (selectedTarget.id === "instagram" && selectedChannel?.delivery === "App de Instagram") return "DEJAR LISTO PARA INSTAGRAM";
+    if (selectedTarget.id === "instagram" && selectedChannel?.delivery === "App de Instagram") return "PREPARAR PAQUETE PARA INSTAGRAM";
     if (selectedTarget.id === "instagram") return "PUBLICAR EN INSTAGRAM";
     if (selectedTarget.id === "blog") return "PUBLICAR EN BLOG";
     return `ENVIAR A ${selectedTarget.name.toUpperCase()}`;
   })();
   const disabled = !caption.trim() || Boolean(busy);
+  const finalPublishAction = (
+                  <Button
+                    type="button"
+                    kind="primary"
+                    disabled={disabled || !selectedTarget.webhookPath || targetPending || preflightBlocked}
+                    onClick={() => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit() : submit("publish"))}
+                  >
+                    {busy === "publish" || busy === "blog-save"
+                      ? (selectedTarget.id === "tiktok" && tiktokMode === "draft" ? "PREPARANDO..." : selectedTarget.id==='instagram'&&selectedChannel?.delivery==='App de Instagram'?"PREPARANDO PAQUETE...":"PUBLICANDO...")
+                      : selectedTarget.id === "blog" && blogArticleDraft.slug ? "ACTUALIZAR BLOG" : publishButtonLabel}
+                  </Button>
+  );
   const workspaceDraftPanel = (
     <div className="linkedin-article-adapter publication-draft-panel">
       <header>
@@ -5959,7 +5918,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           <div>
             <div className="eyebrow">PUBLICACIONES</div>
             <h2>Publicaciones</h2>
-            <p>Publica ahora, programa una hora o confirma una entrega pendiente. El historial de esta pantalla no borra posts.</p>
+            <p>Elige un destino y prepara el contenido, la imagen o el vídeo y la revisión final.</p>
           </div>
           {publisherScreen === "editor" && (
             <span className="generator-route">{selectedTarget.name}</span>
@@ -6035,9 +5994,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     {target.id === "youtube"
                       ? "Publicación directa por YouTube API."
                       : target.id === "instagram"
-                        ? "Publicación por n8n con worker local de navegador."
+                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.delivery==='App de Instagram'?"Prepara imagen y texto para publicarlos en la app de Instagram.":"Prepara y entrega la publicación a Instagram.")
                         : target.id === "tiktok"
-                          ? "Worker asistido: deja el vídeo preparado para revisar en TikTok."
+                          ? "Prepara el vídeo para revisarlo en TikTok."
                         : target.id === "pinterest"
                           ? "Publicación directa por Pinterest API."
                       : target.webhookPath ? "Destino preparado para entregar publicaciones." : "Configura la entrega para activar publicaciones."}
@@ -6059,8 +6018,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             initialPublicationMode={initialForumPublicationMode}
           />
         ) : (
-          <div className="publication-editor-layout">
-            <section className="publication-editor-generator">
+          <div ref={flowStepsRef} className="publication-editor-layout publication-flow" data-step={composeStep}>
+            <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} onClick={()=>setComposeStep(id)}>{label}</button>)}</nav>
+            {message&&<div className="publication-flow-feedback notice success" role="status">{message}</div>}{error&&<div className="publication-flow-feedback notice error" role="alert">{error}</div>}
+            <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Ayuda para redactar · opcional</summary>
               <Generator
                 embedded
                 targetFormat={selectedTarget.name}
@@ -6074,11 +6035,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     : { text: String(nextText || ""), html: nextHtml };
                   setCaption(formatted.text);
                   setCaptionHtml(sanitizeCaptionHtml(formatted.html || generatedTextToCaptionHtml(formatted.text)));
-                  setMessage(`Texto enviado a ${selectedTarget.name}`);
+                  setMessage(`Texto aplicado al editor de ${selectedTarget.name}. Puedes revisarlo aquí.`);
+                  if(generatorDetailsRef.current)generatorDetailsRef.current.open=false;
                   setError("");
                 }}
               />
-            </section>
+            </details></section>
 
             <div className="instagram-layout">
               <section className="instagram-phone panel">
@@ -6091,6 +6053,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     {selectedChannel?.detail || "Este destino necesita credenciales antes de publicar."}
                   </div>
                 )}
+                <div className="publication-flow-media" hidden={composeStep!=="media"}>
+                <h3>{isVideoTarget?'Vídeo de la publicación':'Imagen de la publicación'}</h3><p>Este archivo acompaña al texto. El material del generador solo se utiliza como referencia.</p>
                 <input
                   id="publication-media-input"
                   ref={mediaInputRef}
@@ -6104,10 +6068,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     className={`instagram-preview has-media ${!isVideoTarget ? "draggable" : ""} aspect-${mediaAspect}`}
                     onDragOver={(event) => event.preventDefault()}
                     onDrop={dropPublicationMedia}
-                    onPointerDown={startMediaDrag}
-                    onPointerMove={moveMediaDrag}
-                    onPointerUp={stopMediaDrag}
-                    onPointerCancel={stopMediaDrag}
                   >
                     {isVideoTarget ? (
                     <video src={imageUrl} controls muted playsInline style={{ objectFit: mediaFit }} />
@@ -6147,15 +6107,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 <div className="publication-media-actions">
                   {publicationMediaActions({ failed: mediaLoadFailed })}
                 </div>
-                {!isVideoTarget && (
-                  <VisualAnalysisPanel
-                    analysis={visualAnalysis}
-                    busy={visualBusy}
-                    title="Análisis visual"
-                  />
-                )}
-                <div className="publication-library">
-                  <strong>Biblioteca</strong>
+                {imageUrl&&!isVideoTarget&&<div className="publication-image-edit-actions"><button type="button" disabled={mediaBusy} onClick={()=>{setImageEditorOpen(true);if(libraryRef.current)libraryRef.current.open=false;}}>Editar imagen</button><button type="button" onClick={()=>{setImageUrl('');setMediaSource(null);}}>Quitar imagen</button></div>}
+                {imageEditorOpen&&imageUrl&&!isVideoTarget&&<PublicationImageEditor imageUrl={imageUrl} original={mediaSource?.dataUrl} api={api} busy={mediaBusy} onApply={applyEditedImage} onClose={()=>setImageEditorOpen(false)}/>}
+                {!isVideoTarget&&<details className="publication-analysis-details"><summary>Detalles del análisis visual</summary><VisualAnalysisPanel analysis={visualAnalysis} busy={visualBusy} title="Análisis visual"/></details>}
+                <details ref={libraryRef} className="publication-library">
+                  <summary>Elegir otra imagen de la biblioteca</summary>
                   {libraryItems.length ? (
                     <div className="publication-library-list">
                       {libraryItems.slice(0, 12).map((item) => (
@@ -6165,6 +6121,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                           className={imageUrl === item.url ? "active" : ""}
                           onClick={() => {
                             setImageUrl(item.url);
+                            if(libraryRef.current)libraryRef.current.open=false;
                             setMediaSource(null);
                             setMediaLoadFailed(false);
                           }}
@@ -6178,28 +6135,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   ) : (
                     <p>Sin archivos en la biblioteca de este destino.</p>
                   )}
+                </details>
                 </div>
-                {imageUrl && (
-                  <>
-                    <div className="publication-aspect-tools">
-                      {PUBLICATION_MEDIA_ASPECTS.map((option) => (
-                        <button
-                          key={option.id}
-                          type="button"
-                          disabled={mediaBusy}
-                          className={mediaAspect === option.id ? "active" : ""}
-                          onClick={() => applyMediaAspect(option.id)}
-                        >
-                          {option.label}
-                        </button>
-                      ))}
-                    </div>
-                    <p className="publication-aspect-reference">
-                      <strong>{selectedMediaAspect.output}</strong>
-                      <span>{selectedMediaAspect.recommended}</span>
-                    </p>
-                  </>
-                )}
+                <div className="publication-flow-text" hidden={composeStep!=="content"}>
+                <h3>Contenido para {selectedTarget.name}</h3><p>Escribe o pega el texto final. Si usas la ayuda de redacción, pulsa «Usar» para traer la variante a este editor.</p>
                 {selectedTarget.id === "linkedin" && (
                   <div className="linkedin-publisher-tools">
                     <div className="publication-mode-toggle">
@@ -6310,6 +6249,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
                 <FormattedTextarea
                   className="instagram-caption"
+                  compact
+                  allowInlineImages={selectedTarget.id==='blog'||(selectedTarget.id==='linkedin'&&linkedinMode==='article')}
                   value={caption}
                   html={captionHtml}
                   rows={7}
@@ -6326,11 +6267,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </button>
                   <span>{formatLimit(caption.length)} caracteres</span>
                 </div>
+                </div>
               </section>
 
-              <section className="instagram-controls">
-                {message && <div className="instagram-status success"><StatusMessage value={message} /></div>}
-                {error && <div className="instagram-status error"><StatusMessage value={error} /></div>}
+              <section className="instagram-controls" hidden={composeStep!=="review"}>
+                {selectedTarget.id==='instagram'&&selectedChannel?.delivery==='App de Instagram'&&<section className="panel publication-manual-delivery"><h3>Cómo publicarlo en Instagram</h3><ol><li>Descarga la imagen final.</li><li>Copia el texto y abre Instagram para crear la publicación.</li><li>Cuando la publiques, marca «Ya publicado» en el historial.</li></ol>{imageUrl?<a className="publication-upload-action" href={imageUrl} download target="_blank" rel="noreferrer">Descargar imagen final</a>:<p>Añade una imagen en el paso 2 para preparar la entrega.</p>}<button type="button" disabled={!caption.trim()} onClick={()=>copyPostCaption({caption})}>Copiar texto final</button><p>«Preparar paquete para Instagram» guarda la entrega y los archivos. La publicación se completa en Instagram.</p></section>}
+                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption">{caption||'Falta el texto de la publicación.'}</div><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+
 
                 {preflight?.checks?.length ? (
                   <div className={`panel publication-preflight ${preflight.level || "ok"}`}>
@@ -6354,6 +6297,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 ) : null}
 
                 <div className="instagram-actions panel">
+                  <details className="publication-schedule-options"><summary>Programar para otra fecha</summary>
                   <label className="publication-schedule-field">
                     Programar
                     <input
@@ -6367,9 +6311,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                       {busy === "blog-save" ? "GUARDANDO..." : "GUARDAR CAMBIOS BLOG"}
                     </Button>
                   ) : null}
-                  <Button type="button" disabled={!caption.trim() && !imageUrl} onClick={saveWorkspaceDraft}>
-                    GUARDAR BORRADOR
-                  </Button>
                   <Button
                     type="button"
                     disabled={disabled || !selectedTarget.webhookPath || targetPending || preflightBlocked || !publicationScheduledAt || busy === "schedule"}
@@ -6377,24 +6318,16 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   >
                     {busy === "schedule" ? "PROGRAMANDO..." : "PROGRAMAR"}
                   </Button>
-                  <Button
-                    type="button"
-                    kind="primary"
-                    disabled={disabled || !selectedTarget.webhookPath || targetPending || preflightBlocked}
-                    onClick={() => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit() : submit("publish"))}
-                  >
-                    {busy === "publish" || busy === "blog-save"
-                      ? (selectedTarget.id === "tiktok" && tiktokMode === "draft" ? "PREPARANDO..." : "PUBLICANDO...")
-                      : selectedTarget.id === "blog" && blogArticleDraft.slug ? "ACTUALIZAR BLOG" : publishButtonLabel}
-                  </Button>
+                  </details>
+
                   <Button type="button" onClick={reset}>LIMPIAR</Button>
                 </div>
-                <section className="instagram-history panel">
+                <details ref={historyRef} className="instagram-history panel"><summary>Historial de entregas de {selectedTarget.name}</summary>
                   <div className="panel-heading compact">
                     <div><span className="section-mark" />Historial reciente</div>
                     <span>Sin borrar posts</span>
                   </div>
-                  {posts.length ? posts.slice(0, 12).map((post) => (
+                  {posts.length ? posts.filter(post=>(post.target?.id||post.targetId)===selectedTarget.id).slice(0, 12).map((post) => (
                     <article key={post.id}>
                       <header>
                         <div>
@@ -6429,10 +6362,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   )) : (
                     <p>Aún no hay entregas registradas.</p>
                   )}
-                </section>
+                </details>
 
               </section>
             </div>
+            <footer className="publication-flow-navigation"><button type="button" disabled={!caption.trim()&&!imageUrl} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" onClick={()=>setComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
           </div>
         )}
       </section>
@@ -6591,10 +6525,8 @@ function Last30DaysLookupPanel({ className = "", onQueueResult }) {
     setError("");
     setMessage("");
     try {
-      const response = await api("/claude/last30days", {
-        method: "POST",
-        body: JSON.stringify({ keyword: cleanKeyword }),
-      });
+      const found = await api("/brain/knowledge/query", {method:"POST",body:JSON.stringify({query:cleanKeyword})});
+      const response={keyword:cleanKeyword,label:cleanKeyword,source:'cerebro',receivedAt:new Date().toISOString(),items:found.references||[],text:(found.references||[]).map(r=>r.title+'\n'+r.text).join('\n\n')||'No hay referencias relevantes para esta consulta.'};
       setResult(response);
       setMessage(`Consulta lista para "${response.keyword || cleanKeyword}"`);
     } catch (lookupError) {
@@ -6615,8 +6547,8 @@ function Last30DaysLookupPanel({ className = "", onQueueResult }) {
       <div className="panel-heading">
         <span className="section-mark blue" />
         <div>
-          <strong>Búsqueda para label</strong>
-          <small>n8n si responde; si no, publicaciones, notas, calendario y estilo de esta consola</small>
+          <strong>Buscar material relacionado</strong>
+          <small>Referencias de la memoria compartida del cerebro</small>
         </div>
         <Button type="button" kind="primary" disabled={loading} onClick={lookup}>
           {loading ? "CONSULTANDO..." : "CONSULTAR"}

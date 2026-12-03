@@ -2068,3 +2068,61 @@ body {
 .app-shell .brand .connection-status.error{background:var(--c-bad-soft);border-color:var(--c-bad-line);color:var(--c-bad);cursor:pointer}
 .app-shell .brand .connection-status:disabled{opacity:1;cursor:default}
 .app-shell .global-error .button{margin-left:auto;flex-shrink:0}
+
+/* Publicación guiada: un paso visible y un único archivo final. */
+.app-shell .publication-flow{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1120px;margin:0 auto;width:100%;min-width:0}
+.app-shell .publication-flow [hidden]{display:none!important}
+.app-shell .publication-flow .instagram-layout{display:block;width:100%;min-width:0}
+.app-shell .publication-flow .instagram-phone,.app-shell .publication-flow .instagram-controls{width:100%;min-width:0;max-width:none}
+.app-shell .publication-flow[data-step=review] .instagram-phone{display:none}
+.app-shell .publication-flow-steps{display:flex;gap:12px;padding:14px;background:#fff;border:1px solid #dbe3ee;border-radius:12px;position:sticky;top:64px;z-index:8}
+.app-shell .publication-flow-steps button{flex:1;padding:14px;font-weight:650;white-space:normal}
+.app-shell .publication-flow-steps button[aria-current=step]{background:#e8f0fe;border-color:#5285ca;color:#245aab}
+.app-shell .publication-editor-generator>details{border:1px solid #dce5ef;border-radius:12px;padding:18px;background:#fff}
+.app-shell .publication-editor-generator summary,.app-shell .publication-analysis-details summary,.app-shell .publication-library summary{cursor:pointer;font-weight:600;list-style:revert}
+.app-shell .publication-flow .embedded-generator .generator-header{padding:18px}
+.app-shell .publication-flow .embedded-generator .generator-layout{display:block}
+.app-shell .publication-flow .embedded-generator .generator-results{margin-top:20px}
+.app-shell .publication-flow .embedded-generator .generated-hashtags-panel{display:none}
+.app-shell .publication-flow .generator-file-dropzone{min-height:110px;padding:20px}
+.app-shell .publication-flow .generator-file-dropzone strong{font-size:14px;overflow-wrap:anywhere;letter-spacing:0}
+.app-shell .publication-flow-media>p,.app-shell .publication-flow-text>p{font-size:13px;color:#60728a;line-height:1.6}
+.app-shell .publication-flow .instagram-preview{max-height:460px;min-height:180px;height:340px;aspect-ratio:auto;background:#f4f6fa;touch-action:auto;cursor:default;margin-top:18px}
+.app-shell .publication-flow .instagram-preview img{height:100%;width:100%;object-fit:contain;max-height:460px}
+.app-shell .publication-flow-media:has(.publication-image-editor)>.instagram-preview{display:none}
+.app-shell .publication-image-edit-actions{display:flex;gap:12px;flex-wrap:wrap;margin:15px 0}
+.app-shell .publication-analysis-details,.app-shell .publication-flow .publication-library{border:1px solid #e0e6ee;border-radius:10px;padding:16px;margin-top:16px}
+.app-shell .publication-flow .publication-library-list{margin-top:16px}
+.app-shell .publication-flow .publication-library-list img{width:72px;height:72px;object-fit:cover}
+.app-shell .publication-flow-navigation{display:flex;justify-content:flex-end;gap:12px;flex-wrap:wrap;position:sticky;bottom:0;background:#fff;padding:18px;border:1px solid #d9e3ed;border-radius:12px;z-index:8;box-shadow:0 -4px 16px #2c436b09}
+.app-shell .publication-next-step{background:#286bd1;color:#fff;border-color:#286bd1}
+.app-shell .publication-final-preview img,.app-shell .publication-final-preview video{display:block;max-height:420px;max-width:100%;width:auto;margin:20px auto;object-fit:contain}
+.app-shell .publication-final-caption{white-space:pre-wrap;line-height:1.7;margin:20px 0;font-size:15px}
+.app-shell .publication-manual-delivery ol{padding-left:22px;line-height:2}.app-shell .publication-manual-delivery button,.app-shell .publication-manual-delivery a{margin:8px 12px 8px 0}
+.app-shell .publication-image-editor{border:1px solid #cddbec;background:#f7f9fc;padding:20px;border-radius:12px;margin:18px 0}
+.app-shell .publication-image-editor header{display:flex;justify-content:space-between;align-items:flex-start;gap:20px}
+.app-shell .publication-image-editor p{font-size:13px;line-height:1.6;color:#60728a}
+.app-shell .publication-image-editor-grid{display:grid;grid-template-columns:minmax(0,1fr) 260px;gap:24px;margin:20px 0}
+.app-shell .publication-image-editor canvas{width:100%;height:auto;max-height:520px;object-fit:contain;background:#e8edf4}
+.app-shell .publication-image-editor label{display:flex;flex-direction:column;gap:8px;font-size:13px;margin:0 0 16px}
+.app-shell .publication-image-editor input[type=range]{width:100%;height:28px;padding:0}
+.app-shell .publication-image-editor-grid button{margin:6px 6px 6px 0}
+.app-shell .publication-image-editor footer{display:flex;justify-content:flex-end}
+@media(max-width:760px){.app-shell .publication-flow-steps{top:144px;gap:5px;padding:8px}.app-shell .publication-flow-steps button{font-size:11px;padding:10px 6px}.app-shell .publication-image-editor-grid{grid-template-columns:1fr}.app-shell .publication-image-editor{padding:12px}.app-shell .publication-flow-navigation{padding:10px;gap:8px}.app-shell .publication-flow-navigation button{font-size:12px}.app-shell .publication-flow .instagram-preview{height:280px}.app-shell .publication-flow .generator-layout .panel{padding:16px}}
+.app-shell .publication-flow-steps{scroll-margin-top:76px}
+.app-shell .publication-flow-steps button,.app-shell .publication-flow-navigation button,.app-shell .publication-image-edit-actions button,.app-shell .publication-image-editor button,.app-shell .publication-final-preview button,.app-shell .publication-manual-delivery button{font:inherit;border:1px solid #cbd7e6;border-radius:8px;padding:11px 16px;min-height:42px;background:#fff;color:#2d4968;box-shadow:0 1px 2px #173a5810;cursor:pointer}
+.app-shell .publication-flow-navigation .publication-next-step,.app-shell .publication-image-editor footer button{background:#286bd1;color:#fff;border-color:#286bd1;font-weight:600}
+.app-shell .publication-flow button:disabled{opacity:.5;cursor:default}
+.app-shell .publication-flow .publication-upload-action{color:#fff;background:#23384d}
+.app-shell .publication-flow .instagram-history>summary{cursor:pointer;font-weight:650;font-size:15px;list-style:revert}
+.app-shell .publication-flow .instagram-history[open]>.panel-heading{margin-top:18px}
+.app-shell .publication-flow .instagram-history .draft-snippet{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:13px}
+.app-shell .publication-flow .instagram-actions{display:flex;flex-wrap:wrap;align-items:center;gap:14px}
+.app-shell .publication-schedule-options{flex-basis:100%}.app-shell .publication-schedule-options summary{cursor:pointer}.app-shell .publication-schedule-options[open]{display:flex;flex-wrap:wrap;gap:12px;padding:16px;border:1px solid #dfe6ef;border-radius:10px}
+@media(max-width:760px){.app-shell .publication-flow-steps{scroll-margin-top:155px}.app-shell .publication-flow-steps button{padding:10px 6px;font-size:11px}.app-shell .publication-flow-navigation button{padding:10px;font-size:12px}}
+.app-shell .publication-flow{scroll-margin-top:12px}
+.app-shell .publication-flow-steps{top:0}
+.app-shell .publication-flow-navigation .primary{background:#286bd1;color:#fff;border-color:#286bd1;font-weight:650}
+@media(max-width:760px){.app-shell .publication-flow-steps{top:0}.app-shell .publication-flow-navigation .primary{flex:1 0 100%}}
+
+.app-shell .instagram-workspace:has(.publication-flow){padding-bottom:0}

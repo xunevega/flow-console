@@ -172,3 +172,12 @@ Corregir = ajustar el estilo ya aprendido
 Publicaciones = crear, programar y publicar
 Estadísticas = rendimiento, GA4, Search Console y UTMs
 ```
+
+
+### Recorrido de publicación
+
+Los destinos de publicación se preparan en tres pasos: Contenido, Imagen/Vídeo y Revisar y publicar. El generador es una ayuda opcional; al usar una variante se aplica al editor y se recoge la ayuda. La imagen de material para redactar es una referencia, distinta del archivo final. Biblioteca, análisis visual, programación e historial quedan plegados. La acción de entrega permanece visible en el paso final.
+
+El editor de imágenes permite formato, mostrar completa o recortar, zoom, posición, giro, brillo y contraste. Aplicar guarda un archivo nuevo y cambia el archivo final; el original se conserva. Funciona con archivos subidos y biblioteca local. Instagram manual presenta descargar imagen, copiar texto y preparación de paquete; marcar Ya publicado sigue siendo una confirmación posterior del usuario. Ningún cambio de paso publica.
+
+Prueba aislada: `node scripts/test-publication-media.mjs`.

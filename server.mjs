@@ -7902,6 +7902,17 @@ app.get("/api/publication-targets", requireAuth, async (_, res) => {
   }
 });
 
+app.post('/api/publications/media/edit-source',requireAuth,async(req,res)=>{
+ try{const parsed=new URL(String(req.body.imageUrl||''),'http://flow.local');const pathname=decodeURIComponent(parsed.pathname);let file;
+ const library=pathname.match(/^\/media\/publication-library\/([^/]+)\/([^/]+)$/);
+ if(library)file=(await findPublicationLibraryFile(safeLibraryName(library[1]),path.basename(library[2])))?.fullPath;
+ else file=path.join(publicationMediaDirectory,path.basename(pathname));
+ if(!file||!MEDIA_TYPES[path.extname(file).toLowerCase()])return res.status(400).json({error:'Importa la imagen a Flow para poder editarla.'});
+ const bytes=await fs.readFile(file);if(bytes.length>40*1024*1024)throw new Error('Imagen demasiado grande');
+ res.json({dataUrl:'data:'+MEDIA_TYPES[path.extname(file).toLowerCase()]+';base64,'+bytes.toString('base64')});
+ }catch(e){res.status(400).json({error:e.code==='ENOENT'?'No se encuentra el archivo de imagen. Vuelve a seleccionarlo desde el ordenador.':e.message});}
+});
+
 app.get("/api/publications/library", requireAuth, async (req, res) => {
   try {
     const targetId = req.query.target || "instagram";
