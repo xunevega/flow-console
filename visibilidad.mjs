@@ -525,6 +525,11 @@ export async function publicarBorrador(id, origen = "") {
   if (imagenUrl) borrador.imagenUrl = imagenUrl;
   Object.assign(borrador, { estado: "publicado", url: blog.url, slug: blog.slug, publicado: new Date().toISOString(), actualizado: new Date().toISOString() });
   await guardar(datos);
+  try {
+    await d.feedback?.({id:`published:article:${borrador.id}:${borrador.publicado}`,kind:"publication",post:{id:`article:${borrador.id}`,channel:"blog",status:"published_to_aeternal_blog",title:borrador.titulo,text:borrador.cuerpo,url:borrador.url,publishedAt:borrador.publicado,imageUrl:borrador.imagenUrl||null,opportunityId:borrador.opportunityId||null,sourcePieceId:borrador.sourcePieceId||null}});
+  } catch (error) {
+    borrador.feedbackResultado={ok:false,stored:false,retryable:true,error:error.message,message:"El artículo está publicado; su incorporación a Cerebro está pendiente."};
+  }
   // Lo que viene después no deshace la publicación si falla: se apunta y se puede repetir.
   if (typeof borrador.original === "string" && borrador.original.trim() && borrador.original.trim() !== borrador.cuerpo.trim()) {
     borrador.feedback = await registrarCorreccion({ antes: borrador.original, despues: borrador.cuerpo, donde: `artículo: ${borrador.titulo}` }).catch(error => ({

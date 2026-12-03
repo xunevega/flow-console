@@ -3,11 +3,13 @@ import {createSemanticSearch} from './brain/semantic.mjs';
 import {createKnowledgeService,mountKnowledge} from "./brain/knowledge.mjs";
 import {mountBrainSettings,editorialSettingsContext} from "./brain/settings.mjs";
 import {calendarInstant} from "./calendar-time.mjs";
+import {publicationBodyText} from "./publication-content.mjs";
 import crypto from "node:crypto";
 import {boundedMessages} from "./brain/context.mjs";
 import {finishCutover} from "./brain/cutover.mjs";
 import {isBrain,isExecutor,remote,readDocument,writeDocument,recentEvents,saveEvent,closeBrainDatabase,readVersionedDocument,brainScope,database as brainDatabase} from "./brain/runtime.mjs";
 import {mountBrainBridge,bridgeAuthorized,enqueueFeedback,drainFeedback,refreshSavedContext} from "./brain/bridge.mjs";
+import {createNewsletterWeeklyService} from "./brain/newsletter-weekly.mjs";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { execFile } from "node:child_process";
 import fs from "./brain/storage.mjs";
@@ -20,7 +22,7 @@ import express from "express";
 import pg from "pg";
 import { PDFParse } from "pdf-parse";
 import { createLinkedIn, LINKEDIN_POST_MAX, linkedinVaAMano } from "./linkedin.mjs";
-import { montarRobotLinkedin, ROBOT_QUEUED } from "./robot-linkedin.mjs";
+import { montarRobotLinkedin, ROBOT_QUEUED, tituloYCuerpo, htmlSinTitulo } from "./robot-linkedin.mjs";
 import { OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import { montarVisibilidad } from "./visibilidad.mjs";
 import { montarMiVoz, instruccionVoz, aprenderDeCorreccion, registrarCorreccion } from "./mivoz.mjs";
@@ -237,7 +239,33 @@ if(isExecutor()) app.use((req,res,next)=>{
   }next();
 });
 const knowledge=createKnowledgeService({sources:isBrain()?createSourceCollector():undefined,semantic:isBrain()?createSemanticSearch():undefined,legacy:async()=>{if(!isBrain())return readRagMemory();try{return (await readVersionedDocument('rag-memory.json')).value;}catch(e){if(e.code==='ENOENT')return {documents:[]};throw e;}}});
-mountBrainBridge(app, {knowledge,requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,registrarCorreccion,requestAeternalBlogArticles});
+const newsletterWeekly = isExecutor() ? null : createNewsletterWeeklyService({dataDirectory,readPublicationPosts,requestAeternalBlogArticles:async()=>{
+  const result=await requestAeternalBlogArticles("");
+  const errors=[];
+  const articles=await Promise.all((result.articles||[]).map(async metadata=>{
+    let article=metadata;
+    if(metadata.slug && typeof metadata.body!=="string" && typeof metadata.content!=="string"){
+      try {
+        const detail=await requestAeternalBlogArticles(`?slug=${encodeURIComponent(metadata.slug)}`);
+        const full=detail.article||detail.articles?.find(item=>item.slug===metadata.slug);
+        if(!full || typeof full.body!=="string" && typeof full.content!=="string")throw new Error("El detalle no contiene el cuerpo del artículo.");
+        article={...metadata,...full};
+      }catch(error){errors.push(`Artículo ${metadata.slug}: ${error.message}`);article={...metadata,materialPartial:true,contentError:error.message};}
+    }
+    return {...article,url:article.url||article.publicUrl||(article.slug?`https://aeternal-flow.es/blog.php?post=${encodeURIComponent(article.slug)}`:"")};
+  }));
+  return {...result,articles,newsletterCoverage:{partial:errors.length>0,notes:errors}};
+}});
+async function newsletterFeedback(event) {
+  if (isExecutor()) {
+    await enqueueFeedback(dataDirectory,event);
+    return {ok:true,stored:true,status:"queued",message:"Corrección guardada en la cola de Cerebro; el análisis está pendiente."};
+  }
+  if (event.kind === "correction") return registrarCorreccion({antes:event.before,despues:event.after,donde:event.where||"newsletter",context:event.context||{}});
+  if (event.kind === "newsletter_result" && newsletterWeekly) { await newsletterWeekly.sent(event); return {ok:true,stored:true,status:"recorded"}; }
+  throw new Error("No hay un registro disponible para este feedback de newsletter.");
+}
+mountBrainBridge(app, {knowledge,newsletterWeekly,requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,registrarCorreccion,requestAeternalBlogArticles});
 mountBrainSettings(app,{requireAuth});
 mountKnowledge(app,{requireAuth,service:knowledge});
 app.use((req, res, next) => {
@@ -2416,7 +2444,7 @@ function publicationTrainingResponse(training) {
 async function rememberPublicationInTraining(post) {
   if (isExecutor()) {
     try {
-      await enqueueFeedback(dataDirectory,{id:`published:${post.id}:${post.updatedAt||post.publishedAt||post.createdAt}`,kind:"publication",post:{id:post.id,channel:post.targetId||post.target?.id,status:post.status,text:post.caption,original:post.originalCaption||null,url:post.publicUrl||null,publishedAt:post.publishedAt||null,opportunityId:post.opportunityId||null,sourcePieceId:post.sourcePieceId||null,sourceVersionId:post.sourceVersionId||null,sourceUrl:post.sourceUrl||null,contextUrl:post.contextUrl||null}});
+      await enqueueFeedback(dataDirectory,{id:`published:${post.id}:${post.updatedAt||post.publishedAt||post.createdAt}`,kind:"publication",post:{id:post.id,channel:post.targetId||post.target?.id,targetName:post.target?.name||post.targetName||post.targetId,status:post.status,text:post.caption,title:post.options?.title||post.options?.blogArticleDraft?.title||post.title||null,original:post.originalCaption||null,url:post.publicUrl||post.finalUrl||post.result?.publicUrl||post.result?.url||null,publishedAt:post.publishedAt||null,imageUrl:post.imageUrl||null,videoUrl:post.videoUrl||null,privacyStatus:post.privacyStatus||post.result?.privacyStatus||null,confirmedBy:post.confirmedBy||null,manual:Boolean(post.manual),options:{tiktokMode:post.options?.tiktokMode,blogArticleDraft:{published:post.options?.blogArticleDraft?.published}},opportunityId:post.opportunityId||null,sourcePieceId:post.sourcePieceId||null,sourceVersionId:post.sourceVersionId||null,sourceUrl:post.sourceUrl||null,contextUrl:post.contextUrl||null}});
       return {learned:false,source:"flow-brain-outbox",error:null};
     } catch (error) {
       return {learned:false,source:"flow-brain-outbox",error:error.message};
@@ -3338,7 +3366,11 @@ async function publishToAeternalBlog(payload) {
 }
 
 async function requestAeternalBlogArticles(pathSuffix = "", options = {}) {
-  if(isBrain()) return remote("/api/internal/brain/blog",{toFlow:true});
+  if(isBrain()) {
+    if(options.method&&options.method!=="GET")throw new Error("Cerebro no modifica el blog.");
+    const slug=new URLSearchParams(String(pathSuffix).replace(/^\?/,"")).get("slug");
+    return remote("/api/internal/brain/blog"+(slug?`?slug=${encodeURIComponent(slug)}`:""),{toFlow:true});
+  }
   if (!aeternalBlogApiToken) {
     throw new Error("AETERNAL_BLOG_API_TOKEN no configurado para gestionar el blog.");
   }
@@ -3603,7 +3635,7 @@ async function publicationPreflight(payload, workerHealth = null) {
   const ok = (id, label, detail = "") => add(id, label, "ok", detail);
   const warn = (id, label, detail = "") => add(id, label, "warn", detail);
   const block = (id, label, detail = "") => add(id, label, "block", detail);
-  if (!String(payload?.caption || "").trim()) block("caption", "Falta texto", "Escribe un caption antes de publicar.");
+  if (!publicationBodyText(payload?.caption)) block("caption", "Falta contenido", "Escribe la publicación: el cierre de newsletter es solo la plantilla.");
   else ok("caption", "Texto OK", `${String(payload.caption || "").length} caracteres.`);
   if (targetId === "youtube") {
     if (youtubeUploadConfigured()) ok("youtube", "YouTube OK", `Publica como ${youtubePrivacyStatus}.`);
@@ -3663,6 +3695,7 @@ async function publicationPreflight(payload, workerHealth = null) {
     ok: !checks.some((check) => check.level === "block"),
     level: checks.some((check) => check.level === "block") ? "block" : checks.some((check) => check.level === "warn") ? "warn" : "ok",
     checks,
+    ...(targetId === "blog" ? {preview:(()=>{const p=aeternalBlogPayload(payload);return {kind:"blog",title:p.title,excerpt:p.excerpt,lede:p.lede,bodyHtml:p.body};})()} : targetId === "linkedin" && payload.options?.linkedinMode === "article" ? {preview:(()=>{const p=tituloYCuerpo(payload.caption);return {kind:"linkedin-article",title:p.titulo,text:p.cuerpo,bodyHtml:htmlSinTitulo(payload.captionHtml,p.titulo)};})()} : {}),
   };
 }
 
@@ -5880,7 +5913,8 @@ app.post("/api/publications/preflight", requireAuth, async (req, res) => {
   try {
     const targets = await readPublicationTargets();
     const requestedTargetId = String(req.body?.targetId || req.body?.target?.id || "instagram");
-    const target = targets.find((item) => item.id === requestedTargetId) || targets.find((item) => item.id === "instagram");
+    const target = targets.find((item) => item.id === requestedTargetId);
+    if (!target) return res.status(400).json({ area: "Publicaciones", error: `El destino «${requestedTargetId}» no está configurado. Selecciona un destino disponible o vuelve a configurarlo.` });
     const payload = cleanPublicationPayload({ ...req.body, action: req.body?.action || "publish", target });
     res.json({ ok: true, ...(await publicationPreflight(payload)) });
   } catch (error) {
@@ -6305,7 +6339,7 @@ app.post("/api/calendar/tasks", requireAuth, async (req, res) => {
     }
     tasks.push(...createdTasks);
     await writeCalendarTasks(tasks);
-    if (createdPosts.length) await writePublicationPosts([...createdPosts, ...posts].slice(0, 200));
+    if (createdPosts.length) await writePublicationPosts([...createdPosts, ...posts]);
     res.status(201).json({ task: createdTasks[0], tasks: createdTasks, posts: createdPosts });
   } catch (error) {
     res.status(400).json({ error: error.message });
@@ -6542,7 +6576,7 @@ app.post("/api/calendar/tasks/:id/prepare-instagram", requireAuth, async (req, r
       ok: true,
       task: taskUpdate,
       post: updatedPost,
-      posts: updatedPosts.slice(0, 50),
+      posts: updatedPosts,
       caption,
       mediaUrl,
       instagramUrl,
@@ -7568,7 +7602,7 @@ async function handlePublicationPosts(_, res) {
   try {
     const posts = await readPublicationPosts();
     await syncPublishedCalendarTasks(posts);
-    res.json({ posts: posts.slice(0, 50) });
+    res.json({ posts });
   } catch (error) {
     res.status(500).json({ error: `No se pudieron leer las publicaciones: ${error.message}` });
   }
@@ -7769,7 +7803,7 @@ montarEstadisticas(app, {
 
 montarMiVoz(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
 montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
-montarNewsletter(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin, ...(isExecutor()?{redactarNumero:body=>remote("/api/brain/newsletter",{method:"POST",body})}:{}), feedback:event=>enqueueFeedback(dataDirectory,event) });
+montarNewsletter(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin, weekly:isExecutor()?{load:()=>remote("/api/brain/newsletter/weekly"),sync:()=>remote("/api/brain/newsletter/weekly/sync",{method:"POST",body:{}})}:newsletterWeekly, ...(isExecutor()?{redactarNumero:body=>remote("/api/brain/newsletter",{method:"POST",body})}:{}), feedback:newsletterFeedback });
 montarVisibilidad(app, {
   readPublicationPosts,
   readPublicationTargets,
@@ -7852,7 +7886,7 @@ app.post("/api/publications/posts/:id/confirm", requireAuth, async (req, res) =>
     res.json({
       ok: true,
       post: posts[index],
-      posts: posts.slice(0, 50),
+      posts,
       ...publicationTrainingResponse(training),
     });
   } catch (error) {
@@ -8132,7 +8166,7 @@ app.post("/api/publications/posts/:id/media", requireAuth, async (req, res) => {
       updatedAt: now,
     };
     await writePublicationPosts(posts);
-    res.json({ ok: true, post: posts[index], posts: posts.slice(0, 50), media });
+    res.json({ ok: true, post: posts[index], posts, media });
   } catch (error) {
     res.status(500).json({ error: `No se pudo adjuntar la captura: ${error.message}` });
   }
@@ -8169,7 +8203,7 @@ async function registerManualDelivery(body = {}, {trustedCorrection=false} = {})
     const payload=cleanPublicationPayload({...body,action:'publish',manual:true,target:{id:targetId,name:targetName,kind:'comunidad',webhookPath:''},caption});
     post={...existing,...payload,...(trustedCorrection&&body.correctionAlreadyRecorded&&typeof body.correctionId==='string'?{correctionId:body.correctionId.slice(0,200)}:{}),id,action:'publish',status:'published_by_user_confirmation',manual:true,deliveryMode:'a mano',publicUrl,finalUrl:publicUrl,confirmedBy:'user',publishedAt:now,createdAt:existing?.createdAt||now,updatedAt:now,lastError:null,result:{ok:true,status:'published_by_user_confirmation',publicUrl},manualDeliveryKey:key};
     if(!post.originalCaption?.trim())post.originalCaption=existing?.originalCaption||caption;
-    await writePublicationPosts([post,...posts.filter(p=>p.id!==id)].slice(0,200));
+    await writePublicationPosts([post,...posts.filter(p=>p.id!==id)]);
     await rememberPublishedCalendarTask(post).catch(error=>{calendarError=error.message;});
   });
   // The confirmed delivery is durable before feedback; its failure cannot turn
@@ -8193,9 +8227,11 @@ async function handlePublicationSubmit(req, res) {
     const targets = await readPublicationTargets();
     const requestedTargetId = String(req.body?.targetId || req.body?.target?.id || "instagram");
     const manual = req.body?.manual === true || req.body?.options?.manual === true;
-    const target = manual ? {id:requestedTargetId,name:req.body?.target?.name||req.body?.targetName||requestedTargetId,kind:"comunidad",webhookPath:""} : targets.find((item) => item.id === requestedTargetId) || targets.find((item) => item.id === "instagram");
+    const target = manual ? {id:requestedTargetId,name:req.body?.target?.name||req.body?.targetName||requestedTargetId,kind:"comunidad",webhookPath:""} : targets.find((item) => item.id === requestedTargetId);
+    if (!target) return res.status(400).json({ error: `El destino «${requestedTargetId}» no está configurado. Selecciona un destino disponible o vuelve a configurarlo.` });
     payload = cleanPublicationPayload({ ...req.body, target });
     if(manual && payload.action !== "draft")return res.status(409).json({error:"Este destino tiene entrega manual: revisa el texto, publícalo en el sitio y registra su enlace real."});
+    if (["publish", "schedule", "review"].includes(payload.action) && !publicationBodyText(payload.caption)) return res.status(400).json({error:"Añade contenido antes de publicar: el cierre de newsletter es solo la plantilla."});
     if (!payload.caption && !(payload.action === "draft" && (payload.imageUrl || payload.videoUrl))) {
       return res.status(400).json({ error: "El caption es obligatorio" });
     }
@@ -8283,7 +8319,7 @@ async function handlePublicationSubmit(req, res) {
       };
       flowResult = post.result;
     }
-    await writePublicationPosts([post, ...posts.filter(item => item.id !== post.id)].slice(0, 200));
+    await writePublicationPosts([post, ...posts.filter(item => item.id !== post.id)]);
     if (payload.action === "publish" && post.publishedAt) {
       await rememberPublishedCalendarTask(post).catch(() => {});
     } else if (payload.action === "schedule") {

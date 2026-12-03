@@ -11,6 +11,7 @@ import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
 import MiVoz from "./MiVoz.jsx";
 import Newsletter from "./Newsletter.jsx";
+import { NEWSLETTER_SIGNUP_URL, LINKEDIN_NEWSLETTER_FOOTER, publicationBodyText } from "../publication-content.mjs";
 import { Aviso } from "./AvisosFlow.jsx";
 import { ETIQUETA } from "./notice-types.mjs";
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
@@ -4616,6 +4617,7 @@ function FormattedTextarea({
         className={`formatted-textarea ${className}`.trim()}
         contentEditable
         role="textbox"
+        aria-label={placeholder || "Contenido del texto"}
         aria-multiline="true"
         data-placeholder={placeholder}
         style={{ minHeight: `${Math.max(120, Number(rows || 6) * 28)}px` }}
@@ -5234,11 +5236,6 @@ function LearningPreview({ title = "Qué aprende", signals = [], empty = "Sin se
 }
 
 
-const NEWSLETTER_SIGNUP_URL = "https://flow-console-production.up.railway.app/newsletter";
-const LINKEDIN_NEWSLETTER_FOOTER = `Herramientas, pruebas y aprendizajes para trabajar con menos tareas repetitivas.
-Una carta cada semana. Apúntate aquí:
-${NEWSLETTER_SIGNUP_URL}`;
-
 function withNewsletterFooter(text, html = "") {
   const body = String(text || "");
   if (body.includes(NEWSLETTER_SIGNUP_URL)) return { text: body, html };
@@ -5321,6 +5318,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const mediaInputRef = useRef(null);
   const selectedTarget = useMemo(
     () => manualDestination || targets.find((target) => target.id === selectedTargetId)
+      || (selectedTargetId ? { id:selectedTargetId, name:`Destino ${selectedTargetId} (no disponible)`, kind:"destino no disponible", icon:"", color:"#687684", webhookPath:"", unavailable:true } : null)
       || targets.find((target) => target.id === "instagram")
       || {
         id: "instagram",
@@ -5453,7 +5451,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }, [publisherScreen, selectedTarget.id]);
 
   useEffect(() => {
-    if (publisherScreen !== "editor" || !selectedTarget?.id || selectedTarget.manual) return;
+    if (publisherScreen !== "editor" || !selectedTarget?.id || selectedTarget.manual || selectedTarget.unavailable) { setPreflight(null); return; }
+    setPreflight({level:"checking",checks:[]});
     const controller = new AbortController();
     const mediaUrl = imageUrl;
     const timer = window.setTimeout(() => {
@@ -5465,9 +5464,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           targetId: selectedTarget.id,
           target: selectedTarget,
           caption,
+          captionHtml,
           imageUrl: mediaUrl,
           videoUrl: ["youtube", "tiktok"].includes(selectedTarget.id) ? mediaUrl : "",
           options: {
+            title: publicationTitle,
+            linkUrl: publicationLinkUrl,
+            blogArticleDraft: selectedTarget.id === "blog" ? blogArticleDraft : undefined,
             linkedinMode: selectedTarget.id === "linkedin" ? linkedinMode : undefined,
             tiktokMode: selectedTarget.id === "tiktok" ? tiktokMode : undefined,
           },
@@ -5484,7 +5487,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [publisherScreen, selectedTarget, caption, imageUrl, linkedinMode, tiktokMode, channelStatus]);
+  }, [publisherScreen, selectedTarget, caption, captionHtml, imageUrl, linkedinMode, tiktokMode, channelStatus, publicationTitle, publicationLinkUrl, blogArticleDraft]);
 
   async function createTarget(event) {
     event.preventDefault();
@@ -5675,6 +5678,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   async function saveBlogArticleEdit() {
     if (!blogArticleDraft.slug) return;
+    if (!publicationBodyText(caption)) { setError("Añade el contenido del artículo antes de guardarlo."); return; }
     setBusy("blog-save");
     setError("");
     setMessage("");
@@ -5720,6 +5724,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   async function submit(action, options = {}) {
+    if (selectedTarget.unavailable) { setError("El destino de este borrador ya no está configurado. Vuelve a Destinos y elige expresamente dónde publicarlo."); return; }
+    if (action !== "draft" && !publicationBodyText(caption)) { setError("Añade el contenido de la publicación: el cierre de newsletter es solo la plantilla."); setComposeStep("content"); return; }
     if (action !== "draft" && selectedTarget.id === "instagram" && caption.length > 2200) {
       setError("El pie de foto supera los 2200 caracteres de Instagram. Acórtalo antes de enviar; no se recortará automáticamente.");
       setComposeStep("content"); return;
@@ -6021,9 +6027,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function openTarget(targetId) {
+    const changing = Boolean(selectedTargetId && targetId !== selectedTarget.id);
+    const hasContent = Boolean(publicationBodyText(caption) || imageUrl || publicationTitle || blogArticleDraft.title);
+    if (changing && hasContent && !window.confirm("¿Reutilizar el contenido abierto para este destino? El texto y el archivo se trasladan sin adaptación automática. Para empezar vacío, cancela y usa «Nueva publicación».")) return;
+    if (changing && !hasContent) reset();
     setManualDestination(null); setManualPublicUrl("");
     if (targetId !== selectedTarget.id) setEditingPostId("");
     if (targetId === "linkedin") addNewsletterFooter();
+    if (!hasContent) setPublicationDirty(false);
     setSelectedTargetId(targetId);
     setPublisherScreen("editor");
     setComposeStep("content");
@@ -6051,9 +6062,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const supportsRichCaption = selectedTarget.id === 'blog' || (selectedTarget.id === 'linkedin' && linkedinMode === 'article');
   const selectedChannel = (channelStatus?.channels || []).find((channel) => channel.id === selectedTarget.id);
   const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && ["pinterest", "instagram"].includes(selectedTarget.id);
-  const preflightBlocked = preflight?.level==='block'||preflight?.checks?.some((check) => check.level === "block");
+  const preflightBlocked = ['block','checking'].includes(preflight?.level)||preflight?.checks?.some((check) => check.level === "block");
   const previewMediaFit = "contain";
   const publishButtonLabel = (() => {
+    if (selectedTarget.unavailable) return "DESTINO NO DISPONIBLE";
     if (!selectedTarget.webhookPath) return "CONFIGURA ENTREGA";
     if (targetPending) return selectedTarget.id === "instagram" ? "REVISAR PUBLICADOR DE INSTAGRAM" : "PENDIENTE CONFIG";
     if (selectedTarget.id === "tiktok" && tiktokMode === "draft") return "PREPARAR PARA REVISAR";
@@ -6066,12 +6078,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (selectedTarget.id === "blog") return "PUBLICAR EN BLOG";
     return `ENVIAR A ${selectedTarget.name.toUpperCase()}`;
   })();
-  const disabled = !caption.trim() || Boolean(busy);
+  const disabled = !caption.trim() || Boolean(busy) || Boolean(selectedTarget.unavailable);
+  const publishContentMissing = !publicationBodyText(caption);
   const finalPublishAction = (
                   <Button
                     type="button"
                     kind="primary"
-                    disabled={disabled || !selectedTarget.webhookPath || targetPending || preflightBlocked}
+                    disabled={disabled || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked}
                     onClick={() => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit() : submit("publish"))}
                   >
                     {busy === "publish" || busy === "blog-save"
@@ -6219,11 +6232,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             <Newsletter key={newsletterOpportunityId||"newsletter"} api={api} initialBrief={newsletterBrief} initialOpportunityId={newsletterOpportunityId} />
           </section>
         ) : publisherScreen === "forums" ? (
-          <ForumHub
+          <section><button type="button" className="button" onClick={() => setPublisherScreen("hub")}>← Destinos de publicación</button><ForumHub
             initialWorkflowId={initialForumWorkflowId}
             initialNoticeId={initialForumNoticeId}
             initialPublicationMode={initialForumPublicationMode}
-          />
+          /></section>
         ) : manualDestination ? (
           <section className="panel publication-manual-editor">
             <div className="instagram-phone-head"><button type="button" className="button" onClick={()=>setPublisherScreen('hub')}>← Destinos</button><h3>Revisar para {selectedTarget.name}</h3></div>
@@ -6240,6 +6253,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           </section>
         ) : (
           <div ref={flowStepsRef} className="publication-editor-layout publication-flow" data-step={composeStep}>
+            {selectedTarget.unavailable && <p role="alert" className="publication-flow-feedback notice error">El destino original «{selectedTarget.id}» ya no está configurado. El contenido se conserva en el editor. Vuelve a Destinos y elige dónde continuar.</p>}
             <nav className="publication-flow-steps" aria-label="Pasos de la publicación">{[['content','1 · Contenido'],['media',isVideoTarget?'2 · Vídeo':'2 · Imagen'],['review','3 · Revisar y publicar']].map(([id,label])=><button type="button" key={id} aria-current={composeStep===id?'step':undefined} disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(id)}>{label}</button>)}</nav>
             {message&&<div className="publication-flow-feedback notice success" role="status">{message}</div>}{error&&<div className="publication-flow-feedback notice error" role="alert">{error}</div>}
             <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Cerebro · generar o revisar texto</summary>
@@ -6279,7 +6293,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </div>
                 )}
                 <div className="publication-flow-media" hidden={composeStep!=="media"}>
-                <h3>{isVideoTarget?'Vídeo de la publicación':'Imagen de la publicación'}</h3><p>Este archivo acompaña al texto. El material del generador solo se utiliza como referencia.</p>
+                <h3>{isVideoTarget?'Vídeo de la publicación':'Imagen de la publicación'}</h3><p>{isVideoTarget?'Selecciona un MP4, WebM o MOV.':'Selecciona una imagen JPG, PNG o WebP.'} Este archivo acompaña al texto. El material del generador solo se utiliza como referencia.</p>
                 <input
                   id="publication-media-input"
                   ref={mediaInputRef}
@@ -6336,7 +6350,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 {imageEditorOpen&&imageUrl&&!isVideoTarget&&<PublicationImageEditor imageUrl={imageUrl} original={mediaSource?.dataUrl} api={api} busy={mediaBusy} onApply={applyEditedImage} onClose={()=>setImageEditorOpen(false)}/>}
                 {!isVideoTarget&&<details className="publication-analysis-details"><summary>Detalles del análisis visual</summary><VisualAnalysisPanel analysis={visualAnalysis} busy={visualBusy} title="Análisis visual"/></details>}
                 <details ref={libraryRef} className="publication-library">
-                  <summary>Elegir otra imagen de la biblioteca</summary>
+                  <summary>{isVideoTarget?'Elegir otro vídeo de la biblioteca':'Elegir otra imagen de la biblioteca'}</summary>
                   {libraryItems.length ? (
                     <div className="publication-library-list">
                       {libraryItems.slice(0, 12).map((item) => (
@@ -6371,6 +6385,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                       <button
                         type="button"
                         className={linkedinMode === "post" ? "active" : ""}
+                        aria-pressed={linkedinMode === "post"}
                         onClick={() => setLinkedinMode("post")}
                       >
                         Crear publicación
@@ -6378,6 +6393,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                       <button
                         type="button"
                         className={linkedinMode === "article" ? "active" : ""}
+                        aria-pressed={linkedinMode === "article"}
                         onClick={() => setLinkedinMode("article")}
                       >
                         Escribir artículo
@@ -6398,6 +6414,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     <button
                       type="button"
                       className={tiktokMode === "draft" ? "active" : ""}
+                      aria-pressed={tiktokMode === "draft"}
                       onClick={() => setTiktokMode("draft")}
                     >
                       Dejar listo
@@ -6405,6 +6422,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     <button
                       type="button"
                       className={tiktokMode === "publish" ? "active" : ""}
+                      aria-pressed={tiktokMode === "publish"}
                       onClick={() => setTiktokMode("publish")}
                     >
                       Intentar publicar
@@ -6499,7 +6517,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
-                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}{publicationTitle && ['pinterest','youtube'].includes(selectedTarget.id) && <h4>{publicationTitle}</h4>}{!supportsRichCaption ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}<button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}
+                  {preflight?.preview?.title && <h4>{preflight.preview.title}</h4>}
+                  {preflight?.preview?.kind==='blog' && <><p><strong>Resumen de la tarjeta:</strong> {preflight.preview.excerpt}</p><p><strong>Entradilla:</strong> {preflight.preview.lede}</p></>}
+                  {imageUrl&&preflight?.preview?.kind!=='blog'&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}
+                  {publicationTitle && ['pinterest','youtube'].includes(selectedTarget.id) && <h4>{publicationTitle}</h4>}
+                  {preflight?.preview ? <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{__html:sanitizeCaptionHtml(preflight.preview.bodyHtml || generatedTextToCaptionHtml(preflight.preview.text || 'Falta el texto de la publicación.'))}}/> : !supportsRichCaption ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}
+                  {publishContentMissing && <p role="alert">Falta contenido: el cierre de newsletter es solo la plantilla.</p>}
+                  <button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
                 {preflight?.checks?.length ? (
@@ -6540,7 +6565,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   ) : null}
                   <Button
                     type="button"
-                    disabled={disabled || !selectedTarget.webhookPath || targetPending || preflightBlocked || !publicationScheduledAt || busy === "schedule"}
+                    disabled={disabled || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked || !publicationScheduledAt || busy === "schedule"}
                     onClick={() => submit("schedule")}
                   >
                     {busy === "schedule" ? "PROGRAMANDO..." : "PROGRAMAR"}

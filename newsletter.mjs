@@ -13,6 +13,8 @@ import {newsletterDraft} from "./brain/newsletter-draft.mjs";
 
 import crypto from "node:crypto";
 import {normalizarBloques, bloquesATexto, renderBloques} from "./newsletter-layout.mjs";
+import {assembleWeeklyNumber,markWeeklyEdit,newsletterContent,newsletterHash,updateWeeklySources,validateNewsletterBlocks,NEWSLETTER_LIMITS} from "./newsletter-assembly.mjs";
+import {brainScope} from "./brain/runtime.mjs";
 import fs from "./brain/storage.mjs";
 import path from "node:path";
 import express from "express";
@@ -22,6 +24,8 @@ import { avisoExterno } from "./avisos-flow.mjs";
 
 let d = null;
 let archivo = "";
+let mutationQueue=Promise.resolve();
+const sending=new Map();
 
 const WEB = "https://aeternal-flow.es/";
 const BREVO = "https://api.brevo.com/v3";
@@ -35,7 +39,7 @@ const remitente = () => ({ name: "Roberto Díaz · Æternal Flow", email: String
 async function leer() {
   try {
     const v = JSON.parse(await fs.readFile(archivo, "utf8"));
-    return { pendientes: v.pendientes || {}, listaId: v.listaId || 0, numeros: Array.isArray(v.numeros) ? v.numeros : [] };
+    return { ...v, pendientes: v.pendientes || {}, listaId: v.listaId || 0, numeros: Array.isArray(v.numeros) ? v.numeros : [] };
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     return { pendientes: {}, listaId: 0, numeros: [] };
@@ -47,6 +51,51 @@ async function guardar(v) {
   const tmp = `${archivo}.${crypto.randomUUID()}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(v, null, 2), { mode: 0o600 });
   await fs.rename(tmp, archivo);
+}
+
+// Providers run outside this queue. Merge their result into the latest state
+// instead of replacing a snapshot captured before a network/model request.
+function mutate(fn) {
+  const operation=mutationQueue.then(async()=>{
+    for(let attempt=0;attempt<3;attempt++){
+      try{return await brainScope.run(new Map(),async()=>{const v=await leer();const result=await fn(v);await guardar(v);return structuredClone(result);});}
+      catch(error){if(error.status!==409||error.latest||attempt===2)throw error;}
+    }
+  });mutationQueue=operation.catch(()=>{});return operation;
+}
+const findNumber=(v,id)=>{const n=v.numeros.find(number=>number.id===id);if(!n)throw Object.assign(new Error('Número no encontrado'),{status:404});return n;};
+const withHash=n=>({...n,contentHash:newsletterHash(n)});
+function guardNumber(n,body={},required=Boolean(n.autoWeekly)) {
+  if(n.estado==='enviado')throw new Error('Ya se envió: no se puede cambiar.');
+  if((required&&(typeof body.baseHash!=='string'||body.version!==n.autoWeekly?.version))||(body.baseHash!==undefined&&body.baseHash!==newsletterHash(n))){
+    throw Object.assign(new Error('El borrador ha cambiado. Recupera la versión actual antes de guardar o enviar.'),{status:409,latest:withHash(n)});
+  }
+  if(n.envioEnCurso)throw Object.assign(new Error('Hay un envío en curso. Espera su resultado antes de cambiar este correo.'),{status:409,latest:withHash(n)});
+}
+function feedbackFailure(error,message){return error.receipt||error.response||{ok:false,stored:false,correctionId:null,status:'failed',lessons:[],lessonCount:0,retryable:true,error:error.message,message};}
+
+async function syncWeekly({recreate=false}={}) {
+  if(!d.weekly)return {number:null,weekly:null};
+  let state;
+  try {state=await d.weekly.sync();if(!state?.edition&&d.weekly.load)state=await d.weekly.load();}
+  catch(error){
+    const current=await leer(),number=current.numeros.find(n=>n.autoWeekly&&n.estado!=='enviado')||null;
+    return {number:number?withHash(number):null,weekly:{...(current.weeklySnapshot||{}),numberId:number?.id||null,suppressed:Boolean(current.weeklySuppressed?.[current.weeklySnapshot?.edition?.id]),error:error.message}};
+  }
+  const result=await mutate(v=>{
+    // A slower concurrent sync must not roll evidence back to an older revision.
+    const known=v.weeklySnapshot?.edition,incoming=state?.edition;
+    if(known&&incoming&&(known.id===incoming.id&&Number(known.revision)>Number(incoming.revision)||Date.parse(known.createdAt)>Date.parse(incoming.createdAt)))state=v.weeklySnapshot;
+    const edition=state?.edition||null;v.weeklySnapshot={edition,coverage:state?.coverage||null};v.weeklySuppressed||={};
+    if(recreate&&edition?.id)delete v.weeklySuppressed[edition.id];
+    const suppressed=Boolean(edition&&v.weeklySuppressed[edition.id]);
+    let number=edition?v.numeros.find(n=>n.autoWeekly?.editionId===edition.id):null;
+    if(edition&&!suppressed){
+      const next=assembleWeeklyNumber(number,edition);
+      if(number)Object.assign(number,next);else {number=next;v.numeros.unshift(number);}
+    }
+    return {number:number?withHash(number):null,weekly:{...v.weeklySnapshot,numberId:number?.id||null,suppressed}};
+  });return result;
 }
 
 async function brevo(metodo, ruta, cuerpo) {
@@ -86,7 +135,7 @@ async function listaId(v) {
     lista = await brevo("POST", "/contacts/lists", { name: NOMBRE_LISTA, folderId: carpeta.id });
   }
   v.listaId = lista.id;
-  await guardar(v);
+  await mutate(current=>{current.listaId=lista.id;return lista.id;});
   return v.listaId;
 }
 
@@ -114,12 +163,12 @@ function demasiados(ip) {
 export async function pedirAlta(email, origen) {
   const correo = texto(email, 254).toLowerCase();
   if (!RE_CORREO.test(correo)) throw new Error("correo no válido");
-  const v = await leer();
-  const hace3dias = Date.now() - 3 * 24 * 3600 * 1000;
-  for (const [t, p] of Object.entries(v.pendientes)) if (Date.parse(p.fecha) < hace3dias) delete v.pendientes[t];
   const token = crypto.randomBytes(24).toString("base64url");
-  v.pendientes[token] = { email: correo, fecha: new Date().toISOString() };
-  await guardar(v);
+  await mutate(v=>{
+    const hace3dias = Date.now() - 3 * 24 * 3600 * 1000;
+    for (const [t, p] of Object.entries(v.pendientes)) if (Date.parse(p.fecha) < hace3dias) delete v.pendientes[t];
+    v.pendientes[token] = { email: correo, fecha: new Date().toISOString() };return token;
+  });
   const enlace = `${origen}/newsletter/confirmar?t=${token}`;
   await brevo("POST", "/smtp/email", {
     sender: remitente(),
@@ -140,8 +189,7 @@ export async function confirmarAlta(token) {
   if (!p) return null;
   const id = await listaId(v);
   await brevo("POST", "/contacts", { email: p.email, listIds: [id], updateEnabled: true });
-  delete v.pendientes[token];
-  await guardar(v);
+  await mutate(current=>{delete current.pendientes[token];return true;});
   await avisoExterno({ clave: `suscriptor:${p.email}`, tipo: "suscriptor", titulo: "Nuevo suscriptor a la newsletter", texto: p.email.replace(/^(.).*(@.*)$/, "$1…$2") }).catch(() => {});
   return p.email;
 }
@@ -161,9 +209,11 @@ async function articulosRecientes(dias) {
   }
 }
 
-export async function escribirNumero({ notas = "", persistir = true, opportunityId = "" } = {}) {
+export async function escribirNumero({ notas = "", persistir = true, opportunityId = "", currentDraft = null, materialConfirmado = [], editionId = "" } = {}) {
   if (d.redactarNumero) {
-    const numero=await d.redactarNumero({notas,opportunityId});const v=await leer();v.numeros.unshift(numero);v.numeros=v.numeros.slice(0,60);await guardar(v);return numero;
+    const numero=await d.redactarNumero({notas,opportunityId,currentDraft,materialConfirmado,editionId});
+    const content=normalizeDraft(numero);Object.assign(numero,content);
+    if(persistir)await mutate(v=>{v.numeros.unshift(numero);return numero;});return withHash(numero);
   }
   const v = await leer();
   const ultimo = v.numeros.find((n) => n.estado === "enviado");
@@ -181,22 +231,28 @@ export async function escribirNumero({ notas = "", persistir = true, opportunity
           "Escribes la newsletter de Roberto Díaz (Æternal Flow): un correo personal a gente que se ha apuntado porque le interesa lo que hace. Primera persona, como una carta a alguien que te conoce un poco.",
           "Elige estructura y extensión según el tema, sin cuotas de palabras: una lectura editorial, un ejemplo práctico o un especial cuando esté justificado. Usa lo publicado con su enlace y las notas del autor. No fuerces un descargable ni una guía cada semana. Nada de «en esta edición» ni boletín corporativo. Puede cerrar con una pregunta concreta al lector si encaja.",
           "No inventes nada: ni avances, ni cifras, ni fechas. Si hay poco que contar, que sea corto.",
+          "Si hay un borrador_actual, conserva sus decisiones y correcciones y desarrolla a partir de él, las notas del autor y el material_confirmado. El material es evidencia de publicaciones reales: no lo conviertas en nuevos hechos, resultados, recursos ni imágenes inexistentes. Usa los enlaces aportados. Devuelve una propuesta completa revisable; no envías nada.",
           "Markdown sencillo (## para algún apartado si hace falta, listas, **negritas**, [enlaces](url)). Sin título #. Termina firmando «Roberto».",
           "Responde solo JSON con asunto, preencabezado, cuerpo (Markdown completo) y bloques de maquetación. Los bloques conservan TODO el contenido, no son un resumen. Tipos: titulo (titulo), texto (texto), imagen (url, alt, pie), destacado (titulo, texto), columnas (texto, derecha), recomendacion (titulo, texto, url), boton (titulo, url), separador. Usa hasta 20 bloques con una jerarquía clara, acento sobrio y respiración; no anides objetos. Solo usa URLs aportadas. Si propones una imagen no disponible, deja url vacía y explica qué preparar en alt, nunca inventes una imagen. No anuncies recursos no terminados. Cada bloque puede tener color (#315e4d, #426b9b, #8b703d, #75658e o #333333), tamano (14,16,18,20), espacio (12,20,28) y alineacion (left,center,right).",
           voz,
         ].filter(Boolean).join("\n"),
       },
-      { role: "user", content: JSON.stringify({ publicado_desde_el_ultimo_envio: articulos, notas_de_roberto: texto(notas, 1500), dias_desde_el_ultimo: ultimo ? dias : null }) },
+      { role: "user", content: JSON.stringify({ publicado_desde_el_ultimo_envio: materialConfirmado.length?[]:articulos, material_confirmado:materialConfirmado, borrador_actual:currentDraft, editionId, notas_de_roberto: texto(notas, 6000), dias_desde_el_ultimo: ultimo ? dias : null }) },
     ],
   });
   const j = JSON.parse(String(r.text).replace(/^```(?:json)?\s*|\s*```$/g, ""));
   const ahora = new Date().toISOString();
-  const contenido=newsletterDraft(j);
+  const contenido=normalizeDraft(j);
   const numero = { id: crypto.randomUUID(), opportunityId:texto(opportunityId,200), ...contenido, original:contenido.cuerpo, estado: "borrador", creado: ahora, actualizado: ahora };
-  if(persistir){v.numeros.unshift(numero);
-  v.numeros = v.numeros.slice(0, 60);
-  await guardar(v);}
-  return numero;
+  if(persistir)await mutate(current=>{current.numeros.unshift(numero);return numero;});
+  return withHash(numero);
+}
+
+function normalizeDraft(value) {
+  if(typeof value?.cuerpo==='string'&&value.cuerpo.length>NEWSLETTER_LIMITS.body)throw new Error('La propuesta supera 20000 caracteres. Pide una versión más breve; el borrador se conserva.');
+  const raw=Array.isArray(value?.bloques)?value.bloques:Array.isArray(value?.cuerpo)?value.cuerpo:null;
+  if(raw)validateNewsletterBlocks(raw);
+  const result=newsletterDraft(value);validateNewsletterBlocks(result.bloques);return result;
 }
 
 const htmlDeNumero = (n) => plantilla({
@@ -217,53 +273,73 @@ async function campana(n, v) {
   return c.id;
 }
 
-export async function enviarNumero(id, { prueba = false } = {}) {
-  const v = await leer();
-  const n = v.numeros.find((x) => x.id === id);
-  if (!n) throw Object.assign(new Error("Número no encontrado"), { status: 404 });
-  if (n.estado === "enviado") throw new Error("Este número ya se envió.");
-  if (!n.asunto || !n.cuerpo.trim()) throw new Error("Falta el asunto o el texto.");
-  if (prueba) {
-    await brevo("POST", "/smtp/email", { sender: remitente(), to: [{ email: remitente().email }], subject: `[Prueba] ${n.asunto}`, htmlContent: htmlDeNumero(n).replace("{{ unsubscribe }}", "#") });
-    n.prueba = new Date().toISOString();
-  } else {
-    // Si se ha cambiado algo desde que se creó la campaña, se rehace con el texto bueno.
-    if (n.campanaId && n.campanaActualizada !== n.actualizado) {
-      await brevo("PUT", `/emailCampaigns/${n.campanaId}`, { subject: n.asunto, htmlContent: htmlDeNumero(n) });
-    }
-    const cid = await campana(n, v);
-    await brevo("POST", `/emailCampaigns/${cid}/sendNow`);
-    Object.assign(n, { estado: "enviado", enviado: new Date().toISOString() });
-    // Keep the completed delivery durable before a slower, fallible analysis.
-    await guardar(v);
-    if (typeof n.original === "string" && n.original.trim() && n.original.trim() !== n.cuerpo.trim()) {
-      n.feedback = await registrarCorreccion({ antes: n.original, despues: n.cuerpo, donde: `newsletter: ${n.asunto}` }).catch(error => ({
-        ok: false, stored: false, correctionId: null, status: "failed", lessons: [], lessonCount: 0, retryable: true,
-        error: error.message, message: "La newsletter se envió, pero no se pudo registrar su corrección en Cerebro.",
-      }));
-      n.lecciones = n.feedback.ok ? n.feedback.lessons.map(l => l.texto) : [];
-    }
-  }
-  n.campanaActualizada = n.actualizado;
-  await guardar(v);
+export async function enviarNumero(id, { prueba = false, ...guard } = {}) {
+  if(sending.has(id))throw Object.assign(new Error('Este correo ya tiene un envío en curso.'),{status:409});
+  const operation=deliverNumber(id,{prueba,...guard});sending.set(id,operation);
+  try{return await operation;}finally{sending.delete(id);}
+}
+async function deliverNumber(id,{prueba,...guard}) {
+  if(!clave())throw Object.assign(new Error('Falta la clave de Brevo: ponla con poner-clave.command.'),{status:503});
+  const token=crypto.randomUUID();
+  let n=await mutate(v=>{
+    const current=findNumber(v,id);guardNumber(current,guard);
+    if(!current.asunto||!current.cuerpo.trim())throw new Error('Falta el asunto o el texto.');
+    current.envioEnCurso={token,prueba,startedAt:new Date().toISOString(),baseHash:newsletterHash(current)};
+    return current;
+  });
+  let deliveryAttempted=false;
   try {
-    await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null,opportunityId:n.opportunityId||null}});
-  } catch (error) {
-    n.feedbackResultado = { ok:false, stored:false, status:"failed", retryable:true, error:error.message,
-      message:`${prueba ? "La prueba" : "La newsletter"} se envió, pero no se pudo registrar el resultado en Cerebro.` };
-    await guardar(v).catch(persistenceError => { n.feedbackResultado.persistenceError = persistenceError.message; });
+    if(prueba){
+      deliveryAttempted=true;
+      await brevo('POST','/smtp/email',{sender:remitente(),to:[{email:remitente().email}],subject:`[Prueba] ${n.asunto}`,htmlContent:htmlDeNumero(n).replace('{{ unsubscribe }}','#')});
+    }else{
+      if(n.campanaId&&n.campanaActualizada!==n.actualizado)await brevo('PUT',`/emailCampaigns/${n.campanaId}`,{subject:n.asunto,htmlContent:htmlDeNumero(n)});
+      const cid=await campana(n,await leer());
+      await mutate(v=>{const current=findNumber(v,id);if(current.envioEnCurso?.token!==token)throw new Error('El estado del envío cambió.');current.campanaId=cid;current.campanaActualizada=n.actualizado;return current;});
+      deliveryAttempted=true;
+      await brevo('POST',`/emailCampaigns/${cid}/sendNow`);
+    }
+    // Record a completed delivery before any model or feedback event. A later
+    // failure must not make a successful send look like a draft to send again.
+    n=await mutate(v=>{
+      const current=findNumber(v,id);if(current.envioEnCurso?.token!==token)throw new Error('El estado del envío cambió.');
+      if(prueba)current.prueba=new Date().toISOString();else Object.assign(current,{estado:'enviado',enviado:new Date().toISOString()});
+      current.campanaActualizada=current.actualizado;delete current.envioEnCurso;delete current.errorEnvio;return current;
+    });
+  }catch(error){
+    await mutate(v=>{
+      const current=findNumber(v,id);if(current.envioEnCurso?.token===token){
+        current.errorEnvio=error.message;
+        if(deliveryAttempted)current.envioEnCurso={...current.envioEnCurso,status:'uncertain',message:'Comprueba el resultado en Brevo antes de reintentar: la entrega podría haberse realizado.'};
+        else delete current.envioEnCurso;
+      }return current;
+    }).catch(()=>{});
+    throw error;
   }
-  return n;
+  if(!prueba&&typeof n.original==='string'&&n.original.trim()&&n.original.trim()!==n.cuerpo.trim()){
+    const receipt=await registrarCorreccion({antes:n.original,despues:n.cuerpo,donde:`newsletter: ${n.asunto}`,context:{numberId:n.id,editionId:n.autoWeekly?.editionId,sourceIds:n.autoWeekly?.insertedSourceIds||[]}})
+      .catch(error=>feedbackFailure(error,'La newsletter se envió, pero no se pudo registrar su corrección en Cerebro.'));
+    n.feedback=receipt;n.lecciones=receipt.ok?(receipt.lessons||[]).map(l=>l.texto):[];
+    await mutate(v=>{Object.assign(findNumber(v,id),{feedback:n.feedback,lecciones:n.lecciones});return true;}).catch(error=>{n.feedbackPersistenceError=error.message;});
+  }
+  try {
+    await d.feedback?.({id:`newsletter:${n.id}:${n.actualizado}:${prueba?'test':'sent'}`,kind:'newsletter_result',number:{id:n.id,subject:n.asunto,text:n.cuerpo,status:n.estado,test:prueba,sentAt:n.enviado||null,opportunityId:n.opportunityId||null,editionId:n.autoWeekly?.editionId||null,sourceIds:n.autoWeekly?.insertedSourceIds||[]}});
+  }catch(error){
+    n.feedbackResultado={ok:false,stored:false,status:'failed',retryable:true,error:error.message,message:`${prueba?'La prueba':'La newsletter'} se envió, pero no se pudo registrar el resultado en Cerebro.`};
+    await mutate(v=>{findNumber(v,id).feedbackResultado=n.feedbackResultado;return true;}).catch(error=>{n.feedbackResultado.persistenceError=error.message;});
+  }
+  return withHash(n);
 }
 
 export async function cifras() {
   if (!clave()) return { conectado: false };
   const v = await leer();
   const salida = { conectado: true, suscriptores: null, envios: [], pendientes: Object.keys(v.pendientes).length };
+  const measured=(...values)=>values.map(value=>typeof value==='number'||typeof value==='string'&&value.trim()?Number(value):null).find(value=>value!==null&&Number.isFinite(value)&&value>=0)??null;
   try {
     const id = await listaId(v);
     const l = await brevo("GET", `/contacts/lists/${id}`);
-    salida.suscriptores = l.uniqueSubscribers ?? l.totalSubscribers ?? 0;
+    salida.suscriptores = measured(l.uniqueSubscribers,l.totalSubscribers);
   } catch (e) {
     salida.error = e.message;
   }
@@ -271,7 +347,7 @@ export async function cifras() {
     const c = await brevo("GET", "/emailCampaigns?status=sent&limit=6&offset=0&sort=desc&statistics=globalStats");
     salida.envios = (c.campaigns || []).map((x) => {
       const s = x.statistics?.globalStats || {};
-      return { asunto: x.subject, fecha: x.sentDate, entregados: s.delivered ?? 0, abiertos: s.uniqueViews ?? 0, clics: s.uniqueClicks ?? 0, bajas: s.unsubscriptions ?? 0 };
+      return { asunto: x.subject, fecha: x.sentDate, entregados: measured(s.delivered), abiertos: measured(s.uniqueViews), clics: measured(s.uniqueClicks), bajas: measured(s.unsubscriptions) };
     });
   } catch { /* sin envíos todavía */ }
   return salida;
@@ -292,7 +368,7 @@ export function montarNewsletter(app, dependencias) {
     try {
       res.json(await fn(req));
     } catch (error) {
-      res.status(error.status || 400).json({ error: error.message });
+      res.status(error.status || 400).json({ error: error.message, ...(error.latest?{number:error.latest}:{} ) });
     }
   };
 
@@ -330,34 +406,82 @@ export function montarNewsletter(app, dependencias) {
   app.post("/api/newsletter/vista-previa", requireAuth, responder((req) => ({
     html: htmlDeNumero({ preencabezado: texto(req.body?.preencabezado,180), cuerpo: texto(req.body?.cuerpo, 20000), ...(Array.isArray(req.body?.bloques) ? {bloques: normalizarBloques(req.body.bloques)} : {}) }),
   })));
-  app.get("/api/newsletter", requireAuth, responder(async () => ({ ...(await cifras()), numeros: (await leer()).numeros, remitente: remitente().email })));
-  app.post("/api/newsletter/borrador", requireAuth, responder(async () => {
-    const v=await leer();const ahora=new Date().toISOString();const n={id:crypto.randomUUID(),asunto:"Nuevo correo",preencabezado:"",cuerpo:"",original:"",bloques:[],estado:"borrador",creado:ahora,actualizado:ahora};v.numeros.unshift(n);v.numeros=v.numeros.slice(0,60);await guardar(v);return n;
+  app.get('/api/newsletter',requireAuth,responder(async()=>{
+    const synced=await syncWeekly();return {...await cifras(),numeros:(await leer()).numeros.map(withHash),remitente:remitente().email,weekly:synced.weekly};
   }));
-  app.post("/api/newsletter/numeros", requireAuth, responder((req) => escribirNumero({ notas: req.body?.notas, opportunityId:req.body?.opportunityId })));
-  app.patch("/api/newsletter/numeros/:id", requireAuth, responder(async (req) => {
-    const v = await leer();
-    const n = v.numeros.find((x) => x.id === req.params.id);
-    if (!n) throw Object.assign(new Error("Número no encontrado"), { status: 404 });
-    if (n.estado === "enviado") throw new Error("Ya se envió: no se puede cambiar.");
-    const antes=n.cuerpo;
-    if (typeof req.body?.preencabezado === "string") n.preencabezado = texto(req.body.preencabezado,180);
-    if (typeof req.body?.asunto === "string") n.asunto = texto(req.body.asunto, 120);
-    if (typeof req.body?.cuerpo === "string") n.cuerpo = texto(req.body.cuerpo, 20000);
-    if (Array.isArray(req.body?.bloques)) { n.bloques = normalizarBloques(req.body.bloques); n.cuerpo = bloquesATexto(n.bloques).slice(0,20000); }
-    n.actualizado = new Date().toISOString();
-    await guardar(v);
-    if(antes!==n.cuerpo)await d.feedback?.({id:`newsletter-correction:${n.id}:${n.actualizado}`,kind:'correction',before:antes,after:n.cuerpo,where:`newsletter: ${n.asunto}`});
+  app.post('/api/newsletter/semanal/sync',requireAuth,responder(()=>syncWeekly()));
+  app.post('/api/newsletter/semanal/recrear',requireAuth,responder(()=>syncWeekly({recreate:true})));
+  app.post('/api/newsletter/borrador',requireAuth,responder(async()=>{
+    const ahora=new Date().toISOString(),n={id:crypto.randomUUID(),asunto:'Nuevo correo',preencabezado:'',cuerpo:'',original:'',bloques:[],estado:'borrador',creado:ahora,actualizado:ahora};
+    return mutate(v=>{v.numeros.unshift(n);return withHash(n);});
+  }));
+  app.post('/api/newsletter/numeros',requireAuth,responder(req=>escribirNumero({notas:req.body?.notas,opportunityId:req.body?.opportunityId})));
+  app.patch('/api/newsletter/numeros/:id',requireAuth,responder(async req=>{
+    const body=req.body||{};
+    const saved=await mutate(v=>{
+      const n=findNumber(v,req.params.id);guardNumber(n,body);const previous=structuredClone(n);
+      if(typeof body.preencabezado==='string')n.preencabezado=texto(body.preencabezado,180);
+      if(typeof body.asunto==='string')n.asunto=texto(body.asunto,120);
+      if(Array.isArray(body.bloques))Object.assign(n,validateNewsletterBlocks(body.bloques));
+      else if(typeof body.cuerpo==='string'){
+        if(body.cuerpo.length>NEWSLETTER_LIMITS.body)throw new Error('El correo supera 20000 caracteres. Reduce el contenido antes de guardar.');
+        n.cuerpo=body.cuerpo;n.bloques=normalizarBloques((body.cuerpo.match(/[\s\S]{1,6000}/g)||[]).map((text,index)=>({id:'manual-'+index,tipo:'texto',texto:text})));
+      }
+      markWeeklyEdit(n,previous,{blocksSupplied:Array.isArray(body.bloques)});
+      n.actualizado=new Date().toISOString();return {number:withHash(n),before:previous.cuerpo};
+    });
+    const n=saved.number;
+    if(saved.before!==n.cuerpo&&saved.before.trim()&&n.cuerpo.trim()&&d.feedback){
+      n.feedbackCorreccion=await Promise.resolve().then(()=>d.feedback({id:`newsletter-correction:${n.id}:${newsletterHash(n)}`,kind:'correction',before:saved.before,after:n.cuerpo,where:`newsletter: ${n.asunto}`,context:{numberId:n.id,editionId:n.autoWeekly?.editionId,sourceIds:n.autoWeekly?.insertedSourceIds||[]}}))
+        .catch(error=>feedbackFailure(error,'El borrador está guardado, pero Cerebro no pudo registrar esta corrección.'));
+      if(n.feedbackCorreccion)await mutate(v=>{const current=findNumber(v,n.id);if(newsletterHash(current)===n.contentHash)current.feedbackCorreccion=n.feedbackCorreccion;return true;}).catch(error=>{n.feedbackPersistenceError=error.message;});
+    }
     return n;
   }));
-  app.post("/api/newsletter/numeros/:id/prueba", requireAuth, responder((req) => enviarNumero(req.params.id, { prueba: true })));
-  app.post("/api/newsletter/numeros/:id/enviar", requireAuth, responder((req) => enviarNumero(req.params.id)));
-  app.delete("/api/newsletter/numeros/:id", requireAuth, responder(async (req) => {
-    const v = await leer();
-    v.numeros = v.numeros.filter((x) => x.id !== req.params.id || x.estado === "enviado");
-    await guardar(v);
-    return { ok: true };
+  app.post('/api/newsletter/numeros/:id/fuentes',requireAuth,responder(async req=>{
+    const number=await mutate(v=>{const n=findNumber(v,req.params.id);guardNumber(n,req.body);return updateWeeklySources(n,req.body);});
+    const v=await leer();return {number,weekly:{...(v.weeklySnapshot||{}),numberId:number.id,suppressed:false}};
   }));
+  app.post('/api/newsletter/numeros/:id/ampliar',requireAuth,responder(async req=>{
+    const requestId=crypto.randomUUID();
+    const base=await mutate(v=>{
+      const n=findNumber(v,req.params.id);guardNumber(n,req.body);n.proposalRequest={id:requestId,baseHash:newsletterHash(n)};return withHash(n);
+    });
+    const sourceIds=base.autoWeekly?.insertedSourceIds||[];
+    const materialConfirmado=sourceIds.map(id=>{const entry=base.autoWeekly.sourceLedger[id];return entry?.insertedSource||entry?.source;}).filter(Boolean);
+    let generated;
+    try {generated=await escribirNumero({notas:req.body?.notas,persistir:false,currentDraft:newsletterContent(base),materialConfirmado,editionId:base.autoWeekly?.editionId||'',opportunityId:base.opportunityId||''});}
+    catch(error){await mutate(v=>{const n=findNumber(v,base.id);if(n.proposalRequest?.id===requestId)delete n.proposalRequest;return true;}).catch(()=>{});throw error;}
+    const proposal={id:requestId,content:newsletterContent(generated),baseHash:base.contentHash,sourceIds,createdAt:new Date().toISOString()};
+    const number=await mutate(v=>{
+      const n=findNumber(v,base.id);if(n.estado==='enviado')throw Object.assign(new Error('El correo se envió mientras se preparaba la propuesta.'),{status:409,latest:withHash(n)});
+      if(n.proposalRequest?.id!==requestId)throw Object.assign(new Error('Se pidió otra propuesta más reciente. El borrador está conservado.'),{status:409,latest:withHash(n)});
+      n.proposal=proposal;delete n.proposalRequest;return withHash(n);
+    });return {number,proposal};
+  }));
+  app.post('/api/newsletter/numeros/:id/propuesta/aplicar',requireAuth,responder(req=>mutate(v=>{
+    const n=findNumber(v,req.params.id);guardNumber(n,req.body);const proposal=n.proposal;
+    if(!proposal||proposal.id!==req.body?.proposalId||proposal.baseHash!==newsletterHash(n))throw Object.assign(new Error('La propuesta corresponde a un borrador anterior. Revisa o genera una nueva propuesta.'),{status:409,latest:withHash(n)});
+    const previous=structuredClone(n);Object.assign(n,proposal.content,{original:proposal.content.cuerpo,actualizado:new Date().toISOString(),appliedProposalId:proposal.id});
+    markWeeklyEdit(n,previous);delete n.proposal;return withHash(n);
+  })));
+  app.post('/api/newsletter/numeros/:id/prueba',requireAuth,responder(req=>enviarNumero(req.params.id,{...req.body,prueba:true})));
+  app.post('/api/newsletter/numeros/:id/enviar',requireAuth,responder(req=>enviarNumero(req.params.id,{...req.body,prueba:false})));
+  app.post('/api/newsletter/numeros/:id/desbloquear-envio',requireAuth,responder(req=>mutate(v=>{
+    const n=findNumber(v,req.params.id),body=req.body||{},attempt=n.envioEnCurso;
+    if(n.estado==='enviado'||attempt?.status!=='uncertain')throw Object.assign(new Error('Este correo no tiene un envío incierto que desbloquear.'),{status:409,latest:withHash(n)});
+    if(body.confirmadoNoEnviado!==true)throw new Error('Confirma que has comprobado en Brevo que el envío no se realizó.');
+    if(body.attemptToken!==attempt.token||body.baseHash!==newsletterHash(n))throw Object.assign(new Error('El intento o el borrador cambió. Recarga antes de continuar.'),{status:409,latest:withHash(n)});
+    n.revisionEnvio={attemptToken:attempt.token,result:'not_sent',confirmedBy:'user',at:new Date().toISOString()};
+    delete n.envioEnCurso;
+    return withHash(n);
+  })));
+  app.delete('/api/newsletter/numeros/:id',requireAuth,responder(req=>mutate(v=>{
+    const n=findNumber(v,req.params.id);guardNumber(n,req.body);
+    if(n.autoWeekly){v.weeklySuppressed||={};v.weeklySuppressed[n.autoWeekly.editionId]={deletedAt:new Date().toISOString(),numberId:n.id};}
+    v.numeros=v.numeros.filter(number=>number.id!==n.id);return {ok:true,suppressed:Boolean(n.autoWeekly)};
+  })));
+
 }
 
 export const _interno = { leer, guardar, plantilla, htmlDeNumero, RE_CORREO };

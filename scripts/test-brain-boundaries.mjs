@@ -13,10 +13,12 @@ const app=express();app.use(express.json());let requests=[],fail=false,failedEve
 app.use((req,res)=>{requests.push({path:req.path,body:req.body});if(fail||req.body?.id===failedEventId)return res.status(503).json({error:'offline'});res.json(req.path.includes('/documents/')?{value:{rules:'central'},version:1}:{ok:true});});
 const brain=app.listen(0,'127.0.0.1');await new Promise(r=>brain.once('listening',r));
 process.env.FLOW_BRAIN_URL=`http://127.0.0.1:${brain.address().port}`;process.env.FLOW_BRAIN_TOKEN='test-token';process.env.FLOW_EXECUTOR_ONLY='true';
-const flow=express();flow.use(express.json());mountBrainBridge(flow,{dataDirectory:dir,requireAuth:(req,res,next)=>req.headers.cookie==='session=yes'?next():res.status(401).json({error:'No autorizado'})});
+const blogReads=[];
+const flow=express();flow.use(express.json());mountBrainBridge(flow,{dataDirectory:dir,requestAeternalBlogArticles:async(suffix,options)=>{blogReads.push({suffix,options});return {article:{slug:'artículo de prueba',body:'Detalle real controlado'}};},requireAuth:(req,res,next)=>req.headers.cookie==='session=yes'?next():res.status(401).json({error:'No autorizado'})});
 flow.post('/api/publications/post',(_,res)=>res.json({executor:true}));
 const server=flow.listen(0,'127.0.0.1');await new Promise(r=>server.once('listening',r));const base=`http://127.0.0.1:${server.address().port}`;
 try{
+ const detail=await fetch(base+'/api/internal/brain/blog?slug='+encodeURIComponent('artículo de prueba'),{headers:{authorization:'Bearer test-token'}});assert.equal(detail.status,200);assert.equal((await detail.json()).article.body,'Detalle real controlado');assert.equal(blogReads.at(-1).suffix,'?slug='+encodeURIComponent('artículo de prueba'));assert.equal(blogReads.at(-1).options,undefined);
  assert.equal((await fetch(base+'/api/visibilidad')).status,401);
  assert.equal((await fetch(base+'/api/visibilidad',{headers:{cookie:'session=yes'}})).status,200);
  process.env.FLOW_CATALOG_SYNC_TOKEN='catalog-only';
@@ -47,6 +49,7 @@ try{
  const count=requests.length;await finishCutover(dir);assert.equal(requests.length,count);
 
  process.env.FLOW_EXECUTOR_ONLY='false';process.env.FLOW_ROLE='brain';
+ const blogReadCount=blogReads.length;assert.equal((await fetch(base+'/api/internal/brain/blog?slug=blocked',{method:'PUT',headers:{authorization:'Bearer test-token','content-type':'application/json'},body:'{}'})).status,403);assert.equal(blogReads.length,blogReadCount,'The brain never forwards a blog write');
  assert.equal((await fetch(base+'/api/publications/post',{method:'POST',headers:{authorization:'Bearer test-token','content-type':'application/json'},body:'{}'})).status,403);
  assert.equal((await fetch(base+'/api/newsletter/numeros/a/enviar',{method:'POST',headers:{authorization:'Bearer test-token'}})).status,403);
  assert.equal((await fetch(base+'/api/calendar/tasks',{method:'POST',headers:{authorization:'Bearer test-token'}})).status,403);

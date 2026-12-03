@@ -1,13 +1,14 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 const MaquetadorNewsletter = lazy(() => import("./MaquetadorNewsletter.jsx"));
 import Visibilidad from "./Visibilidad.jsx";
 import useUnsavedChanges from "./useUnsavedChanges.js";
 import "./workspace-usability.css";
+import "./newsletter-workspace.css";
 
 // Newsletter (newsletter.mjs, con Brevo): suscriptores, números escritos con tu voz, prueba y envío.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" }) : "");
-const pct = (a, b) => (b ? `${Math.round((a / b) * 100)} %` : "—");
+const pct = (a, b) => (Number.isFinite(a) && Number.isFinite(b) && b > 0 ? `${Math.round((a / b) * 100)} %` : "—");
 
 function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, bloques, cambiarBloques, preencabezado, cambiarPreencabezado, api, disabled = false }) {
   const editor = useRef(null);
@@ -73,153 +74,125 @@ function EditorNewsletter({ asunto, cuerpo, cambiarAsunto, cambiarCuerpo, bloque
 }
 
 function readNumberDraft(id) { try { return JSON.parse(localStorage.getItem('flow-newsletter-draft:'+id)||'null'); } catch { return null; } }
-function clearNumberDraft(id,snapshot) { try { const key='flow-newsletter-draft:'+id;const current=localStorage.getItem(key);if(!current||current===JSON.stringify(snapshot))localStorage.removeItem(key); } catch { /* No borrar otro borrador si el almacenamiento no se puede leer. */ } }
 function Enviado({ n, api }) {
   const [html,setHtml]=useState(''),[error,setError]=useState('');
   useEffect(()=>{let active=true;api('/newsletter/vista-previa',{method:'POST',body:JSON.stringify({cuerpo:n.cuerpo,bloques:n.bloques,preencabezado:n.preencabezado})}).then(r=>{if(active)setHtml(r.html);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[api,n.cuerpo,n.bloques,n.preencabezado]);
-  return <section className="vis-publicado"><p>Enviado el {fecha(n.enviado)} · solo lectura</p>{error?<p role="alert">{error}</p>:html?<iframe title={'Newsletter enviada: '+n.asunto} sandbox="" srcDoc={html} className="newsletter-sent-preview"/>:<p role="status">Cargando el correo enviado…</p>}{n.lecciones?.length>0&&<p className="est-pie">Aprendido de tus cambios: {n.lecciones.join(' · ')}</p>}</section>;
+  return <section className="vis-publicado"><p>Enviado el {fecha(n.enviado)} · solo lectura</p>{error?<p role="alert">{error}</p>:html?<iframe title={'Newsletter enviada: '+n.asunto} sandbox="" srcDoc={html} className="newsletter-sent-preview"/>:<p role="status">Cargando el correo enviado…</p>}<Receipt value={n.feedbackCorreccion||n.feedback}/>{n.lecciones?.length>0&&<p className="est-pie">Lecciones devueltas por el análisis: {n.lecciones.join(' · ')}</p>}</section>;
 }
-function Numero({ n, api, recargar, avisar, onDirty, onBusy }) {
-  const [recovered] = useState(()=>n.estado==='enviado'?null:readNumberDraft(n.id));
-  const [asunto, setAsunto] = useState(recovered?.asunto ?? n.asunto);
-  const [cuerpo, setCuerpo] = useState(recovered?.cuerpo ?? n.cuerpo);
-  const [bloques,setBloques] = useState(recovered?.bloques ?? n.bloques ?? null);
-  const [preencabezado,setPreencabezado] = useState(recovered?.preencabezado ?? n.preencabezado ?? "");
-  const [ocupado, setOcupado] = useState("");
-  const [seguro, setSeguro] = useState(false);
-  const cambiado = preencabezado !== (n.preencabezado || "") || asunto !== n.asunto || cuerpo !== n.cuerpo || JSON.stringify(bloques) !== JSON.stringify(n.bloques || null);
-  useUnsavedChanges(cambiado && n.estado!=='enviado','la newsletter abierta');
-  useEffect(()=>{onDirty(cambiado && n.estado!=='enviado');return()=>onDirty(false);},[cambiado,n.estado,onDirty]);
+const numberFields = n => ({asunto:n.asunto||'',cuerpo:n.cuerpo||'',bloques:n.bloques??null,preencabezado:n.preencabezado||''});
+const equalFields = (a,b) => JSON.stringify(numberFields(a))===JSON.stringify(numberFields(b));
+const numberToken = n => `${n.contentHash||JSON.stringify(numberFields(n))}:${n.autoWeekly?.version??''}`;
+const guardNumber = n => ({...(n.contentHash?{baseHash:n.contentHash}:{}),...(n.autoWeekly?{version:n.autoWeekly.version}:{})});
+const safeLink = value => {try{const u=new URL(value);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password?u.href:'';}catch{return '';}};
+const draftText = n => [n.asunto,n.preencabezado,Array.isArray(n.bloques)?n.bloques.map(b=>[b.titulo,b.texto,b.derecha,b.url,b.pie].filter(Boolean).join('\n')).join('\n\n'):n.cuerpo].filter(Boolean).join('\n\n');
+function Receipt({value}) {
+  if(!value)return null;
+  const status=value.status, count=value.lessonCount??value.lessons?.length;
+  let message=value.message||value.reason||'';
+  if(status==='learned')message=`Corrección analizada${typeof count==='number'?`: ${count} ${count===1?'lección extraída':'lecciones extraídas'}`:''}. Puedes revisarla en Mi voz.`;
+  else if(status==='no_lessons')message=value.stored===true?'Corrección guardada y analizada, sin lecciones nuevas.':'Análisis terminado, sin lecciones nuevas.';
+  else if(status==='failed')message=value.stored===true?'La corrección se guardó, pero el análisis falló.':value.stored===false?'No se pudo registrar la corrección.':'No se ha confirmado el registro o análisis de la corrección.';
+  else if(status==='processing')message=value.stored===true?'Corrección guardada; análisis pendiente.':'Análisis pendiente; registro sin confirmar.';
+  else if(value.stored&&!message)message='Corrección guardada. No se ha confirmado un aprendizaje.';
+  else if(!message)message='No se ha confirmado el análisis de la corrección.';
+  return <p role={status==='failed'?'alert':'status'} className={`newsletter-receipt ${status==='failed'?'error':''}`}>{message}{value.error?` ${value.error}`:''}</p>;
+}
+function ProposalPreview({proposal,api}) {
+  const [html,setHtml]=useState(''),[error,setError]=useState('');
+  useEffect(()=>{let active=true;setHtml('');setError('');api('/newsletter/vista-previa',{method:'POST',body:JSON.stringify(proposal.content)}).then(r=>{if(active)setHtml(r.html);}).catch(e=>{if(active)setError(e.message);});return()=>{active=false;};},[api,proposal]);
+  return <div className="newsletter-proposal-preview"><strong>{proposal.content?.asunto||'Propuesta sin asunto'}</strong>{error?<p role="alert">{error}</p>:html?<iframe title="Propuesta de ampliación de Cerebro" sandbox="" srcDoc={html}/>:<p role="status">Preparando la vista previa…</p>}</div>;
+}
+function Sources({n,disabled,onAction}) {
+  const ledger=n.autoWeekly?.sourceLedger;
+  if(!ledger)return null;
+  const rows=Object.entries(ledger), pending=rows.filter(([,entry])=>entry.state==='pending');
+  return <details className="newsletter-sources" open={pending.length>0}><summary>Material publicado · {rows.length} fuentes{pending.length?` · ${pending.length} ${pending.length===1?'pendiente':'pendientes'} de revisar`:''}</summary><p>El estado indica si la fuente se incorporó al correo. Publicado no significa que haya conseguido audiencia o suscriptores.</p>{rows.length?<ul>{rows.map(([id,entry])=>{const source=entry.source||{},url=safeLink(source.canonicalUrl),channels=source.channels?.length?source.channels:[source.channel].filter(Boolean);return <li key={id}><div><strong>{source.title||'Publicación sin título'}</strong><small>{channels.map(v=>({linkedin:'LinkedIn',instagram:'Instagram',pinterest:'Pinterest',youtube:'YouTube',tiktok:'TikTok',blog:'Blog'})[v]||v).join(' · ')||'Canal no indicado'}{source.publishedAt?` · Publicado: ${fecha(source.publishedAt)}`:' · Sin fecha de publicación'}</small><span className={`newsletter-source-state state-${entry.state}`}>{({inserted:'Incorporada',pending:'Pendiente de revisar',excluded:'Excluida de este número'})[entry.state]||'Estado por revisar'}</span>{entry.pendingReason&&<p>{entry.pendingReason}</p>}{url&&<a href={url} target="_blank" rel="noreferrer">Ver publicación original ↗</a>}</div>{entry.state==='pending'&&entry.insertedHash&&<p>La versión anterior sigue incorporada al correo. Revisa esta actualización antes de sustituirla.</p>}{entry.state==='pending'&&<div className="newsletter-source-actions"><button type="button" className="button ghost" disabled={disabled} onClick={()=>onAction(id,'insert')}>{entry.insertedHash?'Incorporar actualización':'Incorporar al correo'}</button><button type="button" className="button ghost" disabled={disabled} onClick={()=>onAction(id,'exclude')}>{entry.insertedHash?'Descartar actualización':'Excluir de este número'}</button></div>}</li>;})}</ul>:<p>Aún no hay publicaciones incorporadas. El correo se irá preparando cuando haya publicaciones confirmadas.</p>}</details>;
+}
+function Numero({ n, api, recargar, avisar, onDirty, onBusy, onNumber, conectado, suscriptores=null, initialBrief='' }) {
+  const [recovered]=useState(()=>n.estado==='enviado'?null:readNumberDraft(n.id));
+  const incompatible=Boolean(recovered&&n.autoWeekly&&(!recovered.baseHash||recovered.baseHash!==n.contentHash||recovered.version!==n.autoWeekly.version));
+  const [baseline,setBaseline]=useState(n);
+  const [draft,setDraft]=useState(()=>numberFields(!incompatible&&recovered?recovered:n));
+  const [backup,setBackup]=useState(()=>incompatible?recovered:readNumberDraft(n.id+':backup'));
+  const [ocupado,setOcupado]=useState(''),[seguro,setSeguro]=useState(false),[proposal,setProposal]=useState(n.proposal||null),[notas,setNotas]=useState(initialBrief);
+  const [receipt,setReceipt]=useState(n.feedbackCorreccion||n.feedback||null);
+  const working=useRef(false),draftRef=useRef(draft),baselineRef=useRef(n);
+  const cambiado=!equalFields(draft,baseline), stale=numberToken(n)!==numberToken(baseline), sent=n.estado==='enviado';
+  const edit=next=>{draftRef.current=next;setDraft(next);};
+  const patch=values=>edit({...draftRef.current,...values});
+  const adopt=number=>{baselineRef.current=number;setBaseline(number);edit(numberFields(number));setSeguro(false);};
+  useUnsavedChanges(cambiado&&!sent,'la newsletter abierta');
+  useEffect(()=>{onDirty(cambiado&&!sent);return()=>onDirty(false);},[cambiado,sent,onDirty]);
   useEffect(()=>{onBusy(Boolean(ocupado));return()=>onBusy(false);},[ocupado,onBusy]);
-  useEffect(()=>{if(n.estado==='enviado')return;try{if(cambiado)localStorage.setItem('flow-newsletter-draft:'+n.id,JSON.stringify({asunto,cuerpo,bloques,preencabezado}));else localStorage.removeItem('flow-newsletter-draft:'+n.id);}catch{ /* El guardado del servidor sigue disponible. */ }},[cambiado,n.id,n.estado,asunto,cuerpo,bloques,preencabezado]);
-  const guardarSiHace = async () => {
-    if (cambiado) { const saved=await api(`/newsletter/numeros/${n.id}`, { method: "PATCH", body: JSON.stringify({ asunto, cuerpo, bloques, preencabezado }) });setAsunto(saved.asunto);setCuerpo(saved.cuerpo);setBloques(saved.bloques||null);setPreencabezado(saved.preencabezado||''); }
-  };
-  const hacer = async (que, fn, ok) => {
-    setOcupado(que);
-    try {
-      if (que !== "borrar") await guardarSiHace();
-      await fn();
-      clearNumberDraft(n.id,{asunto,cuerpo,bloques,preencabezado});
-      await recargar();
-      avisar(ok);
-    } catch (e) {
-      avisar(e.message, true);
-    } finally {
-      setOcupado("");
-      setSeguro(false);
-    }
-  };
-  return (
-    <article className={`vis-borrador ${n.estado === "enviado" ? "publicado" : ""}`}>
-      <header><div><h4>{n.asunto || "Sin asunto"}</h4><small>{n.estado === "enviado" ? `Enviado ${fecha(n.enviado)}` : `Borrador · ${fecha(n.actualizado)}${n.prueba ? " · prueba enviada" : ""}`}</small></div><span role="status">{n.estado === "enviado" ? "Solo lectura" : ocupado ? "Procesando…" : cambiado ? "Cambios sin guardar" : "Guardado"}</span></header>
-      {n.estado !== "enviado" && (
-        <div className="vis-editor">
-          {recovered && <p role="status">Se ha recuperado el borrador que tenías en este navegador.</p>}
-          <EditorNewsletter asunto={asunto} cuerpo={cuerpo} cambiarAsunto={setAsunto} cambiarCuerpo={setCuerpo} bloques={bloques} cambiarBloques={setBloques} preencabezado={preencabezado} cambiarPreencabezado={setPreencabezado} api={api} disabled={Boolean(ocupado)} />
-          <div className="vis-acciones">
-            <button type="button" className="button ghost" disabled={Boolean(ocupado)} onClick={() => hacer("prueba", () => api(`/newsletter/numeros/${n.id}/prueba`, { method: "POST" }), "Prueba enviada a tu correo.")}>
-              {ocupado === "prueba" ? "Enviando…" : "Mandarme una prueba"}
-            </button>
-            {!seguro ? (
-              <button type="button" className="button" disabled={Boolean(ocupado)} onClick={() => setSeguro(true)}>Enviar a los suscriptores</button>
-            ) : (
-              <>
-                <button type="button" className="button" disabled={Boolean(ocupado)} onClick={() => hacer("enviar", () => api(`/newsletter/numeros/${n.id}/enviar`, { method: "POST" }), "Newsletter enviada.")}>
-                  {ocupado === "enviar" ? "Enviando…" : "Sí, enviar ahora"}
-                </button>
-                <button type="button" className="button ghost" onClick={() => setSeguro(false)}>Cancelar</button>
-              </>
-            )}
-            <button type="button" className="button ghost" disabled={!cambiado || Boolean(ocupado)} onClick={() => hacer("guardar", async () => {}, "Guardado.")}>Guardar</button>
-            <button type="button" className="button ghost" disabled={Boolean(ocupado)} onClick={() => { if (window.confirm("¿Borrar definitivamente este borrador de newsletter?")) hacer("borrar", () => api(`/newsletter/numeros/${n.id}`, { method: "DELETE" }), "Borrador borrado."); }}>Borrar borrador</button>
-          </div>
-        </div>
-      )}
-      {n.estado === "enviado" && <Enviado n={n} api={api} />}
-
-    </article>
-  );
+  useEffect(()=>{
+    if(numberToken(n)===numberToken(baselineRef.current)){baselineRef.current=n;return;}
+    if(!equalFields(draftRef.current,baselineRef.current))return;
+    baselineRef.current=n;setBaseline(n);draftRef.current=numberFields(n);setDraft(numberFields(n));
+  },[n]);
+  useEffect(()=>{if(sent)return;try{if(backup)localStorage.setItem('flow-newsletter-draft:'+n.id+':backup',JSON.stringify(backup));if(cambiado)localStorage.setItem('flow-newsletter-draft:'+n.id,JSON.stringify({...draft,baseHash:baseline.contentHash,version:baseline.autoWeekly?.version}));else localStorage.removeItem('flow-newsletter-draft:'+n.id);}catch{/* El servidor conserva el último guardado. */}},[draft,baseline,cambiado,backup,n.id,sent]);
+  async function saveIfNeeded(){
+    const base=baselineRef.current,current=draftRef.current;
+    if(equalFields(current,base))return base;
+    const saved=await api(`/newsletter/numeros/${n.id}`,{method:'PATCH',body:JSON.stringify({...current,...guardNumber(base)})});
+    const advanced=!equalFields(draftRef.current,current);baselineRef.current=saved;setBaseline(saved);if(!advanced)edit(numberFields(saved));onNumber(saved);if(saved.feedbackCorreccion)setReceipt(saved.feedbackCorreccion);if(advanced)throw new Error('Se guardó la versión anterior. Hay cambios nuevos en el editor; guárdalos antes de continuar.');return saved;
+  }
+  async function run(kind,fn,message,{save=true,reload=true}={}){
+    if(working.current)return;working.current=true;setOcupado(kind);avisar('');
+    try{const saved=save?await saveIfNeeded():baselineRef.current;const snapshot=draftRef.current,keepUnsaved=!save&&!equalFields(snapshot,baselineRef.current);const result=await fn(saved);if(result?.id===n.id){const advanced=!equalFields(draftRef.current,snapshot);baselineRef.current=result;setBaseline(result);if(!advanced&&!keepUnsaved)edit(numberFields(result));onNumber(result);if(result.feedbackCorreccion||result.feedback)setReceipt(result.feedbackCorreccion||result.feedback);}if(reload)await recargar();if(message)avisar(message);return result;}
+    catch(e){if(e.status===409&&e.response?.number)onNumber(e.response.number);avisar(e.status===409?'La edición cambió en Flow. Tus cambios siguen en el editor; revisa la versión actualizada antes de guardar.':e.message,true);return null;}
+    finally{working.current=false;setOcupado('');setSeguro(false);}
+  }
+  async function sourceAction(id,action){const updating=Boolean(n.autoWeekly?.sourceLedger?.[id]?.insertedHash);await run('fuentes',async saved=>{const result=await api(`/newsletter/numeros/${n.id}/fuentes`,{method:'POST',body:JSON.stringify({sourceIds:[id],action,...guardNumber(saved)})});onNumber(result.number,result.weekly);return result.number;},action==='insert'?(updating?'Actualización incorporada. Revisa el correo.':'Fuente incorporada. Revisa el correo.'):(updating?'Actualización descartada. Se mantiene la versión anterior.':'Fuente excluida de esta edición.'));}
+  async function ampliar(){await run('ampliar',async saved=>{const result=await api(`/newsletter/numeros/${n.id}/ampliar`,{method:'POST',body:JSON.stringify({notas,...guardNumber(saved)})});if(result.number)onNumber(result.number);if(!result.proposal?.id||!result.proposal.content)throw new Error('Cerebro no devolvió una propuesta para revisar.');setProposal(result.proposal);return result.number;},'Propuesta preparada. La edición no se ha sustituido.',{reload:false});}
+  const uncertain=n.envioEnCurso?.status==='uncertain';
+  const noSubscribers=suscriptores===0;
+  const busy=Boolean(ocupado),proposalStale=Boolean(proposal&&(proposal.baseHash!==baseline.contentHash||cambiado||stale));
+  return <article className={`vis-borrador newsletter-number ${sent?'publicado':''}`}>
+    <header><div><h4>{n.autoWeekly?'Próximo número · ':''}{draft.asunto||'Sin asunto'}</h4><small>{sent?`Enviado ${fecha(n.enviado)}`:`Borrador · ${fecha(n.actualizado)}${n.prueba?' · prueba enviada':''}`}</small></div><span role="status">{sent?'Solo lectura':busy?'Procesando…':cambiado?'Cambios sin guardar':'Guardado'}</span></header>
+    {!sent&&<div className="vis-editor">
+      {recovered&&!incompatible&&<p className="newsletter-notice" role="status">Se ha recuperado el borrador de este navegador.</p>}
+      {stale&&<section className="newsletter-conflict" role="alert"><strong>Hay una versión más reciente en Flow.</strong><p>Tus cambios siguen aquí. Al cargar la versión actualizada se conservará una copia local para recuperar el texto que necesites.</p><button type="button" className="button ghost" disabled={busy} onClick={()=>{setBackup({...draftRef.current,baseHash:baseline.contentHash,version:baseline.autoWeekly?.version});adopt(n);setProposal(null);avisar('Versión actualizada cargada. Tu texto anterior se conserva en la copia local.');}}>Cargar la versión actualizada</button></section>}
+      {backup&&<details className="newsletter-local-copy"><summary>Copia local pendiente de revisar</summary><p>Esta copia corresponde a otra revisión. Se conserva aparte para no reemplazar las nuevas incorporaciones de Flow. Copia las partes que necesites al correo actual.</p><textarea aria-label="Texto de la copia local" readOnly value={draftText(backup)} rows={6}/><button type="button" className="button ghost" onClick={async()=>{try{await navigator.clipboard.writeText(draftText(backup));avisar('Texto de la copia local copiado.');}catch{avisar('No se pudo copiar. Puedes seleccionar el texto de la copia.',true);}}}>Copiar texto de mi copia</button><button type="button" className="button ghost" onClick={()=>{try{localStorage.removeItem('flow-newsletter-draft:'+n.id+':backup');}catch{/* Se conserva si no se puede borrar. */}setBackup(null);}}>Ya he revisado esta copia</button></details>}
+      <Sources n={n} disabled={busy||stale} onAction={sourceAction}/>
+      <EditorNewsletter asunto={draft.asunto} cuerpo={draft.cuerpo} cambiarAsunto={v=>patch({asunto:v})} cambiarCuerpo={v=>patch({cuerpo:v})} bloques={draft.bloques} cambiarBloques={v=>patch({bloques:v})} preencabezado={draft.preencabezado} cambiarPreencabezado={v=>patch({preencabezado:v})} api={api} disabled={busy}/>
+      <div className="newsletter-primary-actions"><button type="button" className="button" disabled={!cambiado||busy||stale} onClick={()=>run('guardar',async()=>{},'Cambios guardados.')}>{ocupado==='guardar'?'Guardando…':'Guardar cambios'}</button>{cambiado&&<small>La edición se guarda antes de pedir una ampliación, una prueba o un envío.</small>}</div>
+      <details className="newsletter-expand" open={Boolean(initialBrief)}><summary>Ampliar o mejorar con Cerebro</summary><p>Se guardan tus cambios y Cerebro prepara una propuesta. Podrás verla y decidir si la aplicas; consultar o actualizar las fuentes no pide texto a la IA.</p><label>Qué quieres ampliar o mejorar<textarea aria-label="Instrucciones para ampliar la newsletter" value={notas} onChange={e=>setNotas(e.target.value)} rows={3} disabled={busy} placeholder="Añadir un ejemplo, desarrollar una idea, cambiar el enfoque…"/></label><button type="button" className="button ghost" disabled={busy||stale} onClick={ampliar}>{ocupado==='ampliar'?'Preparando propuesta…':cambiado?'Guardar y pedir propuesta':'Pedir propuesta de ampliación'}</button></details>
+      {proposal&&<section className="newsletter-proposal"><h4>Propuesta de Cerebro · sin aplicar</h4><p>Aplicar sustituirá el contenido de esta edición por la propuesta revisada.</p><ProposalPreview proposal={proposal} api={api}/>{proposalStale&&<p role="alert">La edición cambió después de preparar esta propuesta. Guarda tus cambios y pide una propuesta nueva.</p>}<div className="vis-acciones"><button type="button" className="button" disabled={busy||proposalStale} onClick={()=>run('aplicar',saved=>api(`/newsletter/numeros/${n.id}/propuesta/aplicar`,{method:'POST',body:JSON.stringify({proposalId:proposal.id,baseHash:proposal.baseHash,...(saved.autoWeekly?{version:saved.autoWeekly.version}:{})})}),'Propuesta aplicada. Puedes seguir editándola.',{save:false}).then(result=>{if(result)setProposal(null);})}>Aplicar esta propuesta</button><button type="button" className="button ghost" disabled={busy} onClick={()=>setProposal(null)}>Descartar propuesta</button></div></section>}
+      <Receipt value={receipt}/>
+      {uncertain&&<section role="alert" className="newsletter-warning"><p>El último envío no se pudo confirmar. Comprueba en Brevo si se entregó antes de intentar otro envío.</p><button type="button" className="button ghost" disabled={busy||stale||!n.envioEnCurso?.token} onClick={()=>{if(window.confirm('He revisado Brevo y confirmo que este intento no se envió. Desbloquear permite volver a enviarlo manualmente.'))run('desbloquear',saved=>api(`/newsletter/numeros/${n.id}/desbloquear-envio`,{method:'POST',body:JSON.stringify({confirmadoNoEnviado:true,attemptToken:n.envioEnCurso.token,...guardNumber(saved)})}),'Intento desbloqueado. No se ha enviado ningún correo.',{save:false});}}>He comprobado que no se envió</button></section>}
+      <div className="vis-acciones newsletter-send-actions"><button type="button" className="button ghost" disabled={busy||stale||!conectado||uncertain} onClick={()=>run('prueba',saved=>api(`/newsletter/numeros/${n.id}/prueba`,{method:'POST',body:JSON.stringify(guardNumber(saved))}),'Prueba enviada a tu correo.')}>{ocupado==='prueba'?'Enviando…':'Mandarme una prueba'}</button>{!seguro?<button type="button" className="button" disabled={busy||stale||!conectado||noSubscribers||uncertain} onClick={()=>setSeguro(true)}>Enviar a los suscriptores</button>:<><button type="button" className="button" disabled={busy||stale||!conectado||noSubscribers||uncertain} onClick={()=>run('enviar',saved=>api(`/newsletter/numeros/${n.id}/enviar`,{method:'POST',body:JSON.stringify(guardNumber(saved))}),'Newsletter enviada.')}>{ocupado==='enviar'?'Enviando…':'Sí, enviar ahora'}</button><button type="button" className="button ghost" disabled={busy} onClick={()=>setSeguro(false)}>Cancelar envío</button></>}{conectado&&noSubscribers&&<small>Todavía no hay suscriptores confirmados. Puedes mandarte una prueba.</small>}{!conectado&&<small>El envío y las pruebas estarán disponibles al conectar Brevo. Puedes guardar y maquetar la edición.</small>}<button type="button" className="button ghost newsletter-delete" disabled={busy} onClick={()=>{if(window.confirm(n.autoWeekly?'¿Borrar este número semanal? No volverá a crearse hasta que lo pidas expresamente.':'¿Borrar definitivamente este borrador de newsletter?'))run('borrar',()=>api(`/newsletter/numeros/${n.id}`,{method:'DELETE',body:JSON.stringify(guardNumber(baselineRef.current))}),'Borrador borrado.',{save:false});}}>Borrar borrador</button></div>
+    </div>}
+    {sent&&<Enviado n={n} api={api}/>}</article>;
 }
 
-export default function Newsletter({ api,initialBrief="",initialOpportunityId="" }) {
-  const [datos, setDatos] = useState(null);
-  const [notas, setNotas] = useState(initialBrief);
-  const [opportunityId,setOpportunityId]=useState(initialOpportunityId);
-  const [ocupado, setOcupado] = useState(false);
-  const [mensaje, setMensaje] = useState({ texto: "", error: false });
-    const [selectedId,setSelectedId]=useState('');
-  const [query,setQuery]=useState('');
-  const [stateFilter,setStateFilter]=useState('borrador');
-  const [editorDirty,setEditorDirty]=useState(false);
-  const [editorBusy,setEditorBusy]=useState(false);
-  function leaveEditor(){if(editorBusy)return false;if(editorDirty&&!window.confirm('Hay cambios sin guardar en la newsletter. ¿Cambiar de correo? El borrador se conserva en este navegador.'))return false;return true;}
-  function selectNumber(id){if(id===selectedId||!leaveEditor())return;setSelectedId(id);}
-
-  const avisar = (texto, error = false) => setMensaje({ texto, error });
-  const recargar = async () => { const r=await api('/newsletter');setDatos(r);return r; };
-
-  useEffect(() => {
-    let vivo = true;
-    api("/newsletter").then((r) => vivo && setDatos(r)).catch((e) => vivo && setMensaje({ texto: e.message, error: true }));
-    return () => {
-      vivo = false;
-    };
-  }, [api]);
-
-  const escribir = async () => {
-    if(!leaveEditor())return;
-    setOcupado(true);
-    avisar("Escribiendo el número… (tarda un minuto)");
-    try {
-      const number=await api("/newsletter/numeros", { method: "POST", body: JSON.stringify({ notas, opportunityId }) });
-      setStateFilter('borrador');setQuery('');setSelectedId(number.id||'');
-      setNotas(""); setOpportunityId("");
-      await recargar();
-      avisar("Borrador listo: repásalo abajo.");
-    } catch (e) {
-      avisar(e.message, true);
-    } finally {
-      setOcupado(false);
-    }
-  };
-
-  return (
-    <section className="panel est-panel">
-      <div className="est-panel-cab">
-        <h3>Newsletter · redacción y maquetación</h3>
-        {datos?.conectado && <small>{datos.suscriptores ?? "—"} suscriptores{datos.pendientes ? ` · ${datos.pendientes} sin confirmar` : ""} · envía {datos.remitente}</small>}
-      </div>
-      <details className="vis-text-generator"><summary>Planificar próximas ediciones y especiales</summary><Visibilidad api={api} modo="editorial" /></details>
-      {mensaje.texto && <div role={mensaje.error ? "alert" : "status"} className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
-      {datos && !datos.conectado && (
-        <p className="est-vacio">Falta conectar Brevo: crea la cuenta en brevo.com y pega su clave (empieza por xkeysib-) con poner-clave.command.</p>
-      )}
-      {datos && (
-        <>
-          <button type="button" className="button" disabled={ocupado||editorBusy} onClick={async()=>{if(!leaveEditor())return;setOcupado(true);try{const number=await api("/newsletter/borrador",{method:"POST"});await recargar();setStateFilter('borrador');setQuery('');setSelectedId(number.id);avisar("Borrador en blanco listo para maquetar.");}catch(e){avisar(e.message,true);}finally{setOcupado(false);}}}>Nuevo correo en blanco</button>
-          <div className="vis-tema">
-            <input aria-label="Ideas para el próximo número" placeholder="Algo que quieras contar en este número (opcional)" value={notas} onChange={(e) => setNotas(e.target.value)} />
-            <button type="button" className="button" disabled={ocupado||editorBusy} onClick={escribir}>{ocupado ? "Escribiendo…" : "Escribir un número"}</button>
-          </div>
-          <p className="est-pie">Flow prepara el borrador con tus artículos recientes, las notas que escribas aquí y tu estilo de Mi voz. Lo revisas, te mandas una prueba y lo envías.</p>
-          <section className="newsletter-library" aria-label="Correos guardados"><div className="workspace-find"><label>Buscar correo<input type="search" disabled={editorBusy} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Asunto o contenido…"/></label><label>Estado<select disabled={editorBusy} value={stateFilter} onChange={e=>{const next=e.target.value;const current=datos.numeros?.find(n=>n.id===selectedId);if(current&&next!=='todos'&&current.estado!==next){if(!leaveEditor())return;setSelectedId('');}setStateFilter(next);}}><option value="borrador">Borradores</option><option value="enviado">Enviados</option><option value="todos">Todos</option></select></label></div>
-            <div className="newsletter-library-list">{(datos.numeros||[]).filter(n=>(stateFilter==='todos'||n.estado===stateFilter)&&(n.asunto+' '+n.cuerpo).toLocaleLowerCase().includes(query.toLocaleLowerCase())).map(n=><button type="button" key={n.id} disabled={editorBusy||ocupado} aria-pressed={selectedId===n.id} className="newsletter-library-item" onClick={()=>selectNumber(n.id)}><strong>{n.asunto||'Sin asunto'}</strong><span>{n.estado==='enviado'?'Enviado':'Borrador'} · {fecha(n.enviado||n.actualizado)}{n.prueba?' · Prueba enviada':''}</span></button>)}</div>
-            {!(datos.numeros||[]).some(n=>(stateFilter==='todos'||n.estado===stateFilter)&&(n.asunto+' '+n.cuerpo).toLocaleLowerCase().includes(query.toLocaleLowerCase()))&&<p>No hay correos para esta búsqueda.</p>}
-          </section>
-          <div className="vis-borradores">{(datos.numeros||[]).find(n=>n.id===selectedId)?<Numero key={selectedId} n={datos.numeros.find(n=>n.id===selectedId)} api={api} recargar={recargar} avisar={avisar} onDirty={setEditorDirty} onBusy={setEditorBusy}/>:<p className="est-vacio">Elige un correo de la lista para editarlo o consultar el envío.</p>}</div>
-          {datos.envios?.length > 0 && (
-            <table className="est-tabla">
-              <thead><tr><th>Envío</th><th>Entregados</th><th>Abiertos</th><th>Clics</th><th>Bajas</th></tr></thead>
-              <tbody>
-                {datos.envios.map((e, i) => (
-                  <tr key={i}><td>{e.asunto}<br /><small>{fecha(e.fecha)}</small></td><td>{e.entregados}</td><td>{e.abiertos} ({pct(e.abiertos, e.entregados)})</td><td>{e.clics}</td><td>{e.bajas}</td></tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </>
-      )}
-    </section>
-  );
+export default function Newsletter({api,initialBrief='',initialOpportunityId=''}) {
+  const [datos,setDatos]=useState(null),[notas,setNotas]=useState(initialBrief),[opportunityId,setOpportunityId]=useState(initialOpportunityId);
+  const [ocupado,setOcupado]=useState(''),[mensaje,setMensaje]=useState({texto:'',error:false}),[selectedId,setSelectedId]=useState('');
+  const [query,setQuery]=useState(''),[stateFilter,setStateFilter]=useState('borrador'),[editorDirty,setEditorDirty]=useState(false),[editorBusy,setEditorBusy]=useState(false),[libraryOpen,setLibraryOpen]=useState(false);
+  const selectedRef=useRef('');
+  const avisar=useCallback((texto,error=false)=>setMensaje({texto,error}),[]);
+  function leaveEditor(){if(editorBusy)return false;if(editorDirty&&!window.confirm('Hay cambios sin guardar. ¿Cambiar de correo? Se conserva una copia en este navegador.'))return false;return true;}
+  function choose(id){selectedRef.current=id||'';setSelectedId(id||'');}
+  function selectNumber(id){if(id===selectedId||!leaveEditor())return;choose(id);}
+  const acceptData=useCallback(r=>{setDatos(r);if(!selectedRef.current||!r.numeros?.some(n=>n.id===selectedRef.current)){const id=r.weekly?.numberId||r.numeros?.find(n=>n.autoWeekly&&n.estado!=='enviado')?.id||'';selectedRef.current=id;setSelectedId(id);}},[]);
+  const recargar=useCallback(async()=>{const r=await api('/newsletter');acceptData(r);return r;},[api,acceptData]);
+  const onNumber=useCallback((number,weekly)=>{if(!number?.id)return;setDatos(current=>{if(!current)return current;const exists=current.numeros?.some(n=>n.id===number.id);return {...current,...(weekly?{weekly}:{}),numeros:exists?current.numeros.map(n=>n.id===number.id?number:n):[number,...current.numeros||[]]};});},[]);
+  useEffect(()=>{let active=true;api('/newsletter').then(r=>{if(active)acceptData(r);}).catch(e=>{if(active)avisar(e.message,true);});return()=>{active=false;};},[api,acceptData,avisar]);
+  async function sync(recreate=false){if(editorDirty){avisar('Guarda los cambios del correo abierto antes de actualizar lo publicado.',true);return;}setOcupado('sync');avisar('');try{const result=await api(recreate?'/newsletter/semanal/recrear':'/newsletter/semanal/sync',{method:'POST'});const r=await recargar();const number=r.numeros?.find(n=>n.id===(result.number?.id||result.weekly?.numberId))||result.number;if(number)onNumber(number,r.weekly||result.weekly);if(recreate&&number)choose(number.id);avisar(result.weekly?.error||'Material publicado actualizado. La redacción no se ha ampliado con IA.',Boolean(result.weekly?.error));}catch(e){avisar(e.message,true);}finally{setOcupado('');}}
+  async function create(manual){if(!leaveEditor())return;setOcupado(manual?'blank':'generate');avisar(manual?'':'Cerebro está preparando otro número…');try{const number=await api(manual?'/newsletter/borrador':'/newsletter/numeros',{method:'POST',...(manual?{}:{body:JSON.stringify({notas,opportunityId})})});choose(number.id);setStateFilter('borrador');setQuery('');if(!manual){setNotas('');setOpportunityId('');}await recargar();avisar(manual?'Correo en blanco preparado.':'Otro borrador preparado para revisar.');}catch(e){avisar(e.message,true);}finally{setOcupado('');}}
+  const weekly=datos?.weekly,edition=weekly?.edition,coverage=weekly?.coverage,number=datos?.numeros?.find(n=>n.id===selectedId),busy=Boolean(ocupado)||editorBusy;
+  const matches=(datos?.numeros||[]).filter(n=>(stateFilter==='todos'||n.estado===stateFilter)&&`${n.asunto||''} ${n.cuerpo||''}`.toLocaleLowerCase('es-ES').includes(query.toLocaleLowerCase('es-ES')));
+  return <section className="panel est-panel newsletter-workspace">
+    <div className="est-panel-cab"><h3>Newsletter · próximo número</h3>{datos?.conectado&&!datos.error&&<small>{datos.suscriptores??'—'} suscriptores{datos.pendientes?` · ${datos.pendientes} sin confirmar`:''} · envía {datos.remitente}</small>}</div>
+    {datos?.error&&<p role="alert" className="newsletter-warning">No se pudo consultar Brevo: {datos.error}. Puedes seguir guardando y maquetando; el envío está bloqueado hasta comprobar la conexión.</p>}
+    {mensaje.texto&&<div role={mensaje.error?'alert':'status'} className={`publication-feedback ${mensaje.error?'error':'success'}`}>{mensaje.texto}</div>}
+    {!datos&&!mensaje.error&&<p role="status">Cargando la edición…</p>}
+    {datos&&<>
+      <section className="newsletter-weekly" aria-label="Edición en preparación"><div><h4>{weekly?.suppressed?'Edición semanal borrada':'La edición se prepara con lo que publicas'}</h4><p>{weekly?.suppressed?'La borraste y no se volverá a crear automáticamente. Puedes preparar otra cuando quieras.':'Flow reúne publicaciones confirmadas y conserva su procedencia. Revisa, amplía y maqueta el correo antes de enviarlo.'}</p>{edition&&<small>{edition.periodStart?`Material publicado desde ${fecha(edition.periodStart)}${edition.periodEnd?` hasta ${fecha(edition.periodEnd)}`:''}`:edition.sources?.length?'Material reunido sin fecha de publicación disponible.':'Todavía no hay material publicado en esta edición.'}{typeof coverage?.counts?.sources==='number'?` · ${coverage.counts.sources} fuentes`:''}</small>}{(!datos.conectado||datos.error)&&<small className="newsletter-connection">{datos.error?'No se ha podido comprobar Brevo. Puedes preparar y guardar la edición.':'Brevo no está conectado. Puedes preparar y guardar la edición; el envío estará disponible al conectarlo.'}</small>}</div><div className="newsletter-weekly-actions">{weekly?.suppressed?<button type="button" className="button" disabled={busy||editorDirty} onClick={()=>sync(true)}>Crear de nuevo la edición semanal</button>:<><button type="button" className="button ghost" disabled={busy||editorDirty} onClick={()=>sync(false)}>{ocupado==='sync'?'Actualizando…':'Actualizar lo publicado'}</button>{weekly?.numberId&&selectedId!==weekly.numberId&&<button type="button" className="button" disabled={busy} onClick={()=>selectNumber(weekly.numberId)}>Abrir próximo número</button>}</>}</div>{editorDirty&&<p className="newsletter-note">Guarda tus cambios antes de actualizar las publicaciones de la edición.</p>}{weekly?.error&&<p className="newsletter-warning" role="alert">{weekly.error}</p>}{coverage?.partial&&<p className="newsletter-warning" role="alert">Parte del material requiere revisión. Abre el estado de las fuentes para ver el motivo.</p>}{coverage&&(coverage.partial||coverage.notes?.length>0)&&<details><summary>Estado de las fuentes consultadas</summary>{coverage.checkedAt&&<small>Consulta: {fecha(coverage.checkedAt)}</small>}{coverage.notes?.map((note,i)=><p key={i}>{note}</p>)}{coverage.sources?.map((source,i)=><p key={source.name||i}><strong>{({publications:'Publicaciones de Flow',newsletters:'Ediciones enviadas',visibility:'Contenido editorial',blog:'Artículos del blog'})[source.name]||source.name}</strong> · {source.status==='ok'?'Consultada':source.status==='error'?'No disponible':'Sin estado confirmado'}{source.error?` · ${source.error}`:''}</p>)}</details>}</section>
+      <div className="newsletter-current">{number?<Numero key={number.id} n={number} api={api} recargar={recargar} avisar={avisar} onDirty={setEditorDirty} onBusy={setEditorBusy} onNumber={onNumber} conectado={Boolean(datos.conectado&&!datos.error)} suscriptores={datos.suscriptores} initialBrief={initialBrief}/>:<p className="newsletter-empty">{weekly?.suppressed?'Puedes crear de nuevo la edición semanal o abrir otro correo guardado.':'Todavía no hay una edición seleccionada. Actualiza lo publicado o abre un correo guardado.'}</p>}</div>
+      <details className="newsletter-secondary" open={libraryOpen} onToggle={e=>setLibraryOpen(e.currentTarget.open)}><summary>Abrir otros correos · {datos.numeros?.length||0}</summary><section className="newsletter-library" aria-label="Correos guardados"><div className="workspace-find"><label>Buscar correo<input type="search" disabled={busy} value={query} onChange={e=>setQuery(e.target.value)} placeholder="Asunto o contenido…"/></label><label>Estado<select disabled={busy} value={stateFilter} onChange={e=>setStateFilter(e.target.value)}><option value="borrador">Borradores</option><option value="enviado">Enviados</option><option value="todos">Todos</option></select></label></div><div className="newsletter-library-list">{matches.map(n=><button type="button" key={n.id} disabled={busy} aria-pressed={selectedId===n.id} className="newsletter-library-item" onClick={()=>selectNumber(n.id)}><strong>{n.asunto||'Sin asunto'}</strong><span>{n.autoWeekly?'Edición acumulada · ':''}{n.estado==='enviado'?'Enviado':'Borrador'} · {fecha(n.enviado||n.actualizado)}{n.prueba?' · Prueba enviada':''}</span></button>)}</div>{!matches.length&&<p>No hay correos para esta búsqueda.</p>}</section></details>
+      <details className="newsletter-secondary"><summary>Crear otro correo u organizar próximas ediciones</summary><p>Estas opciones crean otros números. No sustituyen la edición que reúne tus publicaciones.</p><button type="button" className="button ghost" disabled={busy} onClick={()=>create(true)}>Nuevo correo en blanco</button><div className="vis-tema"><input aria-label="Ideas para otro número" placeholder="Qué quieres contar en otro correo (opcional)" value={notas} onChange={e=>setNotas(e.target.value)} disabled={busy}/><button type="button" className="button ghost" disabled={busy} onClick={()=>create(false)}>{ocupado==='generate'?'Escribiendo…':'Crear otro número con Cerebro'}</button></div><details><summary>Planificar próximas ediciones y especiales</summary><Visibilidad api={api} modo="editorial"/></details></details>
+      {datos.envios?.length>0&&<details className="newsletter-secondary"><summary>Resultados de envíos anteriores</summary><table className="est-tabla"><thead><tr><th>Envío</th><th>Entregados</th><th>Abiertos</th><th>Clics</th><th>Bajas</th></tr></thead><tbody>{datos.envios.map((e,i)=><tr key={e.id||i}><td>{e.asunto}<br/><small>{fecha(e.fecha)}</small></td><td>{e.entregados??'—'}</td><td>{e.abiertos??'—'} ({pct(e.abiertos,e.entregados)})</td><td>{e.clics??'—'}</td><td>{e.bajas??'—'}</td></tr>)}</tbody></table></details>}
+    </>}
+  </section>;
 }

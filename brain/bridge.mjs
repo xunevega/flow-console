@@ -49,7 +49,7 @@ export async function drainFeedback(directory){
  if(firstError)throw firstError;
  }finally{draining=false;}
 }
-export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,registrarCorreccion,requestAeternalBlogArticles,knowledge}){
+export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,registrarCorreccion,requestAeternalBlogArticles,knowledge,newsletterWeekly}){
  app.use((req,res,next)=>brainScope.run(new Map(),next));
  const handle=fn=>async(req,res)=>{try{res.json(await fn(req));}catch(e){res.status(e.status||503).json(e.receipt||{error:e.message});}};
  const correction=async input=>{const receipt=await registrarCorreccion(input);if(!receipt.ok)throw Object.assign(new Error(receipt.error||receipt.message),{status:receipt.stored?502:400,receipt});return receipt;};
@@ -59,7 +59,7 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
   const result={};for(const name of documents){try{result[name]=JSON.parse(await native.readFile(path.join(dataDirectory,name),'utf8'));}catch(e){if(e.code!=='ENOENT')throw e;}}
   return {documents:result};
  }));
- app.get('/api/internal/brain/blog',internal,handle(async()=>{if(isBrain())throw new Error('Solo disponible en Flow');return requestAeternalBlogArticles('');}));
+ app.get('/api/internal/brain/blog',internal,handle(async req=>{if(isBrain())throw new Error('Solo disponible en Flow');const slug=String(req.query.slug||'').trim();return requestAeternalBlogArticles(slug?'?slug='+encodeURIComponent(slug):'');}));
  app.get('/api/internal/brain/snapshot/:name',internal,handle(async req=>{
   if(isBrain()||!operational.has(req.params.name))throw Object.assign(new Error('Contexto no permitido'),{status:404});
   const value=JSON.parse(await native.readFile(path.join(dataDirectory,req.params.name),'utf8').catch(e=>{if(e.code==='ENOENT')return '{}';throw e;}));
@@ -87,6 +87,11 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
   }
   next();
  });
+ if(newsletterWeekly&&!isExecutor()){
+  const weeklyAuth=(req,res,next)=>bridgeAuthorized(req)?next():requireAuth(req,res,next);
+  app.get('/api/brain/newsletter/weekly',weeklyAuth,handle(()=>newsletterWeekly.load()));
+  app.post('/api/brain/newsletter/weekly/sync',weeklyAuth,handle(()=>newsletterWeekly.sync()));
+ }
  if(!isBrain())return;
  if(!process.env.FLOW_SIN_TEMPORIZADORES){const timer=setInterval(()=>refreshSavedContext().catch(()=>{}),6*3600000);timer.unref();}
  app.get('/api/brain/documents/:name',internal,handle(req=>readVersionedDocument(req.params.name)));
@@ -97,6 +102,8 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
  }));
  app.post('/api/brain/events',internal,handle(async req=>{
   const event=req.body;await saveEvent(event);
+  if(newsletterWeekly&&event.kind==='publication')await newsletterWeekly.ingestPublication(event);
+  if(newsletterWeekly&&event.kind==='newsletter_result')await newsletterWeekly.sent(event);
   if(knowledge)await knowledge.event(event);
   if(event.kind==='correction'&&(!String(event.before||'').trim()||!String(event.after||'').trim()))return {ok:true,stored:true,status:'no_lessons',lessons:[],lessonCount:0,reason:'Evidencia guardada sin comparación de estilo: falta una de las versiones de texto.'};
   if(event.kind==='correction')return correction({antes:event.before,despues:event.after,donde:event.where||'editor',context:event.context||{}});

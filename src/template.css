@@ -2090,6 +2090,7 @@ body {
 .app-shell .publication-flow .instagram-preview{max-height:460px;min-height:180px;height:340px;aspect-ratio:auto;background:#f4f6fa;touch-action:auto;cursor:default;margin-top:18px}
 .app-shell .publication-flow .instagram-preview img{height:100%;width:100%;object-fit:contain;max-height:460px}
 .app-shell .publication-flow-media:has(.publication-image-editor)>.instagram-preview{display:none}
+.app-shell .publication-flow .instagram-preview.empty-dropzone{height:clamp(150px,22vh,230px);min-height:150px;aspect-ratio:auto}
 .app-shell .publication-image-edit-actions{display:flex;gap:12px;flex-wrap:wrap;margin:15px 0}
 .app-shell .publication-analysis-details,.app-shell .publication-flow .publication-library{border:1px solid #e0e6ee;border-radius:10px;padding:16px;margin-top:16px}
 .app-shell .publication-flow .publication-library-list{margin-top:16px}
