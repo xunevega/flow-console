@@ -5751,6 +5751,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
           n8nBrain?.sentToN8n ? "Memoria del cerebro enviada a n8n. No se afirma que n8n la usara." : "",
 	      ].filter(Boolean).join(" "));
 	    } catch (submitError) {
+      setMessage("");
       setError(submitError.message);
     } finally {
       setBusy("");

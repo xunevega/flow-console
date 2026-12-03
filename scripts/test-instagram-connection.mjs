@@ -12,6 +12,10 @@ receivedOnly=true;const pending=await send('fixture pending');assert.equal(pendi
 const resumeResponse=await fetch(base+`/api/publications/posts/${pending.post.id}/resume`,{method:'POST',headers});assert.equal(resumeResponse.status,200);
 receivedOnly=false;const republishedResponse=await fetch(base+'/api/publications/post',{method:'POST',headers,body:JSON.stringify({postId:pending.post.id,targetId:'instagram',action:'publish',caption:'fixture edited and resumed',imageUrl:'https://example.test/fixture.jpg'})});const republished=await republishedResponse.json();assert.equal(republishedResponse.status,200);assert.equal(republished.post.id,pending.post.id);assert.ok(republished.post.publishedAt);
 const history=await(await fetch(base+'/api/publications/posts',{headers})).json();assert.equal(history.posts.filter(p=>p.id===pending.post.id).length,1);
+const draftResponse=await fetch(base+'/api/publications/post',{method:'POST',headers,body:JSON.stringify({action:'draft',targetId:'instagram',caption:'fixture already shared',imageUrl:'https://example.test/fixture.jpg'})});const draft=(await draftResponse.json()).post;const countBefore=seen.length;
+const bad=await fetch(base+`/api/publications/posts/${draft.id}/confirm`,{method:'POST',headers,body:JSON.stringify({publicUrl:'https://evil.example/p/not-instagram/'})});assert.equal(bad.status,400);
+const confirm=await fetch(base+`/api/publications/posts/${draft.id}/confirm`,{method:'POST',headers,body:JSON.stringify({publicUrl:'https://www.instagram.com/p/confirmed_fixture/'})});const confirmed=(await confirm.json()).post;assert.equal(confirm.status,200);assert.equal(confirmed.publicUrl,'https://www.instagram.com/p/confirmed_fixture/');assert.ok(confirmed.publishedAt);assert.equal(seen.length,countBefore);
+
 
 fail=true;const rejected=await send('fixture failed');assert.ok(rejected.status>=400);assert.match(rejected.error,/fixture worker failure/);
 console.log('PASS: Flow → webhook de n8n → confirmación del publicador, sin token de Meta; los acuses de recibo no cuentan como publicaciones y los fallos se propagan. Todo simulado, sin envíos externos.');

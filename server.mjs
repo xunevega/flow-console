@@ -7886,9 +7886,13 @@ app.post("/api/publications/posts/:id/confirm", requireAuth, async (req, res) =>
     const posts = await readPublicationPosts();
     const index = posts.findIndex((post) => post.id === req.params.id);
     if (index === -1) return res.status(404).json({ error: "Publicación no encontrada" });
+    const requestedUrl = String(req.body?.publicUrl || "").trim();
+    const publicUrl = requestedUrl ? safeUrl(requestedUrl) : "";
+    if (requestedUrl && (!publicUrl || ((posts[index].target?.id || posts[index].targetId) === "instagram" && !/^https:\/\/(?:www\.)?instagram\.com\/(?:p|reel)\/[A-Za-z0-9_-]+\/?$/.test(publicUrl)))) return res.status(400).json({ error: "El enlace de publicación no es válido." });
     const now = new Date().toISOString();
     const post = {
       ...posts[index],
+      ...(publicUrl ? { publicUrl, finalUrl: publicUrl, result: { ...(posts[index].result || {}), publicUrl, url: publicUrl } } : {}),
       action: "publish",
       status: "published_by_user_confirmation",
       publishedAt: posts[index].publishedAt || now,
@@ -8316,7 +8320,7 @@ async function handlePublicationSubmit(req, res) {
       : targetId === "pinterest"
         ? `No se pudo publicar ${targetName} por Pinterest API: ${error.message}`
       : targetId === "instagram"
-        ? `No se pudo publicar ${targetName} con el worker de navegador: ${error.message}`
+        ? `No se pudo confirmar la entrega en ${targetName}: ${error.message}`
       : `No se pudo entregar ${targetName} al sistema de publicación: ${error.message}`;
     res.status(timedOut ? 504 : 502).json({
       error: timedOut
