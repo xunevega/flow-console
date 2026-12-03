@@ -6374,6 +6374,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </div>
                 )}
                 {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
+                {selectedTarget.id === "instagram" ? <div className="caption-editor"><p>Instagram admite texto, saltos de línea, emojis y hashtags. Los colores, tamaños y estilos del texto no se publican.</p><textarea className="instagram-caption publication-text-document" value={caption} rows={7} placeholder="Escribe el pie de foto para Instagram…" onChange={event => { setCaption(event.target.value); setCaptionHtml(""); }} /></div> : (
                 <FormattedTextarea
                   className="instagram-caption publication-text-document"
                   compact
@@ -6385,6 +6386,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   onChange={setCaption}
                   onHtmlChange={setCaptionHtml}
                 />
+                )}
                 <section className="publication-brain-tools" aria-label="Hashtags y feedback de Cerebro">
                   <div><h4>Hashtags de Cerebro</h4><button type="button" disabled={Boolean(busy)||!caption.trim()} onClick={requestBrainHashtags}>{busy==="brain-hashtags"?"Consultando Cerebro…":"Pedir hashtags a Cerebro"}</button></div>
                   {brainHashtags.length>0&&<><p>{brainHashtags.join(" ")}</p><button type="button" disabled={Boolean(busy)} onClick={addBrainHashtags}>Añadir hashtags al texto</button></>}
@@ -6403,7 +6405,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
-                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} /><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml((selectedTarget.id === 'instagram' ? '' : captionHtml) || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} /><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
                 {preflight?.checks?.length ? (
