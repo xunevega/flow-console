@@ -3,7 +3,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import {isBrain,isExecutor,documents,operational,database,writeDocument,recentEvents,saveEvent,remote,identity,brainScope,readVersionedDocument} from './runtime.mjs';
 const safeEqual=(a,b)=>!!a&&Buffer.byteLength(a)===Buffer.byteLength(b)&&crypto.timingSafeEqual(Buffer.from(a),Buffer.from(b));
-const prefixes=['/api/brain/settings','/api/brain/catalog','/api/visibilidad','/api/distribucion','/api/mivoz','/api/avisos-flow','/api/generator','/api/rag','/api/calendar/signals'];
+const prefixes=['/api/brain/knowledge','/api/brain/settings','/api/brain/catalog','/api/visibilidad','/api/distribucion','/api/mivoz','/api/avisos-flow','/api/generator','/api/rag','/api/calendar/signals'];
 export function editorialRequest(req) {
  const p=req.path;
  if(p==='/api/visibilidad/imagenes'||/^\/api\/visibilidad\/borradores\/[^/]+\/(publicar|medios|enlaces)(\/|$)/.test(p))return false;
@@ -44,7 +44,7 @@ export async function drainFeedback(directory){
  for(const name of files.filter(n=>n.endsWith('.json')).slice(0,50)){const file=path.join(dir,name);const event=JSON.parse(await native.readFile(file,'utf8'));await remote('/api/brain/events',{method:'POST',body:event});await native.unlink(file);}
  }finally{draining=false;}
 }
-export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,requestAeternalBlogArticles}){
+export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escribirNumero,aprenderDeCorreccion,requestAeternalBlogArticles,knowledge}){
  app.use((req,res,next)=>brainScope.run(new Map(),next));
  const handle=fn=>async(req,res)=>{try{res.json(await fn(req));}catch(e){res.status(e.status||503).json({error:e.message});}};
  const internal=(req,res,next)=>bridgeAuthorized(req)?next():res.status(401).json({error:'No autorizado'});
@@ -91,6 +91,7 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
  }));
  app.post('/api/brain/events',internal,handle(async req=>{
   const event=req.body;await saveEvent(event);
+  if(knowledge)await knowledge.event(event);
   if(event.kind==='correction'&&event.before&&event.after){
     // La lección se guarda con el evento: un reintento no vuelve a aprender lo mismo.
     const key='learned:'+event.id;

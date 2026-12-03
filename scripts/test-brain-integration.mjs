@@ -17,6 +17,16 @@ try{
  const memory=await fetch('http://127.0.0.1:14371/api/rag/memory',{headers:h});assert.equal(memory.status,200);
  const snapshot=await fetch('http://127.0.0.1:14371/api/internal/brain/snapshot/newsletter.json',{headers});assert.deepEqual((await snapshot.json()).value,{numeros:[]});
 
+ // Memoria enriquecida: recorrido real Flow -> cerebro -> PostgreSQL, sin fuentes externas.
+ const knowledgeUrl='http://127.0.0.1:14371/api/brain/knowledge';
+ const knowledge=await (await fetch(knowledgeUrl,{headers:h})).json();assert.equal(knowledge.version,0);
+ const feedbackEvent={id:'knowledge-correction',kind:'correction',before:'Una frase genérica',after:'Un ejemplo documentado',where:'newsletter'};
+ assert.equal((await brain('/api/brain/events','POST',feedbackEvent)).status,200);
+ const learned=await (await fetch(knowledgeUrl,{headers:h})).json();assert.ok(learned.value.items.some(i=>i.id==='feedback:knowledge-correction'));
+ const ruleResponse=await fetch(knowledgeUrl+'/items/feedback%3Aknowledge-correction',{method:'PATCH',headers:h,body:JSON.stringify({action:'rule',text:'Usar ejemplos documentados',stage:'learning',version:learned.version})});assert.equal(ruleResponse.status,200);
+ const staleKnowledge=await fetch(knowledgeUrl+'/research',{method:'PUT',headers:h,body:JSON.stringify({queries:[],sources:[],enabled:false,version:learned.version})});assert.equal(staleKnowledge.status,409);
+ assert.equal((await brain('/api/brain/events','POST',feedbackEvent)).status,200);
+ const same=await (await fetch(knowledgeUrl,{headers:h})).json();assert.equal(same.value.items.filter(i=>i.id==='feedback:knowledge-correction').length,1);
  // Ajustes y catálogo siguen el mismo recorrido Flow -> cerebro -> PostgreSQL.
  const settingsResponse=await fetch('http://127.0.0.1:14371/api/brain/settings',{headers:h});assert.equal(settingsResponse.status,200);const settings=await settingsResponse.json();assert.equal(settings.version,0);
  const putSettings=await fetch('http://127.0.0.1:14371/api/brain/settings',{method:'PUT',headers:h,body:JSON.stringify({rules:{...settings.defaults,newsletter:'Regla de prueba de newsletter'},version:0})});assert.equal(putSettings.status,200);const savedSettings=await putSettings.json();assert.equal(savedSettings.value.rules.newsletter,'Regla de prueba de newsletter');
@@ -39,6 +49,7 @@ try{
  assert.equal((await brain('/api/calendar/tasks','POST',{})).status,403);
  const vis=await fetch('http://127.0.0.1:14371/api/visibilidad',{headers:h});assert.equal(vis.status,200);
  b.kill('SIGTERM');await new Promise(r=>b.once('exit',r));b=start('brain',14372);await wait(14372);assert.equal((await brain('/api/brain/documents/mi-voz.json')).value.value.reglas,'otra edición');
+ const afterRestart=await (await fetch(knowledgeUrl,{headers:h})).json();assert.ok(afterRestart.value.items.some(i=>i.type==='rule'&&i.text==='Usar ejemplos documentados'));
  console.log('PASS: dos procesos reales, memoria PostgreSQL, migración, edición desde Flow, versiones concurrentes, bloqueo de publicaciones/envíos/calendario y persistencia tras reiniciar. Sin llamadas a IA, publicaciones ni correos.');
 }finally{
  for(const c of children)if(c.exitCode===null)c.kill('SIGTERM');await Promise.all(children.filter(c=>c.exitCode===null).map(c=>new Promise(r=>c.once('exit',r))));

@@ -1,3 +1,4 @@
+import BrainMemory from './BrainMemory.jsx';
 import {useCallback,useEffect,useState} from 'react';
 import './brain-settings.css';
 const labels={busquedas:'Búsquedas y fuentes',recomendaciones:'Recomendaciones y prioridades',linkedin:'Publicaciones en LinkedIn',newsletter:'Newsletter y especiales',calendario:'Propuestas del calendario',proyectos:'Uso de proyectos y evidencia'};
@@ -14,5 +15,6 @@ export default function BrainSettings({api}){
  <p className="brain-small">Activar un proyecto permite usarlo en propuestas; no afirma que esté publicado ni terminado. Los aparcados y no localizados se excluyen. La documentación local no sustituye la comprobación de funciones.</p>
  {catalog.value.roots.filter(r=>!r.ok).map(r=><p className="notice error" key={r.path}>No se pudo revisar {r.path}. Se conserva el inventario anterior.</p>)}
  <div className="brain-projects">{catalog.value.projects.filter(p=>(p.name+' '+p.path).toLowerCase().includes(query.toLowerCase())).map(p=><details key={p.id}><summary><strong>{p.name}</strong><span>{p.missing?'No localizado':p.stage==='aparcado'?'Aparcado':'Activo'} · {p.editorialEnabled&&!p.missing&&p.stage==='activo'?'Disponible para propuestas':'Excluido de propuestas'}</span></summary><div><p className="brain-path">{p.path}</p><p>Revisado: {date(p.checkedAt)}{p.commit?' · Git: '+p.commit:''}</p><label><input type="checkbox" disabled={busy||p.missing||p.stage!=='activo'} checked={!!p.editorialEnabled} onChange={e=>{const enabled=e.target.checked;run(async()=>{setCatalog(await api('/brain/catalog/'+p.id,{method:'PATCH',body:JSON.stringify({editorialEnabled:enabled,version:catalog.version})}));});}}/> Usar en recomendaciones</label><p className="brain-small">Fuentes: {p.evidence.join(', ')||'Sin documentación principal'}</p><pre>{p.summary}</pre></div></details>)}</div></section>}
+ <BrainMemory api={api}/>
  </div></details>;
 }
