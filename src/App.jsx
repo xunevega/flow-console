@@ -1,4 +1,6 @@
 import ContentLibrary from "./ContentLibrary.jsx";
+import {groupNoticeList,noticeMatchesId,noticeSearchMatches,selectedNoticeFromGroups} from "./notice-list.mjs";
+import useNoticeDraft from "./useNoticeDraft.js";
 import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChanges.js";
 import "./workspace-ux.css";
 import PublicationImageEditor from "./PublicationImageEditor.jsx";
@@ -121,77 +123,6 @@ function compactText(value) {
     .trim();
 }
 
-const NOTICE_TOPIC_STOPWORDS = new Set([
-  "borrador", "divulgativo", "semanal", "area", "área", "formato", "recomendado", "articulo", "artículo",
-  "propio", "enlace", "generador", "contenido", "backend", "inteligente", "ejecucion", "ejecución",
-  "flow", "console", "hacker", "news", "para", "con", "sin", "que", "the", "and", "you", "your", "before",
-  "after", "this", "that", "from", "have", "has", "una", "uno", "del", "las", "los", "por", "como", "cuando",
-]);
-
-function normalizedTopicText(value = "") {
-  return compactText(value)
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .replace(/https?:\/\/\S+/g, " ")
-    .replace(/[^a-z0-9ñ\s]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-function noticeTopicTokens(notice = {}) {
-  const text = normalizedTopicText([
-    notice.subject,
-    notice.preview,
-    String(notice.body || "").split(/\n+/).slice(0, 8).join(" "),
-  ].join(" "));
-  const counts = new Map();
-  for (const token of text.split(/\s+/)) {
-    if (token.length < 4 || NOTICE_TOPIC_STOPWORDS.has(token)) continue;
-    counts.set(token, (counts.get(token) || 0) + 1);
-  }
-  return [...counts.entries()]
-    .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
-    .slice(0, 8)
-    .map(([token]) => token);
-}
-
-function noticeGroupKey(notice = {}) {
-  const workflowId = notice.workflowId || notice.workflowName || "workflow";
-  if (noticeIsForum(notice) || isHnMonitorNotice(notice)) return `workflow:${workflowId}`;
-  const tokens = noticeTopicTokens(notice);
-  return tokens.length ? `topic:${workflowId}:${tokens.slice(0, 5).join("-")}` : `notice:${notice.id}`;
-}
-
-function groupNoticeList(notices = []) {
-  const groups = new Map();
-  [...notices]
-    .sort((left, right) => new Date(right.startedAt || 0) - new Date(left.startedAt || 0))
-    .forEach((notice) => {
-      const key = noticeGroupKey(notice);
-      const current = groups.get(key) || [];
-      current.push(notice);
-      groups.set(key, current);
-    });
-  return [...groups.entries()].map(([groupKey, items]) => {
-    const latest = items[0];
-    const unread = items.some((notice) => !notice.read);
-    const open = items.filter((notice) => !notice.archived && !notice.trashed && notice.status !== "managed").length;
-    return {
-      ...latest,
-      id: latest.id,
-      groupKey,
-      groupCount: items.length,
-      openCount: open,
-      read: !unread,
-      groupedNoticeIds: items.map((notice) => notice.id),
-      relatedNotices: items,
-      preview: items.length > 1
-        ? `${items.length} avisos agrupados · último: ${latest.preview}`
-        : latest.preview,
-    };
-  }).sort((left, right) => new Date(right.startedAt || 0) - new Date(left.startedAt || 0));
-}
 
 function sanitizeCaptionHtml(value) {
   const template = document.createElement("template");
@@ -1591,7 +1522,16 @@ function forumPromoOpportunity(forum, karma, realKarma = null) {
   };
 }
 
-function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPublicationMode = false, onBack, onReload, onSaveForum }) {
+function NoticeHistory({notice,onSelect,busy}) {
+  if(!(notice?.relatedNotices?.length>1))return null;
+  return <details className="notice-related"><summary>Historial de esta conversación ({notice.relatedNotices.length})</summary><p>Cada acción afecta únicamente al aviso abierto.</p><ul>{notice.relatedNotices.map(item=><li key={item.id}><button type="button" className="button" disabled={busy} aria-pressed={item.id===notice.id} onClick={()=>onSelect(item)}>{item.startedAt?new Date(item.startedAt).toLocaleString('es-ES'):'Sin fecha original'} · {item.subject}</button></li>)}</ul></details>;
+}
+
+function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPublicationMode = false, onBack, onReload, onSaveForum, sourceStatus="live", sourceError="" }) {
+  const incomingNoticeRef=useRef(''), activeNoticeRef=useRef('');
+  const [missingRequestedNotice,setMissingRequestedNotice]=useState(false);
+  const [feedbackReceipt,setFeedbackReceipt]=useState(null);
+  const [noticeConflict,setNoticeConflict]=useState(null);
   const [folder, setFolder] = useState("inbox");
   const [selectedId, setSelectedId] = useState(initialNoticeId || "");
   const [search, setSearch] = useState("");
@@ -1602,7 +1542,6 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [publicationMode, setPublicationMode] = useState(false);
-  const [publicationDraft, setPublicationDraft] = useState("");
 
   const forumNotices = useMemo(() => notices.filter((notice) => notice.workflowId === forum.workflowId), [forum.workflowId, notices]);
   const folderNotices = useMemo(() => forumNotices.filter((notice) => {
@@ -1613,11 +1552,12 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
   }), [folder, forumNotices]);
   const visibleNotices = useMemo(() => {
     const query = search.trim().toLowerCase();
-    return groupNoticeList(folderNotices.filter((notice) => !query || `${notice.subject} ${notice.preview} ${notice.body}`.toLowerCase().includes(query)));
+    return groupNoticeList(folderNotices.filter(notice => noticeSearchMatches(notice,query)));
   }, [folderNotices, search]);
-  const selected = visibleNotices.find((notice) =>
-    notice.id === selectedId || (notice.groupedNoticeIds || []).includes(selectedId)
-  ) || visibleNotices[0] || null;
+  const selected = missingRequestedNotice?null:selectedNoticeFromGroups(visibleNotices,selectedId) || selectedNoticeFromGroups(visibleNotices,visibleNotices[0]?.id);
+  useEffect(()=>{activeNoticeRef.current=selected?.id || '';},[selected?.id]);
+  const selectedDraftText=selected?(selected.publicationDraft ?? extractDraftText(selected.body)):'';
+  const {text:publicationDraft,setText:setPublicationDraft,base:publicationDraftBase,dirty:noticeDirty,markSaved,discard:discardNoticeDraft,storageError:noticeStorageError}=useNoticeDraft(selected?.id || '',selectedDraftText);
   const karma = editorialKarmaScore(forumNotices.filter((notice) => !notice.trashed));
   const autoRealKarma = realKarmaFromForumNotices(forumNotices);
   const visibleRealKarma = autoRealKarma?.value ?? forum.realKarma ?? null;
@@ -1629,9 +1569,8 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
   const selectedIsHnMonitor = selected?.workflowId === "hnDataImporterMonitor" || /hn|hacker/i.test(selected?.workflowName || "");
   const selectedPublicationUrl = selected ? forumPublicationUrl(selected, forum) : "";
   const selectedPublicationLabel = selected ? forumPublicationLabel(selected, forum) : "ABRIR FORO";
-  const selectedDraftText = selected ? extractDraftText(selected.body) : "";
   const selectedMatchesInitialNotice = Boolean(selected && (
-    selected.id === initialNoticeId || (selected.groupedNoticeIds || []).includes(initialNoticeId)
+    noticeMatchesId(selected,initialNoticeId)
   ));
   const folderCounts = {
     inbox: forumNotices.filter((notice) => !notice.archived && !notice.trashed && notice.status !== "managed").length,
@@ -1646,46 +1585,53 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
   }, [forum.realKarma, forum.realKarmaNote]);
 
   useEffect(() => {
-    if (!initialNoticeId) return;
-    const notice = forumNotices.find((item) => item.id === initialNoticeId);
-    if (!notice) return;
+    if (!initialNoticeId || incomingNoticeRef.current===initialNoticeId) return;
+    const notice = forumNotices.find(item=>noticeMatchesId(item,initialNoticeId));
+    if (!notice) {if(forumNotices.length){incomingNoticeRef.current=initialNoticeId;setMissingRequestedNotice(true);setError("No se puede identificar con seguridad el aviso solicitado. Elige la conversación en la lista.");}return;}
+    setMissingRequestedNotice(false);incomingNoticeRef.current=initialNoticeId;
     setFolder(notice.trashed ? "trash" : notice.archived ? "archive" : notice.status === "managed" ? "executed" : "inbox");
     setSelectedId(notice.id);
   }, [forumNotices, initialNoticeId]);
 
   useEffect(() => {
-    setSelectedId((current) => visibleNotices.some((notice) =>
-      notice.id === current || (notice.groupedNoticeIds || []).includes(current)
-    ) ? current : visibleNotices[0]?.id || "");
+    setSelectedId((current) => selectedNoticeFromGroups(visibleNotices,current) ? current : visibleNotices[0]?.id || "");
   }, [visibleNotices]);
 
   useEffect(() => {
     setPublicationMode(Boolean(initialPublicationMode && selectedMatchesInitialNotice));
-    setPublicationDraft(selectedDraftText);
-  }, [initialPublicationMode, selectedDraftText, selectedMatchesInitialNotice]);
+    setNoticeConflict(null);
+  }, [initialPublicationMode, selected?.id, selectedMatchesInitialNotice]);
 
-  async function patchNoticeGroup(notice, patch) {
-    const ids = notice?.groupedNoticeIds?.length ? notice.groupedNoticeIds : [notice?.id].filter(Boolean);
-    if (!ids.length) return;
-    setBusy(`patch-${notice.id}`);
-    setError("");
-    setMessage("");
+  useEffect(()=>{setFeedbackReceipt(selected?.feedback || null);},[selected?.id,selected?.feedback]);
+
+  async function patchNoticeGroup(notice,patch) {
+    if(!notice?.id || busy)return false;
+    const submitted=Object.hasOwn(patch,'publicationDraft')?patch.publicationDraft:null;
+    if(submitted===null && noticeDirty && ['archived','trashed','status'].some(key=>Object.hasOwn(patch,key)) && !confirmWorkspaceNavigation())return false;
+    setBusy('notice-save');setError('');setMessage('');setNoticeConflict(null);
     try {
-      await Promise.all(ids.map((id) => api(`/notices/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      })));
-      await onReload();
-      setMessage(ids.length > 1 ? `Grupo actualizado: ${ids.length} avisos.` : "Aviso actualizado.");
-    } catch (patchError) {
-      setError(patchError.message);
-    } finally {
-      setBusy("");
-    }
+      const saved=await api(`/notices/${encodeURIComponent(notice.id)}`,{method:'PATCH',body:JSON.stringify({...patch,...(submitted!==null?{originalDraft:publicationDraftBase}:{} )})});
+      if(saved.deleted){await onReload(saved);setMessage('El aviso se borró en otra ventana. No se ha vuelto a crear.');return true;}
+      if(submitted!==null){if(saved.publicationDraft===submitted)markSaved(notice.id,submitted);else if(activeNoticeRef.current===notice.id)setNoticeConflict(saved);if(activeNoticeRef.current===notice.id)setFeedbackReceipt(saved.feedback || null);}
+      await onReload(saved);
+      setMessage([submitted!==null?`Respuesta guardada en Flow${activeNoticeRef.current===notice.id?'':` · ${notice.subject}`}. No se ha publicado en el foro.`:'Aviso actualizado.',saved.feedback?correctionReceiptMessage(saved.feedback):''].filter(Boolean).join(' '));return true;
+    } catch(saveError){
+      if(saveError.response?.notice){if(activeNoticeRef.current===notice.id)setNoticeConflict(saveError.response.notice);await onReload(saveError.response.notice);}
+      setError(saveError.message);return false;
+    } finally {setBusy('');}
+  }
+  function selectNotice(notice) {
+    if(!busy && (notice.id===selected?.id || confirmWorkspaceNavigation())){setMissingRequestedNotice(false);setSelectedId(notice.id);setError('');setMessage('');setCopied(false);}
+  }
+  async function deleteNotice(notice) {
+    if(busy || !window.confirm('¿Borrar definitivamente este aviso de Flow? No elimina publicaciones ni ejecuciones de n8n.'))return;
+    setBusy('delete');setError('');
+    try {await api(`/notices/${encodeURIComponent(notice.id)}`,{method:'DELETE'});try{localStorage.removeItem('flow-notice-edit:'+notice.id);}catch{/* Optional recovery. */}await onReload({id:notice.id,deleted:true});setMessage('Aviso borrado de Flow.');}
+    catch(deleteError){setError(deleteError.message);}finally{setBusy('');}
   }
 
   async function runWorkflow() {
-    if (!selected) return;
+    if (!selected || sourceStatus!=="live") return;
     setBusy("run");
     setError("");
     setMessage("");
@@ -1712,14 +1658,13 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
 
   async function copyBody() {
     if (!selected) return;
-    await navigator.clipboard.writeText(publicationMode ? publicationDraft : extractDraftText(selected.body));
+    try {await navigator.clipboard.writeText(publicationDraft);} catch {setError('No se pudo copiar. Selecciona el texto y cópialo manualmente.');return;}
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
   }
 
   function openPublicationPrep() {
     if (!selected) return;
-    setPublicationDraft(extractDraftText(selected.body));
     setPublicationMode(true);
   }
 
@@ -1753,7 +1698,7 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
   return (
     <section className="panel forum-manager">
       <header className="forum-manager-header">
-        <Button type="button" onClick={onBack}>VOLVER A FOROS</Button>
+        <Button type="button" onClick={()=>{if(confirmWorkspaceNavigation())onBack();}}>VOLVER A FOROS</Button>
         <div>
           <div className="eyebrow">{forum.detail}</div>
           <h3>{forum.name}</h3>
@@ -1780,11 +1725,11 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
           ["archive", "Archivados"],
           ["trash", "Papelera"],
         ].map(([id, label]) => (
-          <button key={id} type="button" className={folder === id ? "active" : ""} onClick={() => setFolder(id)}>
+          <button key={id} type="button" className={folder === id ? "active" : ""} onClick={()=>{if(confirmWorkspaceNavigation())setFolder(id);}}>
             {label} <b>{folderCounts[id]}</b>
           </button>
         ))}
-        <input type="search" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Buscar en este foro" />
+        <input type="search" value={search} onChange={event=>{if(!selected || noticeSearchMatches(selected,event.target.value) || confirmWorkspaceNavigation())setSearch(event.target.value);}} placeholder="Buscar en este foro" />
         <Button type="button" onClick={onReload}>ACTUALIZAR</Button>
       </div>
       {promoOpportunity.ready && (
@@ -1797,13 +1742,14 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
           <Button type="button" kind="primary" onClick={copyPromoDraft}>{copied ? "COPIADO" : "COPIAR TEXTO"}</Button>
         </aside>
       )}
+      {sourceStatus!=="live" && <p role="status" className="notice error">Se muestran los avisos conservados. Las automatizaciones no están disponibles hasta actualizar la fuente. {sourceError}</p>}
       {error && <div className="notice error">{error}</div>}
       {message && <div className="notice success">{message}</div>}
       <div className="forum-manager-layout">
         <div className="forum-notice-list">
           {!visibleNotices.length && <div className="mail-empty">No hay avisos en esta carpeta.</div>}
           {visibleNotices.map((notice) => (
-            <button key={notice.id} type="button" className={`${selected?.id === notice.id ? "selected" : ""} ${notice.read ? "" : "unread"}`} onClick={() => setSelectedId(notice.id)}>
+            <button key={notice.id} type="button" className={`${notice.id===selected?.id || notice.relatedNotices?.some(item=>item.id===selected?.id) ? "selected" : ""} ${notice.read ? "" : "unread"}`} disabled={Boolean(busy)} onClick={()=>selectNotice(notice)}>
               <span className={`message-status ${statusTone(notice.status)}`} />
               <div>
                 <header>
@@ -1829,42 +1775,44 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
                 <span className={`reader-status ${statusTone(selected.status)}`}>{executionStatusLabel(selected.status)}</span>
               </header>
               <div className="reader-actions">
-                <Button onClick={copyBody}>{copied ? "COPIADO" : publicationMode ? "COPIAR TEXTO" : "COPIAR BORRADOR"}</Button>
-                {selected && !selected.trashed && !publicationMode && <Button kind="primary" className="publish-primary" onClick={openPublicationPrep}>PREPARAR PUBLICACIÓN</Button>}
+                {!publicationMode && <Button disabled={!publicationDraft.trim()} onClick={copyBody}>{copied ? "COPIADO" : "COPIAR RESPUESTA"}</Button>}
+                {selected && !selected.trashed && !publicationMode && <Button kind="primary" className="publish-primary" onClick={openPublicationPrep}>EDITAR RESPUESTA</Button>}
                 {selectedPrimaryUrl && selectedIsHnMonitor && <a className="button primary" href={selectedPrimaryUrl} target="_blank" rel="noreferrer">ABRIR HN</a>}
-                {selected.canRun && <Button onClick={runWorkflow} disabled={Boolean(busy)}>{workflowRunButtonLabel(selected, busy === "run")}</Button>}
-                {!selected.trashed && publicationMode && <Button kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>PUBLICACIÓN HECHA</Button>}
-                {selected.status === "managed" && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}
-                {!selected.archived && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { archived: true })}>ARCHIVAR</Button>}
-                {selected.archived && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { archived: false })}>MOVER A ABIERTOS</Button>}
+                {selected.canRun && <Button onClick={runWorkflow} disabled={Boolean(busy)||sourceStatus!=="live"}>{workflowRunButtonLabel(selected, busy === "run")}</Button>}
+                {!selected.trashed && !publicationMode && selected.status!=="managed" && <Button kind="primary" className="done-primary" disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>MARCAR ATENDIDO</Button>}
+                {selected.status === "managed" && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}
+                {!selected.archived && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { archived: true })}>ARCHIVAR</Button>}
+                {selected.archived && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { archived: false })}>MOVER A ABIERTOS</Button>}
                 {!selected.trashed && <Button kind="danger" onClick={() => patchNoticeGroup(selected, { trashed: true })}>PAPELERA</Button>}
                 {selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { trashed: false, archived: false })}>RESTAURAR</Button>}
+                <Button kind="danger" disabled={Boolean(busy)} onClick={()=>deleteNotice(selected)}>BORRAR DEFINITIVAMENTE</Button>
               </div>
-              {selected.groupCount > 1 && (
-                <div className="reader-group-summary">
-                  <strong>{selected.groupCount} avisos del mismo tema</strong>
-                  <span>Se muestra el último borrador. Los anteriores quedan como historial para distinguir seguimiento de tarea nueva.</span>
-                </div>
-              )}
+<NoticeHistory notice={selected} onSelect={selectNotice} busy={Boolean(busy)} />
               {selected.canRun && <p className="reader-action-hint">{workflowRunHint(selected)}</p>}
+              {noticeDirty && !publicationMode && <p role="status" className="notice">Hay una respuesta editada sin guardar. <button type="button" className="button" onClick={()=>setPublicationMode(true)}>Revisar respuesta</button></p>}
               {publicationMode ? (
                 <section className="forum-publication-panel">
                   <header>
                     <div>
-                      <strong>Pantalla de publicación</strong>
-                      <span>Edita el borrador, copia el texto y abre el foro para publicarlo manualmente.</span>
+                      <strong>Respuesta para revisar</strong>
+                      <span>Guarda tus cambios, copia la respuesta y abre la conversación para enviarla allí. Marcar atendido solo organiza este aviso.</span>
                     </div>
-                    <Button type="button" onClick={() => setPublicationMode(false)}>VOLVER AL AVISO</Button>
+                    <Button type="button" onClick={()=>{if(!noticeDirty || confirmWorkspaceNavigation())setPublicationMode(false);}}>VOLVER AL AVISO</Button>
                   </header>
                   <textarea
                     value={publicationDraft}
                     onChange={(event) => setPublicationDraft(event.target.value)}
                     aria-label="Borrador editable para publicar"
                   />
+                  <p role="status">{busy==='notice-save'?'Guardando…':noticeDirty?noticeStorageError?'Cambios sin guardar · no se pudo crear recuperación local':'Cambios sin guardar · recuperación local':selected.publicationDraft!==undefined?'Respuesta guardada en Flow':'Borrador original sin cambios'}</p>
+                  {feedbackReceipt && <p role="status">{correctionReceiptMessage(feedbackReceipt)}</p>}
+                  {feedbackReceipt?.status==='failed' && <button type="button" className="button" disabled={Boolean(busy)||noticeDirty} onClick={()=>patchNoticeGroup(selected,{publicationDraft:selected.publicationDraft ?? publicationDraftBase})}>Reintentar feedback del texto guardado</button>}
+                  {noticeConflict && <div role="alert" className="notice error">Hay una versión guardada más reciente. Tu edición se conserva: cópiala para compararla antes de descartarla. <button type="button" className="button" onClick={()=>{if(window.confirm('¿Descartar tu edición y cargar la versión guardada en Flow?')){discardNoticeDraft();setNoticeConflict(null);setError('');}}}>Cargar versión guardada</button></div>}
                   <footer>
+                    <Button type="button" disabled={Boolean(busy)||!noticeDirty} onClick={()=>patchNoticeGroup(selected,{publicationDraft})}>Guardar respuesta</Button>
                     <Button type="button" onClick={copyBody}>{copied ? "COPIADO" : "COPIAR TEXTO"}</Button>
                     {selectedPublicationUrl && <a className="button primary publish-primary" href={selectedPublicationUrl} target="_blank" rel="noreferrer">{selectedPublicationLabel}</a>}
-                    <Button type="button" kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>PUBLICADO</Button>
+                    <Button type="button" kind="primary" className="done-primary" disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false, publicationDraft })}>MARCAR ATENDIDO</Button>
                   </footer>
                 </section>
               ) : (
@@ -1889,6 +1837,7 @@ function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPubli
 
 function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublicationMode = false }) {
   const [notices, setNotices] = useState([]);
+  const [noticeSource,setNoticeSource]=useState({status:"loading",error:""});
   const [workflows, setWorkflows] = useState([]);
   const [selectedForumId, setSelectedForumId] = useState(initialWorkflowId);
   const [groupConfig, setGroupConfig] = useState(null);
@@ -1898,7 +1847,8 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async saved => {
+    if(saved?.id){setNotices(current=>saved.deleted?current.filter(item=>item.id!==saved.id):current.map(item=>item.id===saved.id?{...item,...saved}:item));return;}
     setLoading(true);
     setError("");
     try {
@@ -1906,10 +1856,11 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
       if (noticeResult.status === "rejected") throw noticeResult.reason;
       setNotices(noticeResult.value.notices || []);
       setWorkflows(noticeResult.value.workflows || []);
+      setNoticeSource({status:noticeResult.value.sourceStatus || "live",error:noticeResult.value.error || ""});
       setGroupConfig(groupResult.status === "fulfilled" ? groupResult.value : null);
       setSavedForums(forumResult.status === "fulfilled" ? forumResult.value.forums || [] : []);
     } catch (loadError) {
-      setError(loadError.message);
+      setError(loadError.message);setNoticeSource({status:"unavailable",error:loadError.message});
     } finally {
       setLoading(false);
     }
@@ -2024,6 +1975,8 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
       <ForumNoticeManager
         forum={selectedForum}
         notices={notices}
+        sourceStatus={noticeSource.status}
+        sourceError={noticeSource.error}
         initialNoticeId={initialNoticeId}
         initialPublicationMode={initialPublicationMode}
         onBack={() => setSelectedForumId("")}
@@ -2094,52 +2047,63 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
 }
 
 function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "", initialPublicationMode = false, ir }) {
-  const readerRef=useRef(null);
+  const readerRef=useRef(null), listRef=useRef(null), incomingNoticeRef=useRef(''), incomingWorkflowRef=useRef('');
+  const loadSequence=useRef({n8n:0,flow:0}), activeNoticeRef=useRef('');
+  const [savedView] = useState(() => { try { return JSON.parse(sessionStorage.getItem('flow-inbox-view') || '{}'); } catch { return {}; } });
   const [notices, setNotices] = useState([]);
   const [flowNotices, setFlowNotices] = useState([]);
   const [reviewing, setReviewing] = useState(false);
   const [workflows, setWorkflows] = useState([]);
-  const [folder, setFolder] = useState("inbox");
-  const [workflowId, setWorkflowId] = useState("all");
-  const [selectedId, setSelectedId] = useState(null);
-  const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [folder, setFolder] = useState(["inbox","executed","archive","trash"].includes(savedView.folder) ? savedView.folder : "inbox");
+  const [workflowId, setWorkflowId] = useState(savedView.workflowId || "all");
+  const [selectedId, setSelectedId] = useState(savedView.selectedId || null);
+  const [search, setSearch] = useState(savedView.search || "");
+  const [sources, setSources] = useState({n8n:{loading:true},flow:{loading:true}});
+  const loading = sources.n8n.loading || sources.flow.loading;
+  const [feedbackReceipt,setFeedbackReceipt]=useState(null);
+  const [noticeConflict,setNoticeConflict]=useState(null);
+  const [missingRequestedNotice,setMissingRequestedNotice]=useState(false);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [copied, setCopied] = useState(false);
   const [publicationMode, setPublicationMode] = useState(false);
-  const [publicationDraft, setPublicationDraft] = useState("");
-  const [publicationDraftOwner, setPublicationDraftOwner] = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError("");
+
+  const loadSource = useCallback(async source => {
+    const request = ++loadSequence.current[source];
+    let settled=false;
+    setSources(current => ({...current,[source]:{...current[source],loading:true,error:''}}));
+    if(source==='n8n')void api('/notices?cache=only').then(cached=>{
+      if(settled || request!==loadSequence.current[source] || !cached.cacheOnly || !cached.notices?.length)return;
+      setNotices(cached.notices);setWorkflows(cached.workflows || []);
+      setSources(current=>({...current,n8n:{loading:true,sourceStatus:'cache',cacheOnly:true,hasCached:true,lastSync:cached.lastSync || '',identityWarnings:cached.identityWarnings || [],error:''}}));
+    }).catch(()=>{/* The independent live request reports any failure. */});
     try {
-      const [n8n, flow] = await Promise.allSettled([api("/notices"), api("/avisos-flow")]);
-      if (n8n.status === "fulfilled") {
-        setNotices(n8n.value.notices || []);
-        setWorkflows(n8n.value.workflows || []);
-      }
-      if (flow.status === "fulfilled") setFlowNotices(flow.value.avisos || []);
-      const errors = [n8n, flow].filter((result) => result.status === "rejected");
-      if (errors.length) setError(errors.map((result) => result.reason.message).join(" · "));
-    } catch (loadError) {
-      setError(loadError.message);
-    } finally {
-      setLoading(false);
+      const result = await api(source === 'n8n' ? '/notices' : '/avisos-flow');
+      settled=true;
+      if(request !== loadSequence.current[source]) return;
+      if(source === 'n8n') { setNotices(result.notices || []); setWorkflows(result.workflows || []); }
+      else setFlowNotices(result.avisos || []);
+      setSources(current => ({...current,[source]:{loading:false,error:result.error || '',sourceStatus:result.sourceStatus || 'live',lastSync:result.lastSync || result.ultimaVuelta || '',identityWarnings:result.identityWarnings || []}}));
+    } catch(loadError) {
+      settled=true;
+      if(request === loadSequence.current[source])setSources(current => ({...current,[source]:{...current[source],loading:false,cacheOnly:false,error:loadError.message,sourceStatus:current[source].hasCached?'cache':'unavailable'}}));
     }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load, refreshToken]);
+  },[]);
+  const load = useCallback(async () => { await Promise.allSettled([loadSource('n8n'),loadSource('flow')]); },[loadSource]);
+  useEffect(() => { void load(); }, [load,refreshToken]);
+  useEffect(() => { try {sessionStorage.setItem('flow-inbox-view',JSON.stringify({folder,workflowId,selectedId,search}));} catch { /* Optional view restoration. */ } },[folder,workflowId,selectedId,search]);
+  const refreshFlowNotice = async saved => {
+    if(saved?.id) setFlowNotices(current => saved.deleted ? current.filter(item=>item.id!==saved.id) : current.map(item=>item.id===saved.id?saved:item));
+    else await loadSource('flow');
+  };
 
   const allNotices = useMemo(() => [...notices, ...flowNotices.map((a) => ({
     id: `flow:${a.id}`, workflowId: `flow:${a.tipo}`, workflowName: `Flow · ${ETIQUETA[a.tipo] || a.tipo}`,
     subject: a.titulo, preview: a.texto || "", body: a.texto || "", startedAt: a.fecha,
     channel: "Flow", status: a.estado === "hecho" ? "managed" : "success",
-    trashed: a.estado === "descartado", archived: false, read: true, flow: a,
+    trashed: a.estado === "descartado", archived: Boolean(a.archived), read: Boolean(a.read), flow: a,
   }))], [notices, flowNotices]);
 
   const folderNotices = useMemo(() => allNotices.filter((notice) => {
@@ -2150,118 +2114,88 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   }), [allNotices, folder]);
 
   const visibleNotices = useMemo(() => {
-    const query = search.trim().toLowerCase();
+    const query = search.trim();
     const filtered = folderNotices.filter((notice) => {
       if (workflowId !== "all" && notice.workflowId !== workflowId) return false;
       if (!query) return true;
-      return `${notice.subject} ${notice.preview} ${notice.workflowName}`.toLowerCase().includes(query);
+      return noticeSearchMatches(notice,query);
     });
     return [...groupNoticeList(filtered.filter((notice) => !notice.flow)), ...filtered.filter((notice) => notice.flow)]
       .sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0));
   }, [folderNotices, search, workflowId]);
 
   useEffect(() => {
-    setSelectedId((current) =>
-      visibleNotices.some((notice) => notice.id === current || (notice.groupedNoticeIds || []).includes(current))
-        ? current
-        : visibleNotices[0]?.id || null,
-    );
-  }, [visibleNotices]);
-
+    setSelectedId(current => {
+      if(selectedNoticeFromGroups(visibleNotices,current)) return current;
+      if(current && sources[current.startsWith('flow:')?'flow':'n8n'].loading) return current;
+      return visibleNotices[0]?.id || null;
+    });
+  },[visibleNotices,sources]);
   useEffect(() => {
-    if (!selectedNoticeId) return;
-    const notice = notices.find((item) => item.id === selectedNoticeId);
-    if (!notice) return;
-    setFolder(notice.trashed ? "trash" : notice.archived ? "archive" : notice.status === "managed" ? "executed" : "inbox");
-    setWorkflowId("all");
-    setSelectedId(notice.id);
-    if (!notice.read) {
-      api(`/notices/${encodeURIComponent(notice.id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ read: true }),
-      })
-        .then(() => setNotices((current) => current.map((item) => item.id === notice.id ? { ...item, read: true } : item)))
-        .catch((readError) => setError(readError.message));
-    }
-  }, [notices, selectedNoticeId]);
-
+    if(!selectedNoticeId) {incomingNoticeRef.current='';return;}
+    if(incomingNoticeRef.current===selectedNoticeId)return;
+    const notice=allNotices.find(item=>noticeMatchesId(item,selectedNoticeId));
+    if(!notice){if(!loading){incomingNoticeRef.current=selectedNoticeId;setMissingRequestedNotice(true);setError('No se puede identificar con seguridad el aviso solicitado. Revisa los textos recuperados o elige una conversación de la lista.');}return;}
+    setMissingRequestedNotice(false);incomingNoticeRef.current=selectedNoticeId;
+    setFolder(notice.trashed?'trash':notice.archived?'archive':notice.status==='managed'?'executed':'inbox');
+    setWorkflowId('all');setSearch('');setSelectedId(notice.id);
+  },[allNotices,selectedNoticeId,loading]);
   useEffect(() => {
-    if (!selectedWorkflowId || selectedNoticeId) return;
-    if (!workflows.some((workflow) => workflow.id === selectedWorkflowId)) return;
-    setFolder("inbox");
-    setWorkflowId(selectedWorkflowId);
-  }, [selectedNoticeId, selectedWorkflowId, workflows]);
+    if(!selectedWorkflowId || selectedNoticeId || incomingWorkflowRef.current===selectedWorkflowId)return;
+    if(!workflows.some(workflow=>workflow.id===selectedWorkflowId))return;
+    incomingWorkflowRef.current=selectedWorkflowId;
+    setFolder('inbox');setWorkflowId(selectedWorkflowId);setSearch('');
+  },[selectedNoticeId,selectedWorkflowId,workflows]);
 
-  const selected = visibleNotices.find((notice) =>
-    notice.id === selectedId || (notice.groupedNoticeIds || []).includes(selectedId)
-  ) || null;
-  const selectedDraftText = selected ? (selected.publicationDraft ?? extractDraftText(selected.body)) : "";
-  const noticeDirty = Boolean(selected && publicationDraftOwner === selected.id && publicationDraft !== selectedDraftText);
-  const clearNoticePending = useUnsavedChanges(noticeDirty, 'la respuesta del aviso');
-  const selectedMatchesRequestedNotice = Boolean(selected && (
-    selected.id === selectedNoticeId || (selected.groupedNoticeIds || []).includes(selectedNoticeId)
-  ));
-
-  useEffect(() => {
-    let recovered;
-    try { recovered = selected?.id ? localStorage.getItem('flow-notice-edit:' + selected.id) : null; } catch { /* Server editing remains available. */ }
-    setPublicationDraft(recovered ?? selectedDraftText);
-    setPublicationDraftOwner(selected?.id || '');
-  }, [initialPublicationMode, selectedDraftText, selectedMatchesRequestedNotice, selected?.id]);
+  const selected = missingRequestedNotice?null:selectedNoticeFromGroups(visibleNotices,selectedId);
+  useEffect(()=>{activeNoticeRef.current=selected?.id || '';},[selected?.id]);
+  const selectedDraftText = selected ? (selected.publicationDraft ?? extractDraftText(selected.body)) : '';
+  const {text:publicationDraft,setText:setPublicationDraft,base:publicationDraftBase,dirty:noticeDirty,markSaved,discard:discardNoticeDraft,storageError:noticeStorageError}=useNoticeDraft(selected?.flow ? '' : selected?.id || '',selected?.flow?'':selectedDraftText);
+  const selectedMatchesRequestedNotice=noticeMatchesId(selected,selectedNoticeId);
   useEffect(() => {
     setPublicationMode(Boolean(initialPublicationMode && selectedMatchesRequestedNotice));
-  }, [initialPublicationMode, selectedMatchesRequestedNotice, selected?.id]);
-  useEffect(() => {
-    if (!selected?.id || publicationDraftOwner !== selected.id) return;
-    try {
-      if (noticeDirty) localStorage.setItem('flow-notice-edit:' + selected.id, publicationDraft);
-      else localStorage.removeItem('flow-notice-edit:' + selected.id);
-    } catch { /* Show unsaved state if storage is unavailable. */ }
-  }, [selected?.id, publicationDraftOwner, publicationDraft, noticeDirty]);
+    setNoticeConflict(null);setCopied(false);
+  },[initialPublicationMode,selectedMatchesRequestedNotice,selected?.id]);
+
+  useEffect(()=>{setFeedbackReceipt(selected?.feedback || null);},[selected?.id,selected?.feedback]);
 
   async function patchNoticeGroup(notice, patch) {
-    const ids = notice?.groupedNoticeIds?.length ? notice.groupedNoticeIds : [notice?.id].filter(Boolean);
-    if (!ids.length || busy) return false;
-    setBusy('notice-save'); setMessage(''); setError('');
+    if(!notice?.id || busy)return false;
+    const submitted=Object.hasOwn(patch,'publicationDraft')?patch.publicationDraft:null;
+    if(submitted===null && noticeDirty && ['archived','trashed','status'].some(key=>Object.hasOwn(patch,key)) && !confirmWorkspaceNavigation())return false;
+    setBusy('notice-save');setError('');setMessage('');setNoticeConflict(null);
     try {
-      await Promise.all(ids.map(id => api(`/notices/${encodeURIComponent(id)}`, {method:'PATCH',body:JSON.stringify(patch)})));
-      if (Object.hasOwn(patch, 'publicationDraft')) {
-        try { localStorage.removeItem('flow-notice-edit:' + notice.id); } catch { /* Optional local recovery. */ }
-        clearNoticePending();
-      }
-      setNotices(current => current.map(item => ids.includes(item.id) ? {...item,...patch} : item));
-      setMessage(Object.hasOwn(patch, 'publicationDraft') ? 'Texto final guardado en Flow.' : 'Aviso actualizado.');
+      const result=await api(`/notices/${encodeURIComponent(notice.id)}`,{method:'PATCH',body:JSON.stringify({...patch,...(submitted!==null?{originalDraft:publicationDraftBase}:{} )})});
+      if(result.deleted){setNotices(current=>current.filter(item=>item.id!==notice.id));setMessage('El aviso se borró en otra ventana. No se ha vuelto a crear.');return true;}
+      setNotices(current=>current.map(item=>item.id===notice.id?{...item,...result}:item));
+      if(submitted!==null) {if(result.publicationDraft===submitted)markSaved(notice.id,submitted);else if(activeNoticeRef.current===notice.id)setNoticeConflict(result);if(activeNoticeRef.current===notice.id)setFeedbackReceipt(result.feedback || null);}
+      setMessage([submitted!==null?`Respuesta guardada en Flow${activeNoticeRef.current===notice.id?'':` · ${notice.subject}`}. No se ha publicado en el foro.`:'Aviso actualizado.',result.feedback?correctionReceiptMessage(result.feedback):''].filter(Boolean).join(' '));
       return true;
-    } catch (error) { setError(error.message); return false; }
-    finally { setBusy(''); }
+    } catch(saveError) {
+      if(saveError.status===409 || saveError.response?.notice) {if(activeNoticeRef.current===notice.id)setNoticeConflict(saveError.response?.notice || null);if(saveError.response?.notice)setNotices(current=>current.map(item=>item.id===notice.id?{...item,...saveError.response.notice}:item));}
+      setError(saveError.message);return false;
+    } finally {setBusy('');}
   }
-
   async function deleteNoticeGroup(notice) {
-    const ids = notice.groupedNoticeIds?.length ? notice.groupedNoticeIds : [notice.id];
-    if (!window.confirm(`¿Borrar definitivamente ${ids.length > 1 ? `estos ${ids.length} avisos` : "este aviso"}? No elimina publicaciones ni ejecuciones de n8n.`)) return;
-    setBusy("delete"); setError("");
-    try {
-      await Promise.all(ids.map(id => api(`/notices/${encodeURIComponent(id)}`, { method: "DELETE" })));
-      setNotices(current => current.filter(n => !ids.includes(n.id)));
-    } catch (e) { await load(); setError(e.message); }
-    finally { setBusy(""); }
+    if(busy || !window.confirm('¿Borrar definitivamente este aviso de Flow? No elimina publicaciones ni ejecuciones de n8n.'))return;
+    setBusy('delete');setError('');setMessage('');
+    try {await api(`/notices/${encodeURIComponent(notice.id)}`,{method:'DELETE'});try{localStorage.removeItem('flow-notice-edit:'+notice.id);}catch{/* Optional recovery. */}setNotices(current=>current.filter(item=>item.id!==notice.id));setMessage('Aviso borrado de Flow.');}
+    catch(deleteError){setError(deleteError.message);}finally{setBusy('');}
   }
-
   async function selectNotice(notice) {
-    if (notice.id !== selectedId && !confirmWorkspaceNavigation()) return;
-    setSelectedId(notice.id);
-    if (window.matchMedia("(max-width:760px)").matches) requestAnimationFrame(()=>readerRef.current?.scrollIntoView({block:"start"}));
-    if (!notice.read) {
-      try {
-        await patchNoticeGroup(notice, { read: true });
-      } catch (readError) {
-        setError(readError.message);
-      }
+    if(busy || (notice.id!==selected?.id && !confirmWorkspaceNavigation()))return;
+    setMissingRequestedNotice(false);setSelectedId(notice.id);setError('');setMessage('');setCopied(false);
+    if(window.matchMedia('(max-width:760px)').matches)requestAnimationFrame(()=>readerRef.current?.scrollIntoView({block:'start'}));
+    if(!notice.read) {
+      if(notice.flow) {
+        try {const saved=await api(`/avisos-flow/${encodeURIComponent(notice.flow.id)}`,{method:'PATCH',body:JSON.stringify({read:true})});await refreshFlowNotice(saved);}
+        catch(readError){setError(readError.message);}
+      } else await patchNoticeGroup(notice,{read:true});
     }
   }
 
   async function retry() {
-    if (!selected) return;
+    if (!selected || sources.n8n.sourceStatus!=="live") return;
     setBusy("retry");
     setError("");
     setMessage("");
@@ -2276,7 +2210,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   }
 
   async function runWorkflow() {
-    if (!selected) return;
+    if (!selected || sources.n8n.sourceStatus!=="live") return;
     setBusy("run");
     setError("");
     setMessage("");
@@ -2303,7 +2237,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 
   async function copyBody() {
     if (!selected) return;
-    try { await navigator.clipboard.writeText(publicationMode ? publicationDraft : selectedDraftText); }
+    try { await navigator.clipboard.writeText(publicationDraft); }
     catch { setError('No se pudo copiar. Selecciona el texto y cópialo manualmente.'); return; }
     setCopied(true);
     setTimeout(() => setCopied(false), 1400);
@@ -2320,7 +2254,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     archive: notices.filter((notice) => notice.archived && !notice.trashed).length,
     trash: allNotices.filter((notice) => notice.trashed).length,
   };
-  const inboxKarma = useMemo(() => editorialKarmaScore(notices.filter((notice) => !notice.archived && !notice.trashed)), [notices]);
+  const matchingNoticeCount=folderNotices.filter(notice=>(workflowId==='all'||notice.workflowId===workflowId)&&noticeSearchMatches(notice,search)).length;
   const selectedIsHnMonitor = selected?.workflowId === "hnDataImporterMonitor";
   const selectedPrimaryUrl = selected?.urls?.[0] || "";
   const selectedDestinationIssue = selected ? noticeDestinationIssue(selected) : null;
@@ -2332,21 +2266,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
       <aside className="mailboxes">
         <div className="mailboxes-title">
           <div className="eyebrow">CENTRO DE AVISOS</div>
-          <h2>Flow Inbox</h2>
+          <h2>Avisos</h2>
         </div>
-        <section className={`inbox-karma ${inboxKarma.tone}`}>
-          <span>KARMA EDITORIAL</span>
-          <div className="inbox-karma-scoreline">
-            <strong>{inboxKarma.score || "—"}</strong>
-            <div className="inbox-real-karma">
-              <strong>—</strong>
-              <small>real total</small>
-            </div>
-          </div>
-          <p>{inboxKarma.label}</p>
-          <small>{inboxKarma.helpful} ayuda · {inboxKarma.promo} promo</small>
-          <em>{inboxKarma.recommendation}</em>
-        </section>
         <nav className="mail-folders">
           {[
             ["inbox", "Entrada"],
@@ -2377,7 +2298,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
               {workflows.map((workflow, index) => {
                 const flowNotices = folderNotices.filter((notice) => notice.workflowId === workflow.id);
                 const unread = flowNotices.filter((notice) => !notice.read).length;
-                const flowKarma = editorialKarmaScore(flowNotices);
+
                 return (
                   <button
                     key={workflow.id}
@@ -2387,9 +2308,9 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
                     <i style={{ background: GROUP_COLORS[index % GROUP_COLORS.length] }} />
                     <span title={workflow.name}>
                       {workflow.name}
-                      {flowKarma.total > 0 && <small className={`workflow-karma ${flowKarma.tone}`}>karma {flowKarma.score}</small>}
+                      {unread > 0 && <small>{unread} sin leer</small>}
                     </span>
-                    <b className={unread ? "new" : ""}>{unread || flowNotices.length}</b>
+                    <b title={`${flowNotices.length} avisos · ${unread} sin leer`}>{flowNotices.length}</b>
                   </button>
                 );
               })}
@@ -2398,38 +2319,51 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
         </div>
       </aside>
 
-      <section className="message-column">
+      <section className="message-column" ref={listRef}>
         <header className="message-toolbar">
           <div>
             <strong>{workflowId === "all" ? "Todos los avisos" : workflowId.startsWith("flow:") ? `Flow · ${ETIQUETA[workflowId.slice(5)] || workflowId.slice(5)}` : workflows.find((item) => item.id === workflowId)?.name}</strong>
-            <span>{visibleNotices.length} mensajes</span>
+            <span>{matchingNoticeCount} avisos{matchingNoticeCount!==visibleNotices.length?` · ${visibleNotices.length} entradas`:""}</span>
           </div>
           <input
             type="search"
             value={search}
-            onChange={(event) => { if (!noticeDirty || confirmWorkspaceNavigation()) setSearch(event.target.value); }}
+            onChange={event => {
+              const next=event.target.value;
+              if(!selected || noticeSearchMatches(selected,next) || confirmWorkspaceNavigation())setSearch(next);
+            }}
             placeholder="Buscar"
             aria-label="Buscar avisos"
           />
-          <Button onClick={load}>ACTUALIZAR</Button>
-          <Button disabled={reviewing} onClick={async () => {
+          <Button disabled={Boolean(busy)||loading} onClick={load}>{loading?"ACTUALIZANDO…":"ACTUALIZAR"}</Button>
+          <Button disabled={reviewing||Boolean(busy)} onClick={async () => {
             setReviewing(true);
             setError("");
-            try { await api("/avisos-flow/revisar", { method: "POST", body: JSON.stringify({ web: true }) }); await load(); }
+            try {
+              const result=await api("/avisos-flow/revisar", {method:"POST",body:JSON.stringify({web:true})});
+              await loadSource('flow');
+              const issues=Object.entries(result).filter(([,value])=>typeof value==='string' && /^error:/i.test(value)).map(([key,value])=>`${key}: ${value}`);
+              if(issues.length)setError('La revisión terminó con incidencias: '+issues.join(' · '));
+              setMessage(Number.isInteger(result.conversaciones)?`Consulta terminada: ${result.conversaciones} conversaciones nuevas en las fuentes consultadas.`:'Consulta terminada. Los resultados disponibles están en la bandeja.');
+            }
             catch (reviewError) { setError(reviewError.message); }
             finally { setReviewing(false); }
-          }}>{reviewing ? "REVISANDO…" : "REVISAR FLOW"}</Button>
+          }}>{reviewing ? "BUSCANDO…" : "BUSCAR AVISOS"}</Button>
         </header>
+        {Object.entries(sources).map(([source,status])=>(status.error || status.sourceStatus==='cache' || status.sourceStatus==='unavailable') && <div key={source} role="status" className={`notice ${status.error?'error':''}`}>{source==='n8n'?'Automatizaciones':'Cerebro'}: {status.loading && status.cacheOnly?'mostrando el historial guardado mientras se actualiza. ':status.sourceStatus==='cache'?'se muestran los avisos conservados; no se ha podido actualizar. ':''}{status.error || (!status.loading?'Fuente no disponible.':'')}{status.lastSync && <small> Última lectura: {new Date(status.lastSync).toLocaleString('es-ES')}.</small>} <button type="button" className="button" disabled={status.loading} onClick={()=>loadSource(source)}>Reintentar</button></div>)}
+        {sources.n8n.identityWarnings?.length>0 && <p role="status" className="notice">Hay avisos antiguos cuya conversación original no se puede identificar con seguridad. Las respuestas recuperables se muestran aparte; no se aplican a otros hilos.</p>}
         {error && <div role="alert" className="notice error">{error}</div>}
         {message && <div role="status" className="notice success">{message}</div>}
         <div className="message-list-scroll">
           <div className="message-list">
-            {loading && <div className="mail-empty">Leyendo avisos...</div>}
-            {!loading && !visibleNotices.length && <div className="mail-empty">No hay avisos en esta carpeta.</div>}
+            {loading && <div className="mail-empty" role="status">Consultando {sources.n8n.loading?"automatizaciones":"Cerebro"}…</div>}
+            {!loading && !visibleNotices.length && <div className="mail-empty">{sources.n8n.sourceStatus==='unavailable' || sources.flow.sourceStatus==='unavailable' ? 'No hay avisos disponibles de todas las fuentes. Revisa la conexión indicada arriba.' : search ? 'No hay avisos que coincidan con esta búsqueda.' : 'No hay avisos en esta carpeta.'}</div>}
             {visibleNotices.map((notice) => (
               <button
                 key={notice.id}
-                className={`${selectedId === notice.id ? "selected" : ""} ${notice.read ? "" : "unread"}`}
+                className={`${notice.id===selected?.id || notice.relatedNotices?.some(item=>item.id===selected?.id) ? "selected" : ""} ${notice.read ? "" : "unread"}`}
+                aria-pressed={notice.id===selected?.id || notice.relatedNotices?.some(item=>item.id===selected?.id)}
+                disabled={Boolean(busy)}
                 onClick={() => selectNotice(notice)}
               >
                 <span className={`message-status ${statusTone(notice.status)}`} />
@@ -2448,10 +2382,11 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
       </section>
 
       <section className="message-reader" ref={readerRef}>
+        <button type="button" className="button notice-back-to-list" onClick={()=>listRef.current?.scrollIntoView({block:'start'})}>← Volver a la lista</button>
         {!selected ? (
-          <div className="reader-empty">Selecciona un aviso para leerlo.</div>
+          <div className="reader-empty">{missingRequestedNotice?"No se puede identificar el aviso solicitado. Elige un aviso de la lista; no se ha abierto otra conversación en su lugar.":"Selecciona un aviso para leerlo."}</div>
         ) : selected.flow ? (
-          <Aviso key={`${selected.id}-${selected.flow.estado}`} a={selected.flow} api={api} recargar={load} ir={ir} reader />
+          <Aviso key={selected.id} a={selected.flow} api={api} recargar={refreshFlowNotice} ir={ir} reader />
         ) : (
           <>
             <header className="reader-header">
@@ -2459,62 +2394,63 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
                 <div className="eyebrow">{selected.workflowName}</div>
                 <h2>{selected.subject}</h2>
                 <p>
-                  {new Date(selected.startedAt).toLocaleString("es-ES")} · {selected.channel} · ejecución #{selected.executionId}
+                  {selected.startedAt ? new Date(selected.startedAt).toLocaleString("es-ES") : "Sin fecha original"} · {selected.channel}{selected.executionId?` · ejecución #${selected.executionId}`:""}
                 </p>
               </div>
               <span className={`reader-status ${statusTone(selected.status)}`}>{executionStatusLabel(selected.status)}</span>
             </header>
             <div className="reader-actions">
 
-              <Button onClick={copyBody}>{copied ? "COPIADO" : publicationMode ? "COPIAR TEXTO" : "COPIAR BORRADOR"}</Button>
-              {selected && !selected.trashed && !publicationMode && <Button kind="primary" className="publish-primary" onClick={openPublicationPrep}>PREPARAR PUBLICACIÓN</Button>}
+              {!publicationMode && <Button disabled={!publicationDraft.trim()} onClick={copyBody}>{copied ? "COPIADO" : "COPIAR RESPUESTA"}</Button>}
+              {selected && !selected.trashed && !publicationMode && <Button kind="primary" className="publish-primary" onClick={openPublicationPrep}>EDITAR RESPUESTA</Button>}
               {selectedPrimaryUrl && selectedIsHnMonitor && <a className="button primary" href={selectedPrimaryUrl} target="_blank" rel="noreferrer">ABRIR HN</a>}
-              {selected.canRun && <Button kind={selectedIsHnMonitor ? undefined : "primary"} onClick={runWorkflow} disabled={Boolean(busy)}>{workflowRunButtonLabel(selected, busy === "run")}</Button>}
-              {selected.canRetry && <Button kind="warning" onClick={retry} disabled={Boolean(busy)}>{busy === "retry" ? "REINTENTANDO..." : "REINTENTAR"}</Button>}
-              {selected.formUrl && <a className="button ghost" href={selected.formUrl} target="_blank" rel="noreferrer">ABRIR FORMULARIO</a>}
-              {!selected.trashed && publicationMode && <Button kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false, publicationDraft })}>PUBLICACIÓN HECHA</Button>}
-              <details className="reader-secondary-actions"><summary>Más acciones</summary>
-              <Button kind="danger" disabled={Boolean(busy)} onClick={() => deleteNoticeGroup(selected)}>{busy === "delete" ? "BORRANDO…" : "BORRAR"}</Button>              {selected.status === "managed" && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}
-              {!selected.archived && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { archived: true })}>ARCHIVAR</Button>}
-              {selected.archived && !selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { archived: false })}>MOVER A ENTRADA</Button>}
-              {!selected.trashed && <Button kind="danger" onClick={() => patchNoticeGroup(selected, { trashed: true })}>PAPELERA</Button>}
-              {selected.trashed && <Button onClick={() => patchNoticeGroup(selected, { trashed: false, archived: false })}>RESTAURAR</Button>}
+              {selected.canRun && <Button kind={selectedIsHnMonitor ? undefined : "primary"} onClick={runWorkflow} disabled={Boolean(busy)||sources.n8n.sourceStatus!=="live"}>{workflowRunButtonLabel(selected, busy === "run")}</Button>}
+              {selected.canRetry && <Button kind="warning" onClick={retry} disabled={Boolean(busy)||sources.n8n.sourceStatus!=="live"}>{busy === "retry" ? "REINTENTANDO..." : "REINTENTAR"}</Button>}
+              {selected.formUrl && sources.n8n.sourceStatus==="live" && <a className="button ghost" href={selected.formUrl} target="_blank" rel="noreferrer">ABRIR FORMULARIO</a>}
+              {!selected.trashed && !publicationMode && selected.status!=="managed" && <Button kind="primary" className="done-primary" disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>MARCAR ATENDIDO</Button>}
+              {!selected.trashed && <Button kind="danger" disabled={Boolean(busy)} onClick={()=>patchNoticeGroup(selected,{trashed:true})}>PAPELERA</Button>}
+              {selected.trashed && <><Button disabled={Boolean(busy)} onClick={()=>patchNoticeGroup(selected,{trashed:false,archived:false})}>RESTAURAR</Button><Button kind="danger" disabled={Boolean(busy)} onClick={()=>deleteNoticeGroup(selected)}>{busy==='delete'?'BORRANDO…':'BORRAR DEFINITIVAMENTE'}</Button></>}
+              <details className="reader-secondary-actions"><summary>Más acciones</summary><Button disabled={Boolean(busy)} onClick={()=>patchNoticeGroup(selected,{read:!selected.read})}>{selected.read?"Marcar no leído":"Marcar leído"}</Button>
+              {selected.status === "managed" && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}
+              {!selected.archived && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { archived: true })}>ARCHIVAR</Button>}
+              {selected.archived && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { archived: false })}>MOVER A ENTRADA</Button>}
+
+
               </details>
             </div>
             {selected.canRun && <p className="reader-action-hint">{workflowRunHint(selected)}</p>}
-            {selected.groupCount > 1 && (
-              <div className="reader-group-summary">
-                <strong>{selected.groupCount} avisos del mismo tema</strong>
-                <span>Se muestra el último borrador. Los anteriores quedan como historial para distinguir seguimiento de tarea nueva.</span>
-              </div>
-            )}
+<NoticeHistory notice={selected} onSelect={selectNotice} busy={Boolean(busy)} />
+            {selected.sourceMissing && <p className="notice">Se conserva el texto guardado, pero la conversación original no está disponible. Comprueba el destino antes de usarlo.</p>}
             {selectedDestinationIssue && (
               <div className="reader-warning">
                 <strong>{selectedDestinationIssue.title}</strong>
                 <span>{selectedDestinationIssue.detail}</span>
               </div>
             )}
+            {noticeDirty && !publicationMode && <p role="status" className="notice">Hay una respuesta editada sin guardar. <button type="button" className="button" onClick={()=>setPublicationMode(true)}>Revisar respuesta</button></p>}
             {publicationMode ? (
               <section className="forum-publication-panel inbox-publication-panel">
                 <header>
                   <div>
-                    <strong>Pantalla de publicación</strong>
-                    <span>Edita el borrador, copia el texto y abre el foro para publicarlo manualmente.</span>
+                    <strong>Respuesta para revisar</strong>
+                    <span>Guarda tus cambios, copia la respuesta y abre la conversación para enviarla allí. Marcar atendido solo organiza este aviso.</span>
                   </div>
                   <Button type="button" onClick={() => { if (!noticeDirty || confirmWorkspaceNavigation()) setPublicationMode(false); }}>VOLVER AL AVISO</Button>
                 </header>
                 <textarea
                   value={publicationDraft}
-                  disabled={Boolean(busy)}
                   onChange={(event) => setPublicationDraft(event.target.value)}
                   aria-label="Borrador editable para publicar"
                 />
-                <p role="status">{busy === 'notice-save' ? 'Guardando…' : noticeDirty ? 'Cambios sin guardar · recuperación local' : 'Texto guardado'}</p>
+                <p role="status">{busy === 'notice-save' ? 'Guardando…' : noticeDirty ? noticeStorageError?'Cambios sin guardar · no se pudo crear recuperación local':'Cambios sin guardar · recuperación local' : selected.publicationDraft!==undefined?'Respuesta guardada en Flow':'Borrador original sin cambios'}</p>
+                {feedbackReceipt && <p role="status">{correctionReceiptMessage(feedbackReceipt)}</p>}
+                  {feedbackReceipt?.status==='failed' && <button type="button" className="button" disabled={Boolean(busy)||noticeDirty} onClick={()=>patchNoticeGroup(selected,{publicationDraft:selected.publicationDraft ?? publicationDraftBase})}>Reintentar feedback del texto guardado</button>}
+                {noticeConflict && <div role="alert" className="notice error">Hay una versión guardada más reciente. Tu edición se conserva: cópiala para compararla antes de descartarla. <button type="button" className="button" onClick={()=>{if(window.confirm('¿Descartar tu edición y cargar la versión guardada en Flow?')){discardNoticeDraft();setNoticeConflict(null);setError('');}}}>Cargar versión guardada</button></div>}
                 <footer>
-                  <Button type="button" disabled={Boolean(busy)||!noticeDirty} onClick={() => patchNoticeGroup(selected, {publicationDraft})}>Guardar borrador</Button>
+                  <Button type="button" disabled={Boolean(busy)||!noticeDirty} onClick={() => patchNoticeGroup(selected, {publicationDraft})}>Guardar respuesta</Button>
                   <Button type="button" onClick={copyBody}>{copied ? "COPIADO" : "COPIAR TEXTO"}</Button>
                   {selectedPublicationUrl && <a className="button primary publish-primary" href={selectedPublicationUrl} target="_blank" rel="noreferrer">{selectedPublicationLabel}</a>}
-                  <Button type="button" kind="primary" className="done-primary" onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false, publicationDraft })}>PUBLICADO</Button>
+                  <Button type="button" kind="primary" className="done-primary" disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false, publicationDraft })}>MARCAR ATENDIDO</Button>
                 </footer>
               </section>
             ) : (

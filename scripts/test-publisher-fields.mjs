@@ -5,10 +5,11 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {noticeDraftText} from '../notices-cache.mjs';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'flow-publisher-fields-'));
 const seen = [];
-const originalBody = 'Texto original de n8n.\n\nSe conserva como referencia.';
+const originalBody = 'Contexto de la señal de n8n.\n\nBorrador\n\nRespuesta: Texto original de n8n.\n\nSe conserva como referencia.';
 const stub = http.createServer(async (req, res) => {
   const chunks = []; for await (const chunk of req) chunks.push(chunk);
   const raw = Buffer.concat(chunks).toString('utf8');
@@ -51,10 +52,15 @@ try {
   }
   const fallback = await call('/api/publications/post', 'POST', { action: 'publish', targetId: 'pinterest', caption: 'Título clásico\n\nOtra descripción', imageUrl: 'https://example.test/otra.jpg' }); assert.equal(fallback.http, 200); assert.equal(seen.filter(p => p.channel === 'pinterest').at(-1).body.title, 'Título clásico');
   const edited = 'Corrección guardada.\n\nOtro párrafo.';
-  const notice = await call('/api/notices/fixture-execution:0', 'PATCH', { publicationDraft: edited, status: 'managed' }); assert.equal(notice.http, 200); assert.equal(notice.publicationDraft, edited);
+  const incoming=await call('/api/notices','GET');assert.equal(incoming.http,200);const selected=incoming.notices.find(item=>item.executionId==='fixture-execution');assert(selected);assert(selected.id.includes(':s:'));
+  const noticePath='/api/notices/'+encodeURIComponent(selected.id);
+  const originalDraft=selected.publicationDraft??noticeDraftText(selected.body);
+  assert.equal(originalDraft,'Texto original de n8n.\n\nSe conserva como referencia.');
+  const notice = await call(noticePath, 'PATCH', { publicationDraft: edited, originalDraft, status: 'managed' }); assert.equal(notice.http, 200); assert.equal(notice.publicationDraft, edited);
   const notices = await call('/api/notices', 'GET'); assert.equal(notices.notices[0].publicationDraft, edited); assert.equal(notices.notices[0].body, originalBody); assert.equal(notices.notices[0].status, 'managed');
-  assert.equal((await call('/api/notices/fixture-execution:0', 'PATCH', { publicationDraft: { bad: 'object' } })).http, 400);
-  assert.equal((await call('/api/notices/fixture-execution:0', 'PATCH', { publicationDraft: 'x'.repeat(50001) })).http, 400);
-  assert.equal((await call('/api/notices/fixture-execution:0', 'PATCH', { publicationDraft: '' })).publicationDraft, '');
+  assert.equal((await call(noticePath, 'PATCH', { publicationDraft: { bad: 'object' },originalDraft:edited })).http, 400);
+  assert.equal((await call(noticePath, 'PATCH', { publicationDraft: 'x'.repeat(50001),originalDraft:edited })).http, 400);
+  assert.equal((await call(noticePath, 'PATCH', { publicationDraft: 'No debe pisar',originalDraft })).http,409);
+  assert.equal((await call(noticePath, 'PATCH', { publicationDraft: '',originalDraft:edited })).publicationDraft, '');
   console.log('PASS: borradores persistentes con vídeo/metadata, títulos independientes reales en payloads de Pinterest/YouTube, descripción intacta, fallback clásico y correcciones de avisos guardadas sin reemplazar original. APIs externas simuladas y bloqueadas.');
 } finally { child.kill('SIGTERM'); await new Promise(r => child.once('exit', r)); await new Promise(r => stub.close(r)); await fs.rm(dir, { recursive: true, force: true }); }

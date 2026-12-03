@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {groupNoticeList,selectedNoticeFromGroups,noticeSearchMatches} from '../src/notice-list.mjs';
+const notice = (id,url,extra={}) => ({id,workflowId:'hn',subject:'Importación y contexto',body:'Borrador original.\n\nÚltimo párrafo: retención_íntegra.',preview:'Importar',urls:url?[url]:[],startedAt:'2026-12-03T10:00:00Z',read:false,...extra});
+const old = notice('old','https://news.ycombinator.com/item?id=100',{publicationDraft:'Respuesta antigua corregida',legacyIds:['12:0']});
+const newer = notice('new','https://news.ycombinator.com/item?id=100&utm_source=feed',{startedAt:'2026-12-03T11:00:00Z',read:true});
+const other = notice('other','https://news.ycombinator.com/item?id=200');
+const groups = groupNoticeList([old,newer,other]);
+assert.equal(groups.length,2,'Distinct threads from the same workflow remain distinct');
+assert.equal(groups[0].id,'new'); assert.equal(groups[0].groupCount,2); assert.equal(groups[0].read,false);
+const selected=selectedNoticeFromGroups(groups,'12:0');
+assert.equal(selected.id,'old'); assert.equal(selected.publicationDraft,old.publicationDraft); assert.equal(selected.body,old.body);
+assert.equal(selected.relatedNotices.length,2); assert.equal(selectedNoticeFromGroups(groups,'other').id,'other');
+assert.equal(groupNoticeList([notice('one'),notice('two')]).length,2,'No topic inference without conversation identity');
+assert.equal(groupNoticeList([notice('one','https://news.ycombinator.com/submit'),notice('two','https://news.ycombinator.com/submit')]).length,2);
+assert.equal(groupNoticeList([old,{...old,id:'another-workflow',workflowId:'elsewhere'}]).length,2);
+assert(noticeSearchMatches(old,'retencion_integra')); assert(noticeSearchMatches(old,'respuesta antigua'));
+assert.equal(old.publicationDraft,'Respuesta antigua corregida','Grouping must not modify the source record');
+console.log('PASS: independent conversations stay independent; real thread updates group without losing older replies; legacy selection, unread state, full-body and corrected-text search are preserved. No I/O or external actions.');

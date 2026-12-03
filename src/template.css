@@ -2070,6 +2070,28 @@ body {
 .app-shell .global-error .button{margin-left:auto;flex-shrink:0}
 
 /* Publicación guiada: un paso visible y un único archivo final. */
+.app-shell .notice-back-to-list{display:none}
+.app-shell[data-view="inbox"] .mailboxes{overflow-y:auto;overscroll-behavior:contain}
+.app-shell[data-view="inbox"] .mailboxes>*{flex-shrink:0}
+.app-shell[data-view="inbox"] .buzones-n8n-section{flex:0 0 auto;overflow:visible}
+.app-shell[data-view="inbox"] .n8n-workflows-scroll{height:auto;max-height:none;overflow:visible;flex:0 0 auto;padding-bottom:12px}
+.app-shell .notice-related{margin:16px 0;padding:12px 16px;border:1px solid var(--c-line);border-radius:8px;background:var(--c-surface-2)}
+.app-shell .notice-related summary{cursor:pointer;font-weight:600}
+.app-shell .notice-related p{font-size:13px;margin:10px 0}
+.app-shell .notice-related ul{padding:0;list-style:none;display:grid;gap:6px;margin:10px 0 0}
+.app-shell .notice-related .button{text-align:left;white-space:normal;width:100%;font-size:13px}
+.app-shell .notice-related [aria-pressed=true]{border-color:var(--zone);background:var(--zone-soft)}
+.app-shell .inbox-workspace .mailbox-list button small{display:block;color:var(--c-ink-3);font-size:11px}
+.app-shell .inbox-workspace .message-column>.notice{padding:10px 12px;font-size:12px;line-height:1.5;overflow-wrap:anywhere;flex-shrink:0}
+.app-shell .inbox-workspace .message-column>.notice small{display:block}
+.app-shell .inbox-workspace .message-column>.notice button{min-height:30px;padding:4px 8px;font-size:12px}
+.app-shell .message-reader .reader-links,.app-shell .forum-notice-reader .reader-links{position:static;flex-wrap:wrap}
+.app-shell .forum-publication-panel textarea{min-height:240px;resize:vertical}
+.app-shell .avf-toggle{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:inherit;width:100%;border:0;background:transparent;padding:0;text-align:left;color:inherit;font:inherit;cursor:pointer}
+.app-shell .avf-respuesta textarea{display:block;width:100%;min-height:180px;margin-top:10px;resize:vertical}
+.app-shell .avf-conflict{padding:12px;border:1px solid var(--c-bad-line);border-radius:8px;background:var(--c-bad-soft);margin:12px 0}
+.app-shell .avf-conflict pre{white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:760px){.app-shell .notice-back-to-list{display:inline-flex;margin:0 12px 14px}.app-shell .notice-related{margin:12px}.app-shell .notice-related .button{font-size:12px}.app-shell .avf-respuesta textarea{font-size:16px}.app-shell[data-view="inbox"] .buzones-n8n-section{order:4}}
 .app-shell .publication-flow{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;max-width:1120px;margin:0 auto;width:100%;min-width:0}
 .app-shell .publication-flow [hidden]{display:none!important}
 .app-shell .publication-flow .instagram-layout{display:block;width:100%;min-width:0}

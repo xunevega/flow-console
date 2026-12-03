@@ -1,4 +1,5 @@
-import {brainScope} from "./brain/runtime.mjs";
+import {brainScope,isExecutor} from "./brain/runtime.mjs";
+import {noticeTextHash} from './notices-cache.mjs';
 // Avisos de Flow: lo que Flow ve por su cuenta y Roberto tiene que saber. Sustituye a los flujos
 // de n8n (que llegaban por Telegram) y vive en la pestaña AVISOS, encima de los de n8n.
 //
@@ -24,7 +25,6 @@ let enMarcha = null;
 const SITIO = "https://aeternal-flow.es/";
 const CADA_MS = 2 * 60 * 60 * 1000;
 const SEMANA_MS = 7 * 24 * 60 * 60 * 1000;
-const MAX_AVISOS = 300;
 const MAX_RESPUESTAS_POR_VUELTA = 3;
 const texto = (v, max) => String(v ?? "").trim().slice(0, max);
 
@@ -43,29 +43,30 @@ export const BUSQUEDAS = {
 async function leer() {
   try {
     const v = JSON.parse(await fs.readFile(archivo, "utf8"));
-    return { avisos: Array.isArray(v.avisos) ? v.avisos.filter(a => a.tipo !== "mibo") : [], estado: v.estado || {} };
+    return { ...v, avisos: Array.isArray(v.avisos) ? v.avisos.filter(a => a.tipo !== "mibo") : [], estado: v.estado || {} };
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     return { avisos: [], estado: {} };
   }
 }
 
-let escrituraAvisos = Promise.resolve();
-function guardar(v) {
-  const operacion = escrituraAvisos.catch(() => {}).then(async () => {
+async function guardar(v) {
     await fs.mkdir(path.dirname(archivo), { recursive: true });
-    let borrados = [];
-    try { borrados = JSON.parse(await fs.readFile(archivo, "utf8")).estado?.borrados || []; }
-    catch (error) { if (error.code !== "ENOENT") throw error; }
-    v.estado.borrados = [...new Set([...borrados, ...(v.estado.borrados || [])])];
-    v.avisos = v.avisos.filter(a => !v.estado.borrados.includes(a.clave)).slice(0, MAX_AVISOS);
+    v.avisos = v.avisos.filter(a => !(v.estado.borrados||[]).includes(a.clave));
     const tmp = `${archivo}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(v, null, 2), { mode: 0o600 });
     await fs.rename(tmp, archivo);
-  });
-  escrituraAvisos = operacion;
-  return operacion;
 }
+let escrituraAvisos=Promise.resolve();
+function mutate(fn){
+  const operation=escrituraAvisos.catch(()=>{}).then(async()=>{
+    for(let attempt=0;attempt<3;attempt++){
+      try{return await brainScope.run(new Map(),async()=>{const v=await leer();const result=await fn(v);await guardar(v);return structuredClone(result);});}
+      catch(error){if(error.status!==409||error.aviso||attempt===2)throw error;}
+    }
+  });escrituraAvisos=operation;return operation;
+}
+const view=a=>{const respuestaHash=noticeTextHash(a.respuesta||'');return {...a,read:Boolean(a.read),archived:Boolean(a.archived),respuestaHash,feedback:a.feedbackRespuestaHash===respuestaHash?a.feedback||null:null};};
 
 // Un aviso por «clave»: si ya existe no se repite; si está nuevo y es de los que cambian, se actualiza.
 function poner(v, aviso, { actualizar = false } = {}) {
@@ -75,7 +76,7 @@ function poner(v, aviso, { actualizar = false } = {}) {
     if (actualizar && v.avisos[i].estado === "nuevo") v.avisos[i] = { ...v.avisos[i], ...aviso, fecha: v.avisos[i].fecha, actualizado: new Date().toISOString() };
     return false;
   }
-  v.avisos.unshift({ id: crypto.randomUUID(), estado: "nuevo", fecha: new Date().toISOString(), ...aviso });
+  v.avisos.unshift({ id: crypto.randomUUID(), estado: "nuevo", fecha: new Date().toISOString(), ...aviso, ...(typeof aviso.respuesta==='string'?{originalRespuesta:aviso.respuesta,originalRespuestaSource:'generated'}:{}) });
   return true;
 }
 
@@ -357,13 +358,33 @@ export async function revisarTodo({ web = false } = {}) {
   if (enMarcha) return enMarcha;
   enMarcha = (async () => {
     const v = await leer();
+    const baseline=structuredClone(v);
     const resumen = {};
     resumen.conversaciones = await buscarConversaciones(v).catch((e) => `error: ${e.message}`);
     await revisarEstado(v).catch((e) => { resumen.estado = `error: ${e.message}`; });
     const tocaWeb = web || !v.estado.ultimaWeb || Date.now() - new Date(v.estado.ultimaWeb).getTime() > SEMANA_MS;
     if (tocaWeb) resumen.web = await revisarWeb(v).catch((e) => `error: ${e.message}`);
     v.estado.ultimaVuelta = new Date().toISOString();
-    await guardar(v);
+    await mutate(latest=>{
+      const beforeByKey=new Map(baseline.avisos.map(a=>[a.clave,a]));
+      for(const proposal of v.avisos){
+        if((latest.estado.borrados||[]).includes(proposal.clave))continue;
+        const index=latest.avisos.findIndex(a=>a.clave===proposal.clave),before=beforeByKey.get(proposal.clave);
+        if(index<0){if(!before)latest.avisos.unshift(proposal);continue;}
+        const current=latest.avisos[index],next={...current};
+        for(const [key,value]of Object.entries(proposal)){
+          if(['id','respuesta','originalRespuesta','originalRespuestaSource','feedback','read','archived','estado'].includes(key))continue;
+          if(JSON.stringify(value)!==JSON.stringify(before?.[key]))next[key]=value;
+        }
+        if(before&&proposal.estado!==before.estado&&current.estado===before.estado)next.estado=proposal.estado;
+        latest.avisos[index]=next;
+      }
+      for(const [key,value]of Object.entries(v.estado))if(key!=='borrados'){
+        if(key==='vistosConversaciones')latest.estado[key]=[...new Set([...(latest.estado[key]||[]),...value])].slice(-3000);
+        else if(JSON.stringify(value)!==JSON.stringify(baseline.estado[key]))latest.estado[key]=value;
+      }
+      return resumen;
+    });
     return resumen;
   })();
   try {
@@ -376,10 +397,7 @@ export async function revisarTodo({ web = false } = {}) {
 // Para que otros módulos (la newsletter) dejen un aviso sin esperar a la vuelta de cada 2 horas.
 export async function avisoExterno(aviso) {
   if (!archivo) return false;
-  const v = await leer();
-  const nuevo = poner(v, aviso);
-  if (nuevo) await guardar(v);
-  return nuevo;
+  return mutate(v=>poner(v,aviso));
 }
 
 export function montarAvisosFlow(app, dependencias) {
@@ -389,29 +407,48 @@ export function montarAvisosFlow(app, dependencias) {
 
   app.get("/api/avisos-flow", requireAuth, async (_, res) => {
     const v = await leer();
-    res.json({ avisos: v.avisos.filter((a) => a.estado === "nuevo").concat(v.avisos.filter((a) => a.estado !== "nuevo").slice(0, 20)), ultimaVuelta: v.estado.ultimaVuelta || "", ultimaWeb: v.estado.ultimaWeb || "", reddit: Boolean(process.env.REDDIT_CLIENT_ID) });
+    res.json({ avisos: v.avisos.map(view), ultimaVuelta: v.estado.ultimaVuelta || "", ultimaWeb: v.estado.ultimaWeb || "", reddit: Boolean(process.env.REDDIT_CLIENT_ID) });
   });
 
   app.delete("/api/avisos-flow/:id", requireAuth, async (req, res) => {
     try {
-      const v = await leer();
-      const aviso = v.avisos.find(a => a.id === req.params.id);
-      if (!aviso) return res.status(404).json({ error: "Aviso no encontrado" });
-      if (aviso.clave) v.estado.borrados = [...new Set([...(v.estado.borrados || []), aviso.clave])];
-      v.avisos = v.avisos.filter(a => a.id !== req.params.id);
-      await guardar(v);
+      await mutate(v=>{
+        const aviso=v.avisos.find(a=>a.id===req.params.id);if(!aviso)throw Object.assign(new Error('Aviso no encontrado'),{status:404});
+        if(aviso.clave)v.estado.borrados=[...new Set([...(v.estado.borrados||[]),aviso.clave])];v.avisos=v.avisos.filter(a=>a.id!==req.params.id);return true;
+      });
       res.json({ ok: true });
-    } catch (error) { res.status(500).json({ error: error.message }); }
+    } catch (error) { res.status(error.status||500).json({ error: error.message }); }
   });
 
   app.patch("/api/avisos-flow/:id", requireAuth, async (req, res) => {
-    const v = await leer();
-    const a = v.avisos.find((x) => x.id === req.params.id);
-    if (!a) return res.status(404).json({ error: "Aviso no encontrado" });
-    if (["nuevo", "hecho", "descartado"].includes(req.body?.estado)) a.estado = req.body.estado;
-    if (typeof req.body?.respuesta === "string") a.respuesta = texto(req.body.respuesta, 3000);
-    await guardar(v);
-    res.json(a);
+    try{
+      const body=req.body||{},saved=await mutate(v=>{
+        const a=v.avisos.find(x=>x.id===req.params.id);if(!a)throw Object.assign(new Error('Aviso no encontrado'),{status:404});
+        let correction=null;
+        if(Object.hasOwn(body,'respuesta')){
+          if(typeof body.respuesta!=='string'||body.respuesta.length>50000)throw Object.assign(new Error('La respuesta debe ser texto de hasta 50.000 caracteres.'),{status:400});
+          if(body.baseRespuestaHash!==noticeTextHash(a.respuesta||''))throw Object.assign(new Error('La respuesta cambió. Recupera la versión actual antes de sustituirla.'),{status:409,aviso:view(a)});
+          if(typeof a.originalRespuesta!=='string'){a.originalRespuesta=a.respuesta||'';a.originalRespuestaSource='previous_saved';}
+          if(body.respuesta!==a.respuesta){delete a.feedback;delete a.feedbackRespuestaHash;}
+          a.respuesta=body.respuesta;a.respuestaActualizada=new Date().toISOString();
+          if(a.originalRespuesta.trim()&&a.respuesta.trim()&&a.originalRespuesta.trim()!==a.respuesta.trim())correction={antes:a.originalRespuesta,despues:a.respuesta,donde:'Aviso Flow · '+a.tipo,context:{noticeId:a.id,conversationUrl:a.url||null,origen:'editor-aviso-flow'}};
+        }
+        if(['nuevo','hecho','descartado'].includes(body.estado))a.estado=body.estado;
+        for(const key of ['archived','read'])if(typeof body[key]==='boolean')a[key]=body[key];
+        return {...view(a),correction};
+      });
+      const correction=saved.correction;delete saved.correction;
+      if(correction){
+        try {saved.feedback=d.registrarCorreccion?await d.registrarCorreccion(correction):{ok:false,stored:false,status:'failed',correctionId:null,lessons:[],lessonCount:0,retryable:true,message:'El texto está guardado; el servicio de correcciones no está disponible.'};}
+        catch(error){saved.feedback=error.receipt||error.response||{ok:false,stored:false,status:'failed',correctionId:null,lessons:[],lessonCount:0,retryable:true,error:error.message,message:'El texto está guardado, pero Cerebro no pudo registrar su corrección.'};}
+        await mutate(v=>{const a=v.avisos.find(x=>x.id===saved.id);if(a&&noticeTextHash(a.respuesta)===saved.respuestaHash){a.feedback=saved.feedback;a.feedbackRespuestaHash=saved.respuestaHash;}return true;}).catch(error=>{saved.feedbackPersistenceError=error.message;});
+      }
+      const current=(await leer()).avisos.find(a=>a.id===saved.id);
+      if(!current)return res.json({id:saved.id,deleted:true});
+      const response=view(current);
+      if(saved.feedback&&response.respuestaHash===saved.respuestaHash){response.feedback=saved.feedback;if(saved.feedbackPersistenceError)response.feedbackPersistenceError=saved.feedbackPersistenceError;}
+      res.json(response);
+    }catch(error){res.status(error.status||500).json({error:error.message,...(error.aviso?{aviso:error.aviso}:{})});}
   });
 
   app.post("/api/avisos-flow/revisar", requireAuth, async (req, res) => {
@@ -422,7 +459,7 @@ export function montarAvisosFlow(app, dependencias) {
     }
   });
 
-  if (!process.env.FLOW_SIN_TEMPORIZADORES) {
+  if (!isExecutor() && !process.env.FLOW_SIN_TEMPORIZADORES) {
     setTimeout(() => revisarTodo().catch(() => {}), 4 * 60 * 1000).unref?.();
     setInterval(() => revisarTodo().catch(() => {}), CADA_MS).unref?.();
   }

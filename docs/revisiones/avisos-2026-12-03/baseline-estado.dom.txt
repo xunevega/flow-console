@@ -1,0 +1,113 @@
+- banner:
+  - strong: Flow Console
+  - button "Automatizaciones conectadas" [disabled]: ● LIVE
+  - navigation:
+    - button "CALENDARIO"
+    - button "AVISOS"
+    - button "LIBRETA"
+    - button "PUBLICACIÓN"
+    - button "VISIBILIDAD"
+    - button "MI VOZ"
+    - button "ESTADÍSTICAS"
+  - button "ATRÁS"
+  - button "Actualizar"
+  - button "SALIR"
+- main:
+  - main:
+    - complementary:
+      - generic: CENTRO DE AVISOS
+      - heading "Flow Inbox" [level=2]
+      - generic: KARMA EDITORIAL
+      - strong: "81"
+      - strong: —
+      - generic: real total
+      - paragraph: Aporte alto
+      - generic: 3 ayuda · 0 promo
+      - emphasis: "Puedes publicar un anuncio suave: cuenta qué hiciste y pide valoración."
+      - navigation:
+        - button "E Entrada 5":
+          - generic: E
+          - strong: Entrada
+          - generic: "5"
+        - button "H Hechos 2":
+          - generic: H
+          - strong: Hechos
+          - generic: "2"
+        - button "A Archivados 1":
+          - generic: A
+          - strong: Archivados
+          - generic: "1"
+        - button "P Papelera 1":
+          - generic: P
+          - strong: Papelera
+          - generic: "1"
+      - generic: ORÍGENES
+      - navigation "Orígenes de avisos":
+        - button "Todos los avisos 5":
+          - generic: Todos los avisos
+          - generic: "5"
+        - button "Flow · Conversación 1":
+          - generic: Flow · Conversación
+          - generic: "1"
+        - button "Flow · Ideas 0":
+          - generic: Flow · Ideas
+          - generic: "0"
+        - button "Flow · Borradores 1":
+          - generic: Flow · Borradores
+          - generic: "1"
+        - button "Flow · Web 0":
+          - generic: Flow · Web
+          - generic: "0"
+      - generic: BUZONES N8N
+      - button "Monitor Hacker News · QA karma 100 2":
+        - generic "Monitor Hacker News · QA":
+          - text: Monitor Hacker News · QA
+          - generic: karma 100
+        - generic: "2"
+      - button "Alertas técnicas · QA karma 25 1":
+        - generic "Alertas técnicas · QA":
+          - text: Alertas técnicas · QA
+          - generic: karma 25
+        - generic: "1"
+    - strong: Todos los avisos
+    - generic: 4 mensajes
+    - searchbox "Buscar avisos"
+    - button "ACTUALIZAR"
+    - button "REVISAR FLOW"
+    - button:
+      - strong: Importar datos sin perder el contexto
+      - time: hace 9h
+      - generic: Flow · Conversación · Flow
+      - paragraph: Conversación encontrada para aportar una experiencia concreta. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención.
+    - button "Dos borradores esperando revisión hace 10h Flow · Borradores · Flow Un artículo sobre procesos y una edición de newsletter están preparados para revisarlos. Este aviso no publica ni envía nada.":
+      - strong: Dos borradores esperando revisión
+      - time: hace 10h
+      - generic: Flow · Borradores · Flow
+      - paragraph: Un artículo sobre procesos y una edición de newsletter están preparados para revisarlos. Este aviso no publica ni envía nada.
+    - 'button "Cómo revisar un CSV antes de importarlo 2 avisos Monitor Hacker News · QA · Flow Console 2 avisos agrupados · último: Resumen en español de una conversación donde aportar. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan ate"':
+      - strong: Cómo revisar un CSV antes de importarlo
+      - time: 2 avisos
+      - generic: Monitor Hacker News · QA · Flow Console
+      - paragraph: "2 avisos agrupados · último: Resumen en español de una conversación donde aportar. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan ate"
+    - button "Una fuente no respondió hace 11h Alertas técnicas · QA · Flow Console No se pudo consultar la fuente. Este aviso de prueba tiene estado error y permite observar la acción Reintentar, sin ejecutarla.":
+      - strong: Una fuente no respondió
+      - time: hace 11h
+      - generic: Alertas técnicas · QA · Flow Console
+      - paragraph: No se pudo consultar la fuente. Este aviso de prueba tiene estado error y permite observar la acción Reintentar, sin ejecutarla.
+    - article:
+      - generic: Conversación
+      - generic: Importar datos sin perder el contexto
+      - generic: Conversación encontrada para aportar una experiencia concreta. · 3 dic, 12:00
+      - generic: Conversación encontrada para aportar una experiencia concreta. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención. Revisa primero el formato de origen y los campos obligatorios. Después comprueba una muestra y explica qué filas necesitan atención.
+      - blockquote: ¿Cómo comprobáis las filas antes de importar un archivo?
+      - generic "Ver original en inglés"
+      - generic: Respuesta preparada (sin mencionar nada tuyo) · la publicas tú
+      - paragraph: Empieza con una muestra pequeña. Valida los campos obligatorios y explica el motivo de cada fila rechazada. Conserva el valor original junto al normalizado para poder explicar qué cambió.
+      - generic "Respuesta original para publicar"
+      - textbox [active]: QA mobile corrected reply, not yet marked answered.
+      - link "Abrir conversación":
+        - /url: https://example.test/conversaciones/flow-es
+      - button "Copiar respuesta"
+      - button "Contestado"
+      - button "Descartar"
+      - button "Borrar"

@@ -28,6 +28,7 @@ import { OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import { montarVisibilidad } from "./visibilidad.mjs";
 import { montarMiVoz, instruccionVoz, aprenderDeCorreccion, registrarCorreccion } from "./mivoz.mjs";
 import { montarAvisosFlow } from "./avisos-flow.mjs";
+import {noticeStableId,noticeConversationUrl,noticeCacheView,mergeNoticeCache,resolveCachedNotice,noticeDraftText,noticeTextHash} from "./notices-cache.mjs";
 import { montarNewsletter, escribirNumero } from "./newsletter.mjs";
 import { montarEstadisticas, tokenPinterest, refreshTokenYoutube, guardarRefreshYoutube, marcarEnlaces, conMarca, YOUTUBE_SCOPES } from "./estadisticas.mjs";
 
@@ -360,7 +361,8 @@ function jsonMutationFilesForRequest(req) {
   const add = (file) => files.push(file);
   if (pathName.startsWith("/api/groups")) add(groupsFile);
   if (pathName.startsWith("/api/forums")) add(forumConfigFile);
-  if (pathName.startsWith("/api/notices")) add(noticesFile);
+  // Notice mutations take a short lock themselves; feedback/model work must
+  // run after the saved text is durable, outside the document lock.
   if (pathName.startsWith("/api/calendar/tasks")) {
     add(calendarTasksFile);
     add(publicationPostsFile);
@@ -5713,11 +5715,15 @@ function noticeFromItem(execution, workflow, candidate, index, state) {
     ...(Array.isArray(json.urls) ? json.urls : []),
     ...embeddedUrls,
   ].map(safeUrl).filter(Boolean);
-  const id = `${execution.id}:${index}`;
+  const legacyId = `${execution.id}:${index}`;
+  const conversationUrl=noticeConversationUrl(json);
+  const id=noticeStableId(execution.id,candidate?.nodeName,conversationUrl,subject,body);
   const noticeState = state[id] || {};
   if (noticeState.deleted) return null;
   return {
     id,
+    legacyId,
+    conversationUrl,
     executionId: String(execution.id),
     workflowId: workflow.id,
     workflowName: workflow.name,
@@ -5746,12 +5752,12 @@ function extractNotices(executions, workflows, state) {
   const notices = [];
   for (const execution of executions) {
     const workflow = workflowsById.get(execution.workflowId);
-    if (!workflow?.active) continue;
+    if (!workflow) continue;
     const items = collectExecutionItems(execution)
       .sort((left, right) => candidateScore(right) - candidateScore(left));
     const bestScore = items.length ? candidateScore(items[0]) : 0;
     const candidates = bestScore >= 5
-      ? items.filter((item) => candidateScore(item) === bestScore).slice(0, 20)
+      ? items.filter((item) => candidateScore(item) === bestScore)
       : errorSummary(execution) ? [null] : [];
     const seen = new Set();
     candidates.forEach((candidate, index) => {
@@ -6241,29 +6247,28 @@ app.get("/api/workflows", requireAuth, async (_, res) => {
   }
 });
 
-app.get("/api/notices", requireAuth, async (_, res) => {
+app.get("/api/notices", requireAuth, async (req, res) => {
+  if(req.query.cache==='only'){
+    try {return res.json({...noticeCacheView(await readNoticesState(),{sourceOffline:true}),sourceStatus:'cache',stale:true,cacheOnly:true});}
+    catch(error){return res.status(500).json({error:'No se pudo leer el historial guardado: '+error.message,sourceStatus:'unavailable',stale:true,cacheOnly:true});}
+  }
   try {
-    const [workflowResponse, executionResponse, state] = await Promise.all([
-      n8n("/workflows?limit=100&excludePinnedData=false"),
-      n8n("/executions?limit=75&includeData=true"),
-      readNoticesState(),
-    ]);
-    const workflows = (workflowResponse?.data || []).map((workflow) => {
-      const formTrigger = (workflow.nodes || []).find((node) => node.type === "n8n-nodes-base.formTrigger");
-      return {
-        id: workflow.id,
-        name: workflow.name,
-        active: Boolean(workflow.active || workflow.activeVersionId),
-        canRun: workflowCanRun(workflow),
-        formUrl: formTrigger?.parameters?.path
-          ? `${n8nUrl}/form/${formTrigger.parameters.path}`
-          : null,
-      };
+    const [workflowResponse,executionResponse]=await Promise.all([n8n('/workflows?limit=100&excludePinnedData=false'),n8n('/executions?limit=75&includeData=true')]);
+    const workflows=(workflowResponse?.data||[]).map(workflow=>{
+      const form=(workflow.nodes||[]).find(node=>node.type==='n8n-nodes-base.formTrigger');
+      return {id:workflow.id,name:workflow.name,active:Boolean(workflow.active||workflow.activeVersionId),canRun:workflowCanRun(workflow),formUrl:form?.parameters?.path?`${n8nUrl}/form/${form.parameters.path}`:null};
     });
-    const notices = extractNotices(executionResponse?.data || [], workflows, state);
-    res.json({ notices, workflows });
-  } catch (error) {
-    res.status(error.status || 502).json({ error: error.message });
+    // Keep previously observed history when a workflow leaves the first page.
+    const saved=await withJsonFileLock(noticesFile,async()=>{
+      const state=await readNoticesState(),known=noticeCacheView(state).workflows;
+      const mergedWorkflows=[...new Map([...known,...workflows].map(workflow=>[workflow.id,workflow])).values()];
+      const fresh=extractNotices(executionResponse?.data||[],mergedWorkflows,{});
+      const view=mergeNoticeCache(state,fresh,workflows);await writeNoticesState(state);return view;
+    });
+    res.json({...saved,sourceStatus:'live',stale:false});
+  }catch(error){
+    try {const saved=noticeCacheView(await readNoticesState(),{sourceOffline:true});res.json({...saved,sourceStatus:saved.notices.length?'cache':'unavailable',stale:true,error:error.message});}
+    catch(storageError){res.status(500).json({error:'No se pudo leer el historial guardado: '+storageError.message,sourceStatus:'unavailable',stale:true});}
   }
 });
 
@@ -7248,45 +7253,61 @@ app.post("/api/internal/rag/pgvector", requireInternalRag, async (req, res) => {
   }
 });
 
-app.delete("/api/notices/:id", requireAuth, async (req, res) => {
+async function noticeCorrection(input) {
   try {
-    const id = String(req.params.id || "").slice(0, 160);
-    await withJsonFileLock(noticesFile, async () => {
-      let state = {};
-      try { state = JSON.parse(await fs.readFile(noticesFile, "utf8")); }
-      catch (error) { if (error.code !== "ENOENT") throw error; }
-      state[id] = { deleted: true };
-      await fs.mkdir(dataDirectory, { recursive: true });
-      const temporaryFile = `${noticesFile}.${crypto.randomUUID()}.tmp`;
-      await fs.writeFile(temporaryFile, JSON.stringify(state, null, 2), { mode: 0o600 });
-      await fs.rename(temporaryFile, noticesFile);
-    });
-    res.json({ ok: true });
-  } catch (error) { res.status(500).json({ error: `Borrado fallido: ${error.message}` }); }
+    if(!isExecutor())return await registrarCorreccion(input);
+    const id='notice-correction:'+crypto.createHash('sha256').update(JSON.stringify(input)).digest('hex');
+    await enqueueFeedback(dataDirectory,{id,kind:'correction',before:input.antes,after:input.despues,where:input.donde,context:input.context||{}});
+    return {ok:true,stored:true,status:'queued',correctionId:id,lessons:[],lessonCount:0,message:'Corrección guardada en la cola de Cerebro; el análisis está pendiente.'};
+  }catch(error){return error.receipt||error.response||{ok:false,stored:false,status:'failed',correctionId:null,lessons:[],lessonCount:0,retryable:true,error:error.message,message:'El texto está guardado, pero no se pudo registrar la corrección en Cerebro.'};}
+}
+app.delete('/api/notices/:id',requireAuth,async(req,res)=>{
+  try{
+    const requestedId=String(req.params.id||'').slice(0,160);
+    await withJsonFileLock(noticesFile,async()=>{
+      const state=await readNoticesState(),notice=resolveCachedNotice(state,requestedId),id=notice?.id||requestedId;
+      state[id]={deleted:true,...(notice?.legacyIds?{legacyIds:notice.legacyIds}:{})};
+      if(state.__noticeCache?.items)delete state.__noticeCache.items[id];
+      await writeNoticesState(state);
+    });res.json({ok:true});
+  }catch(error){res.status(500).json({error:'Borrado fallido: '+error.message});}
 });
-
-app.patch("/api/notices/:id", requireAuth, async (req, res) => {
+app.patch('/api/notices/:id',requireAuth,async(req,res)=>{
+  let saved;
   try {
-    const id = String(req.params.id || "").slice(0, 160);
-    const state = await readNoticesState();
-    const current = state[id] || {};
-    if (Object.hasOwn(req.body || {}, "publicationDraft")) {
-      if (typeof req.body.publicationDraft !== "string" || req.body.publicationDraft.length > 50000) {
-        return res.status(400).json({ error: "El borrador debe ser texto de hasta 50.000 caracteres." });
+    const requestedId=String(req.params.id||'').slice(0,160),body=req.body||{};
+    saved=await withJsonFileLock(noticesFile,async()=>{
+      const state=await readNoticesState(),notice=resolveCachedNotice(state,requestedId),id=notice?.id||requestedId,current={...(state[id]||{})};
+      if(current.deleted)throw Object.assign(new Error('Este aviso está borrado.'),{status:410});
+      let correction=null;
+      if(Object.hasOwn(body,'publicationDraft')){
+        if(typeof body.publicationDraft!=='string'||body.publicationDraft.length>50000)throw Object.assign(new Error('El borrador debe ser texto de hasta 50.000 caracteres.'),{status:400});
+        const before=typeof current.publicationDraft==='string'?current.publicationDraft:noticeDraftText(notice?.body||'');
+        const matches=typeof body.originalDraft==='string'?body.originalDraft===before:typeof body.baseDraftHash==='string'&&body.baseDraftHash===noticeTextHash(before);
+        if(!matches)throw Object.assign(new Error('El texto guardado cambió. Recupera la versión actual antes de sustituirlo.'),{status:409,notice:{...notice,...current,id,draftHash:noticeTextHash(before)}});
+        if(typeof current.originalDraft!=='string'){current.originalDraft=before;current.originalDraftSource=notice?.sourceMissing?'previous_saved':'notice_snapshot';}
+        if(body.publicationDraft!==before){delete current.feedback;delete current.feedbackDraftHash;}
+        current.publicationDraft=body.publicationDraft;current.publicationDraftUpdatedAt=new Date().toISOString();
+        if(current.originalDraft.trim()&&body.publicationDraft.trim()&&current.originalDraft.trim()!==body.publicationDraft.trim())correction={antes:current.originalDraft,despues:body.publicationDraft,donde:'Aviso · '+(notice?.workflowId||'recuperado'),context:{noticeId:id,workflowId:notice?.workflowId||null,conversationUrl:notice?.conversationUrl||null,origen:'editor-aviso'}};
       }
-      current.publicationDraft = req.body.publicationDraft;
-      current.publicationDraftUpdatedAt = new Date().toISOString();
+      for(const key of ['read','archived','trashed'])if(typeof body[key]==='boolean')current[key]=body[key];
+      if(['managed','ignored','success'].includes(body.status))current.status=body.status;
+      state[id]=current;await writeNoticesState(state);return {id,...current,draftHash:noticeTextHash(current.publicationDraft??noticeDraftText(notice?.body||'')),correction};
+    });
+    const correction=saved.correction;delete saved.correction;
+    if(correction){
+      saved.feedback=await noticeCorrection(correction);
+      await withJsonFileLock(noticesFile,async()=>{
+        const state=await readNoticesState(),current=state[saved.id];
+        if(current&&!current.deleted&&noticeTextHash(current.publicationDraft)===saved.draftHash){current.feedback=saved.feedback;current.feedbackDraftHash=saved.draftHash;await writeNoticesState(state);}
+      }).catch(error=>{saved.feedbackPersistenceError=error.message;});
     }
-    for (const key of ["read", "archived", "trashed"]) {
-      if (typeof req.body?.[key] === "boolean") current[key] = req.body[key];
-    }
-    if (["managed", "ignored", "success"].includes(req.body?.status)) current.status = req.body.status;
-    state[id] = current;
-    await writeNoticesState(state);
-    res.json({ id, ...current });
-  } catch (error) {
-    res.status(500).json({ error: `No se pudo actualizar el aviso: ${error.message}` });
-  }
+    const state=await readNoticesState();
+    if(state[saved.id]?.deleted)return res.json({id:saved.id,deleted:true});
+    const latest=resolveCachedNotice(state,saved.id)||{id:saved.id,...(state[saved.id]||{})};
+    if(saved.feedback&&latest.draftHash===saved.draftHash){latest.feedback=saved.feedback;if(saved.feedbackPersistenceError)latest.feedbackPersistenceError=saved.feedbackPersistenceError;}
+    res.json(latest);
+  }catch(error){res.status(error.status||500).json({error:error.message,...(error.notice?{notice:error.notice}:{} )});}
 });
 
 app.post("/api/workflows/:id/run", requireAuth, async (req, res) => {
@@ -7839,7 +7860,7 @@ montarEstadisticas(app, {
 });
 
 montarMiVoz(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
-montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
+montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, registrarCorreccion:noticeCorrection });
 montarNewsletter(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin, weekly:isExecutor()?{load:()=>remote("/api/brain/newsletter/weekly"),sync:()=>remote("/api/brain/newsletter/weekly/sync",{method:"POST",body:{}})}:newsletterWeekly, ...(isExecutor()?{redactarNumero:body=>remote("/api/brain/newsletter",{method:"POST",body})}:{}), feedback:newsletterFeedback });
 montarVisibilidad(app, {
   readPublicationPosts,
