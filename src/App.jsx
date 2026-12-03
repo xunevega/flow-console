@@ -6248,7 +6248,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 )}
                 {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
                 <FormattedTextarea
-                  className="instagram-caption"
+                  className="instagram-caption publication-text-document"
                   compact
                   allowInlineImages={selectedTarget.id==='blog'||(selectedTarget.id==='linkedin'&&linkedinMode==='article')}
                   value={caption}
@@ -6272,7 +6272,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
                 {selectedTarget.id==='instagram'&&selectedChannel?.delivery==='App de Instagram'&&<section className="panel publication-manual-delivery"><h3>Cómo publicarlo en Instagram</h3><ol><li>Descarga la imagen final.</li><li>Copia el texto y abre Instagram para crear la publicación.</li><li>Cuando la publiques, marca «Ya publicado» en el historial.</li></ol>{imageUrl?<a className="publication-upload-action" href={imageUrl} download target="_blank" rel="noreferrer">Descargar imagen final</a>:<p>Añade una imagen en el paso 2 para preparar la entrega.</p>}<button type="button" disabled={!caption.trim()} onClick={()=>copyPostCaption({caption})}>Copiar texto final</button><p>«Preparar paquete para Instagram» guarda la entrega y los archivos. La publicación se completa en Instagram.</p></section>}
-                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption">{caption||'Falta el texto de la publicación.'}</div><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+                <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{imageUrl&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}<div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} /><button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
                 {preflight?.checks?.length ? (
