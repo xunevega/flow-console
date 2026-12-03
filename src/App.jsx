@@ -878,7 +878,7 @@ function publicationStatusLabel(status, action, targetId = "") {
   if (targetId === "youtube" && value === "uploaded_to_youtube") return "Subido a YouTube";
   if (targetId === "pinterest" && value === "created_on_pinterest") return "Publicado en Pinterest";
   if (targetId === "tiktok" && value === "pending_confirmation") return "Preparado para revisar";
-  if (targetId === "instagram" && value === "pending_confirmation") return "Listo para publicar en la app";
+  if (targetId === "instagram" && value === "pending_confirmation") return "Pendiente de publicar";
   if (value === "robot_queued") return "En cola: lo publica el robot del Mac";
   if (value === "robot_publishing") return "El robot del Mac lo está publicando";
   if (isConfirmedPublicationStatus(value)) return "Publicado";
@@ -5282,6 +5282,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [linkedinMode, setLinkedinMode] = useState("post");
   const [tiktokMode, setTiktokMode] = useState("draft");
   const [posts, setPosts] = useState([]);
+  const [editingPostId, setEditingPostId] = useState("");
   const [libraryItems, setLibraryItems] = useState([]);
   const [savedDraft, setSavedDraft] = useState(readPublicationDraft);
   const [blogArticles, setBlogArticles] = useState([]);
@@ -5701,6 +5702,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         method: "POST",
         body: JSON.stringify({
           action,
+          postId: editingPostId || undefined,
           targetId: selectedTarget.id,
           target: selectedTarget,
           caption,
@@ -5726,13 +5728,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         }),
       });
 	      if(historyRef.current)historyRef.current.open=true;
+          setEditingPostId(action === "publish" ? "" : result.post.id);
           setPosts((current) => [result.post, ...current.filter((post) => post.id !== result.post.id)].slice(0, 50));
 	      onPublicationSaved?.();
 	      const learned = Boolean(result.learned);
 	      const learnedSignals = learned ? publicationLearningSignals(result.post) : [];
 	      const n8nBrain = result.result?.editorial_brain || result.post?.result?.editorial_brain;
 	      setMessage([
-	        publicationResultMessage(action, result.post, selectedTarget.name),
+	        action === "draft" ? "Cambios guardados en Flow. La entrega sigue sin publicar." : publicationResultMessage(action, result.post, selectedTarget.name),
 	        learned
             ? (learnedSignals.length ? `Aprendido: ${learnedSignals.join(" ")}` : "Aprendido.")
             : "",
@@ -5753,6 +5756,29 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     } catch {
       setError("No se pudo copiar; selecciona el texto y cópialo a mano.");
     }
+  }
+
+  async function resumePublication(post) {
+    if (caption.trim() && !window.confirm("¿Abrir esta entrega en el editor? Se sustituirá el contenido que tienes abierto.")) return;
+    setBusy(`resume-${post.id}`); setError("");
+    try {
+      const result = await api(`/publications/posts/${encodeURIComponent(post.id)}/resume`, { method: "POST" });
+      const draft = result.post;
+      setEditingPostId(draft.id);
+      setSelectedTargetId(draft.target?.id || draft.targetId || selectedTarget.id);
+      setCaption(String(draft.caption || "")); setCaptionHtml(String(draft.captionHtml || ""));
+      setImageUrl(String(draft.videoUrl || draft.imageUrl || draft.media?.url || "")); setMediaSource(null); setImageEditorOpen(false);
+      setPublicationScheduledAt(draft.scheduledAt ? toDatetimeLocalValue(draft.scheduledAt) : "");
+      setPublicationLinkUrl(draft.options?.linkUrl || ""); setLinkedinMode(draft.options?.linkedinMode || "post"); setTiktokMode(draft.options?.tiktokMode || "draft");
+      setMediaAspect(draft.options?.mediaAspect || "original"); setMediaFit(draft.options?.mediaFit || "contain"); setMediaPosition(draft.options?.mediaPosition || {x:0,y:0});
+      setBlogArticleDraft({slug:"",title:"",category:"Datos",cat_class:"cat-teal",excerpt:"",lede:"",minutes:5,published:1});
+      setPosts(current => current.map(item => item.id === draft.id ? draft : item));
+      setComposeStep("content"); setPublisherScreen("editor");
+      setMessage(result.wasScheduled ? "Entrega recuperada. La programación está pausada mientras editas; podrás volver a programarla o publicarla." : "Entrega recuperada. Edita el texto y la imagen, y después guarda o publica esta misma entrada.");
+      onPublicationSaved?.();
+      requestAnimationFrame(() => flowStepsRef.current?.scrollIntoView({block:"start"}));
+    } catch (error) { setError(error.message); }
+    finally { setBusy(""); }
   }
 
   async function removePublication(post) {
@@ -5796,6 +5822,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   function currentPublicationDraftPayload() {
     return {
+      postId: editingPostId,
       targetId: selectedTarget.id,
       targetName: selectedTarget.name,
       caption,
@@ -5813,7 +5840,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     };
   }
 
-  function saveWorkspaceDraft() {
+  async function saveWorkspaceDraft() {
+    if (editingPostId) { await submit("draft"); return; }
     const draft = currentPublicationDraftPayload();
     writePublicationDraft(draft);
     setSavedDraft(draft);
@@ -5824,6 +5852,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   function recoverWorkspaceDraft() {
     const draft = savedDraft || readPublicationDraft();
     if (!draft) return;
+    setEditingPostId(draft.postId || "");
     setSelectedTargetId(draft.targetId || "instagram");
     setCaption(String(draft.caption || ""));
     setCaptionHtml(String(draft.captionHtml || ""));
@@ -5850,6 +5879,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
+    setEditingPostId("");
     setPublicationLinkUrl("");
     setCaption(selectedTarget.id === "linkedin" ? withNewsletterFooter("").text : "");
     setCaptionHtml("");
@@ -5867,6 +5897,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function openTarget(targetId) {
+    if (targetId !== selectedTarget.id) setEditingPostId("");
     if (targetId === "linkedin") addNewsletterFooter();
     setSelectedTargetId(targetId);
     setPublisherScreen("editor");
@@ -5910,7 +5941,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     <div className="linkedin-article-adapter publication-draft-panel">
       <header>
         <strong>Borrador actual</strong>
-        <span>{savedDraft ? "Guardado" : "Sin guardar"}</span>
+        <span>{editingPostId ? "Editando entrega guardada" : savedDraft ? "Guardado" : "Sin guardar"}</span>
       </header>
       <p>
         {savedDraft
@@ -6349,9 +6380,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                           <span>{publicationStatusLabel(post.status, post.action, post.target?.id || post.targetId)}{publicationDateLabel(post)}</span>
                         </div>
                         <div className="history-row-actions">
+                          {!post.publishedAt && !isConfirmedPublicationStatus(post.status) && !["publishing","robot_publishing","robot_queued"].includes(post.status) && <button type="button" disabled={Boolean(busy)} onClick={() => resumePublication(post)}>{busy===`resume-${post.id}`?"Abriendo…":"Editar y retomar"}</button>}
                           <button type="button" className="publication-delete-action" disabled={Boolean(busy)||["publishing","robot_publishing"].includes(post.status)} onClick={() => removePublication(post)}>{busy===`delete-${post.id}`?"Eliminando…":"Eliminar"}</button>
                           {post.deliveryMode === "a mano" && isPublicationAwaitingConfirmation(post.status) && (post.videoUrl || post.imageUrl) && (
-                            <a href={post.videoUrl || post.imageUrl} download target="_blank" rel="noreferrer">Descargar</a>
+                            <a href={post.videoUrl || post.imageUrl} download target="_blank" rel="noreferrer">{post.videoUrl ? "Descargar vídeo" : "Descargar imagen"}</a>
                           )}
                           {post.deliveryMode === "a mano" && isPublicationAwaitingConfirmation(post.status) && (
                             <button type="button" onClick={() => copyPostCaption(post)}>Copiar texto</button>
@@ -6381,7 +6413,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
               </section>
             </div>
-            <footer className="publication-flow-navigation"><button type="button" disabled={!caption.trim()&&!imageUrl} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" onClick={()=>setComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
+            <footer className="publication-flow-navigation"><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" onClick={()=>setComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
           </div>
         )}
       </section>

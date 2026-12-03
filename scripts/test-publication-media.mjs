@@ -13,11 +13,22 @@ const files=JSON.parse(await (await fetch(base+'/api/publications/library?target
 const stored=await call('/api/publications/media/edit-source',{imageUrl:item.url});assert.equal(stored.status,200);assert.equal(stored.dataUrl,dataUrl);
 const denied=await call('/api/publications/media/edit-source',{imageUrl:'https://example.test/does-not-exist.png'});assert.equal(denied.status,400);
 const prepared=await call('/api/publications/post',{action:'publish',targetId:'instagram',caption:'Prueba sin conexión',imageUrl:media.url,options:{mediaAspect:'4-5'}});assert.equal(prepared.status,409);assert.match(prepared.error,/n8n/i);
-const fixturePosts=[{id:'scheduled',action:'schedule',status:'scheduled',calendarTaskId:'linked',caption:'fixture',target:{id:'instagram'}},{id:'published',action:'publish',status:'published_to_instagram',publishedAt:new Date().toISOString(),target:{id:'instagram'}},{id:'working',status:'publishing',target:{id:'instagram'}}];
+const fixturePosts=[{id:'scheduled',action:'schedule',status:'scheduled',calendarTaskId:'linked',caption:'fixture',captionHtml:'<b>fixture</b>',imageUrl:media.url,options:{mediaAspect:'4-5'},target:{id:'instagram'}},{id:'published',action:'publish',status:'published_to_instagram',publishedAt:new Date().toISOString(),target:{id:'instagram'}},{id:'working',status:'publishing',target:{id:'instagram'}}];
 await fs.writeFile(path.join(dir,'instagram-posts.json'),JSON.stringify({posts:fixturePosts}));
 await fs.writeFile(path.join(dir,'calendar-tasks.json'),JSON.stringify({tasks:[{id:'linked',publicationPostId:'scheduled'},{id:'unrelated',title:'fixture'}]}));
 assert.equal((await fetch(base+'/api/publications/posts/scheduled',{method:'DELETE'})).status,401);
 assert.equal((await fetch(base+'/api/publications/posts/working',{method:'DELETE',headers})).status,409);
+assert.equal((await fetch(base+'/api/publications/posts/scheduled/resume',{method:'POST'})).status,401);
+assert.equal((await call('/api/publications/posts/published/resume',{})).status,409);
+assert.equal((await call('/api/publications/posts/working/resume',{})).status,409);
+const resumed=await call('/api/publications/posts/scheduled/resume',{});assert.equal(resumed.status,200);assert.equal(resumed.wasScheduled,true);assert.equal(resumed.post.status,'draft');assert.equal(resumed.post.captionHtml,'<b>fixture</b>');assert.equal(resumed.post.imageUrl,media.url);assert.equal(resumed.post.options.mediaAspect,'4-5');
+assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'calendar-tasks.json'),'utf8')).tasks.map(t=>t.id),['unrelated']);
+const update={postId:'scheduled',action:'draft',targetId:'instagram',caption:'fixture edited',captionHtml:'<i>fixture edited</i>',imageUrl:media.url,options:{mediaAspect:'1-1'}};
+for(let i=0;i<2;i++){const saved=await call('/api/publications/post',update);assert.equal(saved.status,200);assert.equal(saved.post.id,'scheduled');assert.equal(saved.post.captionHtml,update.captionHtml);assert.equal(saved.post.imageUrl,media.url);}
+assert.equal(JSON.parse(await fs.readFile(path.join(dir,'instagram-posts.json'),'utf8')).posts.filter(p=>p.id==='scheduled').length,1);
+assert.equal((await call('/api/publications/post',{...update,postId:'published'})).status,409);
+assert.equal((await call('/api/publications/post',{...update,postId:'missing'})).status,404);
+
 assert.equal((await fetch(base+'/api/publications/posts/scheduled',{method:'DELETE',headers})).status,200);
 assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir,'calendar-tasks.json'),'utf8')).tasks.map(t=>t.id),['unrelated']);
 assert.equal((await fetch(base+'/api/publications/posts/published',{method:'DELETE',headers})).status,200);

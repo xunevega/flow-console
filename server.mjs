@@ -344,7 +344,7 @@ function jsonMutationFilesForRequest(req) {
   if (
     pathName === "/api/publications/post"
     || pathName === "/api/instagram/post"
-    || /^\/api\/publications\/posts\/[^/]+(?:\/confirm)?$/.test(pathName)
+    || /^\/api\/publications\/posts\/[^/]+(?:\/(?:confirm|resume))?$/.test(pathName)
     || /^\/api\/publications\/posts-robot\/linkedin\/[^/]+$/.test(pathName)
     || /^\/api\/calendar\/tasks\/[^/]+\/prepare-instagram$/.test(pathName)
   ) {
@@ -7842,6 +7842,26 @@ montarVisibilidad(app, {
   feedback:event=>enqueueFeedback(dataDirectory,event),
 });
 
+app.post("/api/publications/posts/:id/resume", requireAuth, async (req, res) => {
+  try {
+    await withJsonFileLocks([publicationPostsFile, calendarTasksFile], async () => {
+      const posts = await readPublicationPosts();
+      const index = posts.findIndex(post => post.id === req.params.id);
+      if (index < 0) return res.status(404).json({ error: "Entrega no encontrada" });
+      const current = posts[index];
+      if (current.publishedAt || confirmedPublicationStatus(current.status) || ["publishing", "robot_publishing", "robot_queued"].includes(current.status)) return res.status(409).json({ error: "Esta entrega ya está publicada o se está enviando; no se puede retomar." });
+      const wasScheduled = current.action === "schedule" && ["schedule", "scheduled"].includes(current.status);
+      posts[index] = { ...current, action: "draft", status: "draft", updatedAt: new Date().toISOString() };
+      await writePublicationPosts(posts);
+      if (wasScheduled) {
+        const tasks = await readCalendarTasks();
+        await writeCalendarTasks(tasks.filter(task => task.id !== current.calendarTaskId && task.id !== `publication-scheduled-${current.id}` && task.publicationPostId !== current.id));
+      }
+      res.json({ ok: true, post: posts[index], wasScheduled });
+    });
+  } catch (error) { res.status(500).json({ error: `No se pudo retomar la entrega: ${error.message}` }); }
+});
+
 app.delete("/api/publications/posts/:id", requireAuth, async (req, res) => {
   try {
     await withJsonFileLocks([publicationPostsFile, calendarTasksFile], async () => {
@@ -8177,7 +8197,7 @@ async function handlePublicationSubmit(req, res) {
     const requestedTargetId = String(req.body?.targetId || req.body?.target?.id || "instagram");
     const target = targets.find((item) => item.id === requestedTargetId) || targets.find((item) => item.id === "instagram");
     payload = cleanPublicationPayload({ ...req.body, target });
-    if (!payload.caption) {
+    if (!payload.caption && !(payload.action === "draft" && payload.imageUrl)) {
       return res.status(400).json({ error: "El caption es obligatorio" });
     }
     if (["review", "schedule"].includes(payload.action) && !payload.scheduledAt) {
@@ -8192,10 +8212,15 @@ async function handlePublicationSubmit(req, res) {
     }
 
     const posts = await readPublicationPosts();
+    const editingId = String(req.body?.postId || "");
+    const existing = editingId ? posts.find(post => post.id === editingId) : null;
+    if (editingId && !existing) return res.status(404).json({ error: "La entrega que editabas ya no existe." });
+    if (existing && (existing.publishedAt || confirmedPublicationStatus(existing.status) || ["publishing", "robot_publishing", "robot_queued"].includes(existing.status))) return res.status(409).json({ error: "La entrega ya está publicada o en proceso de envío." });
+    if (existing && (existing.target?.id || existing.targetId) !== payload.target.id) return res.status(409).json({ error: "Retoma la entrega en su destino original." });
     const fingerprint = publicationFingerprint(payload);
     if (payload.action === "publish" && !req.body?.force) {
       const recentDuplicate = posts.find((post) => {
-        if (payload.target.id === "blog") return false;
+        if (post.id === editingId || payload.target.id === "blog") return false;
         const status = String(post.status || "");
         const recent = Date.now() - new Date(post.publishedAt || post.updatedAt || post.createdAt || 0).getTime() < 1000 * 60 * 60 * 24;
         return recent
@@ -8226,7 +8251,8 @@ async function handlePublicationSubmit(req, res) {
     const confirmed = payload.action === "publish" && confirmedPublicationStatus(flowResult?.status);
     const publishedAt = confirmed ? (flowResult?.publishedAt || now) : null;
     const post = {
-      id: crypto.randomUUID(),
+      ...existing,
+      id: existing?.id || crypto.randomUUID(),
       ...payload,
       status: publicationDeliveryStatus(payload, flowResult),
       publishedAt,
@@ -8234,8 +8260,10 @@ async function handlePublicationSubmit(req, res) {
       deliveryMode: deliveryModeForPublication({ ...payload, result: flowResult }),
       finalUrl: flowResult?.publicUrl || flowResult?.url || "",
       fingerprint,
-      createdAt: now,
+      createdAt: existing?.createdAt || now,
       updatedAt: now,
+      lastError: null,
+      training: undefined,
     };
     if (post.target?.id === "blog" && post.publishedAt) {
       post.publicUrl = flowResult?.publicUrl || flowResult?.url || "";
@@ -8255,7 +8283,7 @@ async function handlePublicationSubmit(req, res) {
       };
       flowResult = post.result;
     }
-    await writePublicationPosts([post, ...posts].slice(0, 200));
+    await writePublicationPosts([post, ...posts.filter(item => item.id !== post.id)].slice(0, 200));
     if (payload.action === "publish" && post.publishedAt) {
       await rememberPublishedCalendarTask(post).catch(() => {});
     } else if (payload.action === "schedule") {
