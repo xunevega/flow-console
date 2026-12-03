@@ -27,6 +27,15 @@ try{
  const staleKnowledge=await fetch(knowledgeUrl+'/research',{method:'PUT',headers:h,body:JSON.stringify({queries:[],sources:[],enabled:false,version:learned.version})});assert.equal(staleKnowledge.status,409);
  assert.equal((await brain('/api/brain/events','POST',feedbackEvent)).status,200);
  const same=await (await fetch(knowledgeUrl,{headers:h})).json();assert.equal(same.value.items.filter(i=>i.id==='feedback:knowledge-correction').length,1);
+ // Las notas largas y sus bajas llegan a la recuperación desde Flow.
+ const note=await (await fetch('http://127.0.0.1:14371/api/calendar/notes',{method:'POST',headers:h,body:JSON.stringify({title:'Astrofotografía de prueba',body:'Una nota para preparar una newsletter de telescopios y galaxias'})})).json();
+ const syncKnowledge=await fetch(knowledgeUrl+'/sync',{method:'POST',headers:h,body:'{}'});assert.equal(syncKnowledge.status,200);
+ const queryKnowledge=async query=>(await fetch(knowledgeUrl+'/query',{method:'POST',headers:h,body:JSON.stringify({query})})).json();
+ let refs=await queryKnowledge('telescopios galaxias');assert.ok(refs.references.some(r=>r.title==='Astrofotografía de prueba'));
+ await fetch('http://127.0.0.1:14371/api/calendar/notes/'+note.note.id,{method:'PATCH',headers:h,body:JSON.stringify({deleted:true})});
+ // Invalida el caché mediante el mismo evento que entrega la bandeja de Flow.
+ await brain('/api/brain/events','POST',{id:'notes-change',kind:'source_changed',source:'calendar-notes.json'});
+ refs=await queryKnowledge('telescopios galaxias');assert.ok(!refs.references.some(r=>r.title==='Astrofotografía de prueba'));
  // Ajustes y catálogo siguen el mismo recorrido Flow -> cerebro -> PostgreSQL.
  const settingsResponse=await fetch('http://127.0.0.1:14371/api/brain/settings',{headers:h});assert.equal(settingsResponse.status,200);const settings=await settingsResponse.json();assert.equal(settings.version,0);
  const putSettings=await fetch('http://127.0.0.1:14371/api/brain/settings',{method:'PUT',headers:h,body:JSON.stringify({rules:{...settings.defaults,newsletter:'Regla de prueba de newsletter'},version:0})});assert.equal(putSettings.status,200);const savedSettings=await putSettings.json();assert.equal(savedSettings.value.rules.newsletter,'Regla de prueba de newsletter');

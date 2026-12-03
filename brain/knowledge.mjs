@@ -15,7 +15,7 @@ export function normalizeItem(input,now=Date.now()){
  const retention=['temporary','semi-permanent','permanent'].includes(input.retention)?input.retention:type==='candidate'?'temporary':type==='rule'&&explicit?'permanent':'semi-permanent';
  return {...input,id:input.id||hash(`${input.url||''}:${input.text||input.summary||''}`),title:canonicalText(input.title||'Sin título').slice(0,200),text:String(input.text||input.summary||'').slice(0,20000),type,provenance:input.provenance||'legacy',stage:['observation','learning','permanent'].includes(input.stage)?input.stage:'observation',retention,createdAt:input.createdAt||new Date(now).toISOString(),expiresAt:retention==='permanent'?null:input.expiresAt||new Date(now+(retention==='temporary'?30:180)*DAY).toISOString(),evidenceIds:unique(input.evidenceIds||[]),tags:unique(input.tags||[],20),archived:input.archived===true};
 }
-export function usable(item,now=Date.now()){return !item.archived&&(!item.expiresAt||Date.parse(item.expiresAt)>now);}
+export function usable(item,now=Date.now()){return !item.archived&&!item.sourceInactive&&!item.sourceUnavailable&&(!item.expiresAt||Date.parse(item.expiresAt)>now);}
 export function mergeKnowledge(items,incoming){
  const normalized=normalizeItem(incoming);
  // Repetir un evento o una importación no multiplica sus evidencias.
@@ -36,14 +36,17 @@ export function knowledgeReport(items,now=Date.now()){
  }
  return {total:items.length,active:items.filter(i=>usable(i,now)).length,expired:items.filter(i=>i.expiresAt&&Date.parse(i.expiresAt)<=now).map(i=>i.id),duplicates,possibleContradictions:contradictions};
 }
-export function knowledgeContext(items,query='',now=Date.now()){
+export function knowledgeContext(items,query='',now=Date.now(),semantic=[]){
  const words=unique(key(query).split(/\W+/).filter(w=>w.length>3),100);
  const live=items.filter(i=>usable(i,now)&&i.type!=='candidate'&&i.type!=='feedback');
  const rules=live.filter(i=>i.type==='rule'&&['learning','permanent'].includes(i.stage));
- const docs=live.filter(i=>i.type==='document').map(i=>({i,score:words.filter(w=>key(i.title+' '+i.text).includes(w)).length})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,8).map(x=>x.i);
- return {rules:rules.slice(0,40).map(i=>({id:i.id,text:i.text.slice(0,2000),mode:i.stage==='permanent'?'confirmada por el autor':'en validación; aplicar con cautela',source:i.url||i.provenance})),references:docs.map(i=>({id:i.id,title:i.title,text:i.text.slice(0,1800),source:i.url||i.provenance}))};
+ const semanticScores=new Map(semantic.map(r=>[r.id,r.score]));
+ const docs=live.filter(i=>i.type==='document').map(i=>({i,score:words.filter(w=>key(i.title+' '+i.text).includes(w)).length+(semanticScores.get(i.id)||0)*10})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,8).map(x=>x.i);
+ const researchCandidates=items.filter(i=>usable(i,now)&&i.type==='candidate').map(i=>({i,score:words.filter(w=>key(i.title+' '+i.text+' '+i.query).includes(w)).length})).filter(x=>x.score>0).sort((a,b)=>b.score-a.score).slice(0,3).map(({i})=>({id:i.id,title:i.title,text:i.text.slice(0,1200),url:i.url,date:i.publishedAt,status:'pendiente de revisión; solo pista editorial, no hecho verificado'}));
+ const outcomes=live.filter(i=>i.sourceGroup==='result').sort((a,b)=>String(b.observedAt||'').localeCompare(String(a.observedAt||''))).slice(0,6).map(i=>({id:i.id,title:i.title,text:i.text.slice(0,1800),source:i.sourceKey,kind:i.evidenceKind,at:i.observedAt}));
+ return {researchCandidates,outcomes,rules:rules.slice(0,40).map(i=>({id:i.id,text:i.text.slice(0,2000),mode:i.stage==='permanent'?'confirmada por el autor':'en validación; aplicar con cautela',source:i.url||i.sourceKey||i.provenance,sourceGroup:i.sourceGroup,sourceRecord:i.sourceRecord})),references:docs.map(i=>({id:i.id,title:i.title,text:i.text.slice(0,1800),source:i.url||i.sourceKey||i.provenance,sourceGroup:i.sourceGroup,sourceRecord:i.sourceRecord}))};
 }
-export function createKnowledgeService({read=readVersionedDocument,write=writeDocument,legacy=async()=>({documents:[]}),harvest,clock=Date.now}={}){
+export function createKnowledgeService({read=readVersionedDocument,write=writeDocument,legacy=async()=>({documents:[]}),harvest,clock=Date.now,sources,semantic}={}){
  const tools=harvest||createHarvestingTools({canonicalText,canonicalKey:key,uniqueStrings:unique,triageEnabled:false});
  async function load(){try{const r=await read(file);return {...r,value:{...emptyKnowledge(),...r.value,research:{...emptyKnowledge().research,...r.value.research}}};}catch(e){if(e.code!=='ENOENT')throw e;return {value:emptyKnowledge(),version:0};}}
  async function change(mutator,expected){
@@ -53,12 +56,36 @@ export function createKnowledgeService({read=readVersionedDocument,write=writeDo
    try{const version=await write(file,value,current.version?{expectedVersion:current.version}:{onlyMissing:true});if(version===null)throw Object.assign(new Error('Conflicto de memoria'),{status:409});return {value,version};}catch(e){if(e.status!==409||expected!==undefined||attempt===2)throw e;}
   }
  }
- async function sync(){const old=await legacy();return change(state=>{for(const d of old.documents||[]){state.items=mergeKnowledge(state.items,{...d,id:'legacy:'+(d.id||hash(JSON.stringify(d))),title:d.title,text:d.content||d.summary||'',type:/feedback|correction/.test(d.type||'')?'feedback':'document',provenance:'legacy',url:d.url||d.sourceUrl,createdAt:d.rememberedAt||d.createdAt,tags:d.tags,evidenceIds:['legacy:'+d.id]});}return state;});}
- async function event(event){if(event.kind!=='correction'||!event.before||!event.after)return;return change(state=>{state.items=mergeKnowledge(state.items,{id:'feedback:'+event.id,title:'Corrección · '+(event.where||'editor'),text:'Antes:\n'+String(event.before).slice(0,8000)+'\nDespués:\n'+String(event.after).slice(0,8000),type:'feedback',provenance:'correction',evidenceIds:[event.id]});return state;});}
+ let syncing,indexing;
+ async function sync({force=false}={}){
+  if(syncing)return syncing;
+  syncing=(async()=>{
+   if(!sources){const old=await legacy();return change(state=>{for(const d of old.documents||[])state.items=mergeKnowledge(state.items,{...d,id:'legacy:'+(d.id||hash(JSON.stringify(d))),title:d.title,text:d.content||d.summary||'',type:/feedback|correction/.test(d.type||'')?'feedback':'document',provenance:'legacy',url:d.url||d.sourceUrl,createdAt:d.rememberedAt||d.createdAt,tags:d.tags,evidenceIds:['legacy:'+d.id]});return state;});}
+   const collected=await sources(),signature=hash(JSON.stringify(collected.map(s=>({name:s.name,error:s.error,items:s.items?.map(i=>[i.id,i.title,i.sourceHash,i.tags])}))));
+   let current=await load();
+   if(force||current.value.sourceSignature!==signature)current=await change(state=>{
+    const map=new Map(state.items.map(i=>[i.id,i]));
+    for(const source of collected){
+     for(const i of map.values())if(i.managed&&i.sourceKey===source.name){i.sourceUnavailable=!!source.error;if(!source.error)i.sourceInactive=true;}
+     if(source.error)continue;
+     for(const item of source.items){const old=map.get(item.id);map.set(item.id,{...normalizeItem(item,clock()),archived:old?.archived||false,sourceInactive:false,sourceUnavailable:false});}
+    }
+    state.items=[...map.values()];state.sourceSignature=signature;state.sources=collected.map(s=>({name:s.name,count:s.items?.length||0,error:s.error||null,checkedAt:s.checkedAt}));state.syncedAt=new Date(clock()).toISOString();return state;
+   });
+   return current;
+  })().finally(()=>{syncing=null;});return syncing;
+ }
+ async function index(){if(indexing)return indexing;indexing=(async()=>{await sync();if(!semantic)throw new Error('Búsqueda semántica no configurada');const snapshot=(await load()).value;try{const result=await semantic.index(snapshot.items.filter(i=>usable(i,clock())&&i.type==='document'));return change(state=>{state.semantic={...result,ready:true,sourceSignature:snapshot.sourceSignature,indexedAt:new Date(clock()).toISOString()};return state;});}catch(e){await change(state=>{state.semantic={...state.semantic,ready:false,error:e.message};return state;});throw e;}})().finally(()=>{indexing=null;});return indexing;}
+ async function context(query){await sync();let state=(await load()).value;if(semantic&&state.semantic?.ready&&state.semantic.sourceSignature!==state.sourceSignature){try{await index();}catch{}state=(await load()).value;}let matches=[],method='lexical',error=null;if(semantic&&state.semantic?.ready){try{matches=await semantic.search(query,state.items.filter(i=>usable(i,clock())&&i.type==='document'));method='hybrid';}catch(e){error=e.message;}}
+  const result={...knowledgeContext(state.items,query,clock(),matches),coverage:{method,semanticError:error||state.semantic?.error||null,sources:state.sources||[],syncedAt:state.syncedAt||null}};
+  return result;
+ }
+
+ async function event(event){if(event.kind==='source_changed'){sources?.invalidate?.(event.source);return;}if(event.kind!=='correction'||!event.before||!event.after)return;return change(state=>{state.items=mergeKnowledge(state.items,{id:'feedback:'+event.id,title:'Corrección · '+(event.where||'editor'),text:'Antes:\n'+String(event.before).slice(0,8000)+'\nDespués:\n'+String(event.after).slice(0,8000),type:'feedback',provenance:'correction',evidenceIds:[event.id]});return state;});}
  async function patch(id,body,version){if(!Number.isInteger(version)||version<0)throw Object.assign(new Error('Recarga la memoria antes de guardar'),{status:400});return change(state=>{
   const found=state.items.find(i=>i.id===id);if(!found)throw Object.assign(new Error('Recuerdo no encontrado'),{status:404});
   if(body.action==='archive'||body.action==='restore')found.archived=body.action==='archive';
-  else if(body.action==='accept'&&found.type==='candidate'){found.type='document';found.retention='semi-permanent';found.expiresAt=new Date(clock()+180*DAY).toISOString();found.reviewedAt=new Date(clock()).toISOString();}
+  else if(body.action==='accept'&&found.type==='candidate'){if(state.semantic)state.semantic.sourceSignature=null;found.type='document';found.retention='semi-permanent';found.expiresAt=new Date(clock()+180*DAY).toISOString();found.reviewedAt=new Date(clock()).toISOString();}
   else if(body.action==='rule'){
    const text=canonicalText(body.text);if(!text||text.length>3000)throw Object.assign(new Error('Escribe una regla de hasta 3.000 caracteres'),{status:400});
    const stage=body.stage==='permanent'?'permanent':'learning';
@@ -85,14 +112,16 @@ export function createKnowledgeService({read=readVersionedDocument,write=writeDo
   }catch(e){errors.push(query+': '+e.message);}}
   return change(state=>{for(const c of candidates)state.items=mergeKnowledge(state.items,c);state.research.lastCompletedAt=new Date(clock()).toISOString();state.research.errors=errors;state.research.accepted=candidates.length;return state;});
  }
- return {load,change,sync,event,patch,configure,research,async context(query){return knowledgeContext((await load()).value.items,query,clock());}};
+ return {load,change,sync,index,event,patch,configure,research,context};
 }
 export function mountKnowledge(app,{requireAuth,service,isEnabled=isBrain}){
  const handle=fn=>async(req,res)=>{try{if(!isEnabled())throw Object.assign(new Error('Esta memoria se gestiona en el cerebro'),{status:503});const r=await fn(req);res.json({...r,report:knowledgeReport(r.value.items)});}catch(e){res.status(e.status||503).json({error:e.message});}};
+ app.post('/api/brain/knowledge/query',requireAuth,async(req,res)=>{try{if(!isEnabled())throw new Error('Solo disponible en el cerebro');const query=String(req.body.query||'').trim();if(query.length<3||query.length>10000)return res.status(400).json({error:'Consulta de 3 a 10.000 caracteres'});res.json(await service.context(query));}catch(e){res.status(e.status||503).json({error:e.message});}});
  app.get('/api/brain/knowledge',requireAuth,handle(()=>service.load()));
- app.post('/api/brain/knowledge/sync',requireAuth,handle(()=>service.sync()));
+ app.post('/api/brain/knowledge/sync',requireAuth,handle(()=>service.sync({force:true})));
+ app.post('/api/brain/knowledge/index',requireAuth,handle(()=>service.index()));
  app.patch('/api/brain/knowledge/items/:id',requireAuth,handle(req=>service.patch(req.params.id,req.body,req.body.version)));
  app.put('/api/brain/knowledge/research',requireAuth,handle(req=>service.configure(req.body,req.body.version)));
  app.post('/api/brain/knowledge/research',requireAuth,handle(()=>service.research()));
- if(isEnabled()&&!process.env.FLOW_SIN_TEMPORIZADORES){const timer=setInterval(()=>service.research({automatic:true}).catch(e=>{if(![409,429].includes(e.status))console.error('Investigación diaria:',e.message);}),DAY);timer.unref();}
+ if(isEnabled()&&!process.env.FLOW_SIN_TEMPORIZADORES){const timer=setInterval(()=>service.sync({force:true}).then(async r=>{if(r.value.semantic?.ready)await service.index();return service.research({automatic:true});}).catch(e=>{if(![409,429].includes(e.status))console.error('Investigación diaria:',e.message);}),DAY);timer.unref();}
 }

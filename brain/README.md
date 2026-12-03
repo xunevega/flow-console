@@ -63,3 +63,18 @@ La investigación reutiliza el recolector de editorial-brain, con consultas edit
 El diagnóstico informa de textos duplicados y posibles oposiciones literales entre reglas. Son candidatos de revisión; no hace borrado, fusión semántica ni resolución automática de contradicciones. La memoria y las reglas permanecen en el cerebro: la consola solo muestra controles y delega estas rutas.
 
 Pruebas: `node scripts/test-brain-knowledge.mjs`, `npm run test:brain` y la integración PostgreSQL. Cubren versiones, importación idempotente, reglas revisadas, archivo/restauración, caducidad, aislamiento de candidatos, límite diario persistente y API autenticada. La integración usa una base temporal, sin IA ni acciones externas.
+
+
+## Fuentes conectadas y recuperación híbrida
+
+`brain/sources.mjs` conecta Mi voz, criterios editoriales, catálogo habilitado, fichas, borradores, distribución, avisos, señales, notas vigentes, calendario, publicaciones, newsletters y métricas guardadas. Consulta el historial de eventos de resultados y correcciones sin el recorte de los últimos 20. No incorpora emails de suscriptores ni tokens; las imágenes incrustadas no se indexan como texto. Las notas largas se dividen en fragmentos de 4.000 caracteres con solape, sin limitar la cantidad de notas. Las fuentes operativas tienen caché de 15 minutos; un cambio de notas entregado al cerebro invalida su caché. Los documentos editoriales se leen por versión en cada recuperación.
+
+Actualizar memoria conectada guarda y actualiza fragmentos con su fuente. Una baja en la fuente marca el fragmento como inactivo; un fallo lo marca como no disponible sin borrarlo. Los archivados por el autor siguen archivados tras sincronizar. El panel muestra fechas, cantidades y fallos por fuente. Esta es una memoria derivada; los documentos originales continúan siendo la autoridad.
+
+`brain/semantic.mjs` mantiene embeddings `text-embedding-3-small` de 1.024 dimensiones en `flow_brain_vectors` del mismo PostgreSQL. Solo recalcula textos nuevos o modificados. Los vectores antiguos se descartan por hash y los documentos excluidos nunca se recuperan, aunque su vector se conserve. Se combinan coincidencias léxicas y semánticas. El panel permite indexar y probar una consulta. Si falta un índice o falla el proveedor, la recuperación léxica sigue disponible y la cobertura informa del fallo. Una vez preparado el índice, los cambios se reindexan antes de la siguiente consulta y la revisión diaria lo mantiene actualizado.
+
+Todas las llamadas de texto del cerebro pasan por `openaiChat`: reciben reglas, voz, catálogo, referencias relevantes, resultados recientes y cobertura de fuentes. Esto incluye recomendaciones, adaptación/redacción, newsletter y propuestas del calendario. El historial completo queda almacenado; el contexto por llamada sigue limitado para no enviar toda la base al modelo. Los resultados distinguen publicación/envío, prueba y métricas observadas; no se convierten en reglas ni en éxito comercial por existir un evento.
+
+Pruebas adicionales: `scripts/test-brain-sources.mjs` y `scripts/test-brain-semantic.mjs` (requiere PostgreSQL temporal). La integración de dos procesos comprueba recuperación de una nota desde Flow y su exclusión al enviarla a papelera.
+
+Los candidatos de investigación relevantes también pueden aparecer como pistas editoriales pendientes de revisión, en un campo separado de las referencias aceptadas. El modelo recibe su enlace y estado y no debe usarlos como hechos verificados. Aceptarlos como referencia sigue requiriendo la revisión del autor.

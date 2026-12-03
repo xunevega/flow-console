@@ -100,6 +100,6 @@ export function mountBrainBridge(app,{requireAuth,dataDirectory,openaiChat,escri
  }));
  app.post('/api/brain/chat',internal,handle(req=>openaiChat(req.body)));
  app.post('/api/brain/newsletter',internal,handle(req=>escribirNumero({...req.body,persistir:false})));
- app.post('/api/brain/correction',internal,handle(async req=>({lecciones:await aprenderDeCorreccion(req.body)})));
+ app.post('/api/brain/correction',internal,handle(async req=>{await knowledge?.event({id:identity(req.body),kind:'correction',before:req.body.antes,after:req.body.despues,where:req.body.donde});return {lecciones:await aprenderDeCorreccion(req.body)};}));
  app.post('/api/brain/feedback',internal,handle(async req=>{await saveEvent({id:crypto.randomUUID(),kind:'feedback',at:new Date().toISOString(),...req.body});return {ok:true};}));
 }
