@@ -5297,7 +5297,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   });
   const [targets, setTargets] = useState([]);
   const [channelStatus, setChannelStatus] = useState(null);
-  const [instagramToken, setInstagramToken] = useState("");
   const [selectedTargetId, setSelectedTargetId] = useState("");
   const [publisherScreen, setPublisherScreen] = useState("hub");
   useEffect(()=>{if(publisherScreen==='editor')flowStepsRef.current?.scrollIntoView({block:'start'});},[composeStep,publisherScreen]);
@@ -5756,18 +5755,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
   }
 
-  async function connectInstagramAccount() {
-    setBusy("instagram-connect"); setError("");
-    try {
-      const result = await api("/publications/instagram/connect", { method: "POST", body: JSON.stringify({ token: instagramToken }) });
-      setInstagramToken("");
-      setChannelStatus(await api("/publications/channels/status"));
-      setPreflight(null);
-      setMessage(`Instagram conectado: @${result.account.username}. Ya puedes publicar o programar desde Flow.`);
-    } catch (error) { setInstagramToken(""); setError(error.message); }
-    finally { setBusy(""); }
-  }
-
   async function removePublication(post) {
     const scheduled = post.action === "schedule" && ["schedule", "scheduled"].includes(post.status);
     if (!window.confirm(scheduled
@@ -5895,7 +5882,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const previewMediaFit = "contain";
   const publishButtonLabel = (() => {
     if (!selectedTarget.webhookPath) return "CONFIGURA ENTREGA";
-    if (targetPending) return selectedTarget.id === "instagram" ? "CONECTA INSTAGRAM PARA PUBLICAR" : "PENDIENTE CONFIG";
+    if (targetPending) return selectedTarget.id === "instagram" ? "REVISAR PUBLICADOR DE INSTAGRAM" : "PENDIENTE CONFIG";
     if (selectedTarget.id === "tiktok" && tiktokMode === "draft") return "PREPARAR PARA REVISAR";
     if (selectedTarget.id === "tiktok" && tiktokMode === "publish") return "INTENTAR PUBLICAR";
     if (selectedTarget.id === "youtube") return "PUBLICAR EN YOUTUBE";
@@ -6022,7 +6009,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     {target.id === "youtube"
                       ? "Publicación directa por YouTube API."
                       : target.id === "instagram"
-                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.delivery==='Sin conexión'?"Conecta Instagram para publicar y programar desde Flow.":"Prepara y entrega la publicación a Instagram.")
+                        ? ((channelStatus?.channels||[]).find(c=>c.id===target.id)?.level==='attention'?"Revisa la conexión con el publicador de n8n.":"Publica y programa por n8n con tu sesión de Instagram.")
                         : target.id === "tiktok"
                           ? "Prepara el vídeo para revisarlo en TikTok."
                         : target.id === "pinterest"
@@ -6081,7 +6068,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                     {selectedChannel?.detail || "Este destino necesita credenciales antes de publicar."}
                   </div>
                 )}
-                {selectedTarget.id === "instagram" && selectedChannel?.delivery === "Sin conexión" && <section className="publication-instagram-connect panel"><h3>Conectar Instagram para publicar</h3><p>Flow necesita autorizar tu cuenta. Conecta el token de la API de Instagram con permiso de publicación; se comprueba la cuenta antes de guardarlo.</p><label>Token de Instagram<input type="password" autoComplete="off" value={instagramToken} onChange={event => setInstagramToken(event.target.value)} placeholder="Pega aquí el token de Instagram" /></label><button type="button" className="publication-upload-action" disabled={Boolean(busy)||!instagramToken.trim()} onClick={connectInstagramAccount}>{busy==="instagram-connect"?"Comprobando…":"Conectar cuenta"}</button><p>Después, «Publicar en Instagram» publica directamente. Las programadas se envían a su hora.</p></section>}
                 <div className="publication-flow-media" hidden={composeStep!=="media"}>
                 <h3>{isVideoTarget?'Vídeo de la publicación':'Imagen de la publicación'}</h3><p>Este archivo acompaña al texto. El material del generador solo se utiliza como referencia.</p>
                 <input

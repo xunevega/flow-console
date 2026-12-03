@@ -41,6 +41,14 @@ console.log(`Checking n8n for workflow "${publicationWorkflow.name}"...`);
 const existingResponse = await n8n("/workflows?limit=100");
 const existing = (existingResponse?.data || []).find((item) => item.name === publicationWorkflow.name);
 
+// Updating unrelated publication nodes must not erase the existing browser worker.
+if (existing && (!process.env.INSTAGRAM_EXTERNAL_WORKER_URL || !process.env.INSTAGRAM_EXTERNAL_WORKER_TOKEN)) {
+  const live = await n8n(`/workflows/${encodeURIComponent(existing.id)}`);
+  const liveWorker = live.nodes?.find(node => node.name === "Instagram - worker externo");
+  const nextWorker = publicationWorkflow.nodes?.find(node => node.name === "Instagram - worker externo");
+  if (liveWorker && nextWorker) nextWorker.parameters = structuredClone(liveWorker.parameters);
+}
+
 let saved;
 if (existing) {
   console.log(`Updating existing workflow ${existing.id}...`);

@@ -7,7 +7,6 @@
 //   DATA_DIRECTORY          aquí se guarda el token renovado (instagram-token.json)
 
 import fs from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import path from "node:path";
 
 const API = "https://graph.instagram.com/v23.0";
@@ -161,19 +160,6 @@ export async function cuentaInstagram({ dataDirectory }) {
   return llamar("GET", "/me", { fields: "user_id,username,account_type", access_token: token });
 }
 
-export function instagramApiConfigurada(dataDirectory) {
-  if (String(process.env.INSTAGRAM_ACCESS_TOKEN || "").trim()) return true;
-  try { return Boolean(JSON.parse(readFileSync(archivoToken(dataDirectory), "utf8"))?.token); }
-  catch { return false; }
-}
-
-export async function conectarInstagram(token, { dataDirectory }) {
-  if (typeof token !== "string" || token.trim().length < 20 || token.length > 10000) throw new Error("Introduce un token válido de la API de Instagram.");
-  const cuenta = await llamar("GET", "/me", { fields: "user_id,username,account_type", access_token: token.trim() });
-  if (!cuenta.username || !(cuenta.user_id || cuenta.id)) throw new Error("Instagram no confirmó la cuenta. No se ha guardado la conexión.");
-  await guardarToken(dataDirectory, token.trim());
-  const guardado = await leerTokenGuardado(dataDirectory);
-  guardado.origen = String(process.env.INSTAGRAM_ACCESS_TOKEN || "").trim().slice(-12);
-  await fs.writeFile(archivoToken(dataDirectory), JSON.stringify(guardado, null, 2), { mode: 0o600 });
-  return { username: cuenta.username, accountType: cuenta.account_type || "" };
+export function instagramApiConfigurada() {
+  return Boolean(String(process.env.INSTAGRAM_ACCESS_TOKEN || "").trim());
 }

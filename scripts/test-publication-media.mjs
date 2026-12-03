@@ -12,9 +12,7 @@ const library=await call('/api/publications/library',{target:'instagram',name:'f
 const files=JSON.parse(await (await fetch(base+'/api/publications/library?target=instagram',{headers})).text());const item=files.items.find(i=>i.url.includes('/publication-library/'));assert.ok(item);
 const stored=await call('/api/publications/media/edit-source',{imageUrl:item.url});assert.equal(stored.status,200);assert.equal(stored.dataUrl,dataUrl);
 const denied=await call('/api/publications/media/edit-source',{imageUrl:'https://example.test/does-not-exist.png'});assert.equal(denied.status,400);
-const prepared=await call('/api/publications/post',{action:'publish',targetId:'instagram',caption:'Prueba sin conexión',imageUrl:media.url,options:{mediaAspect:'4-5'}});assert.equal(prepared.status,409);assert.match(prepared.error,/sin conectar/i);
-assert.equal((await fetch(base+'/api/publications/instagram/connect',{method:'POST',headers:{'content-type':'application/json'},body:'{}'})).status,401);
-assert.equal((await call('/api/publications/instagram/connect',{token:'bad'})).status,400);
+const prepared=await call('/api/publications/post',{action:'publish',targetId:'instagram',caption:'Prueba sin conexión',imageUrl:media.url,options:{mediaAspect:'4-5'}});assert.equal(prepared.status,409);assert.match(prepared.error,/n8n/i);
 const fixturePosts=[{id:'scheduled',action:'schedule',status:'scheduled',calendarTaskId:'linked',caption:'fixture',target:{id:'instagram'}},{id:'published',action:'publish',status:'published_to_instagram',publishedAt:new Date().toISOString(),target:{id:'instagram'}},{id:'working',status:'publishing',target:{id:'instagram'}}];
 await fs.writeFile(path.join(dir,'instagram-posts.json'),JSON.stringify({posts:fixturePosts}));
 await fs.writeFile(path.join(dir,'calendar-tasks.json'),JSON.stringify({tasks:[{id:'linked',publicationPostId:'scheduled'},{id:'unrelated',title:'fixture'}]}));

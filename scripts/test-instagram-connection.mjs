@@ -1,43 +1,13 @@
-import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
-import { execFileSync } from 'node:child_process';
-import { conectarInstagram, instagramApiConfigurada, publicarEnInstagram } from '../instagram-api.mjs';
-const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-instagram-'));
-const originalFetch=globalThis.fetch, originalToken=process.env.INSTAGRAM_ACCESS_TOKEN;
-delete process.env.INSTAGRAM_ACCESS_TOKEN;
-let rejectAccount=false, rejectPublish=false;
-const calls=[];
-globalThis.fetch=async (input, options={})=>{
-  const url=new URL(input); assert.equal(url.hostname,'graph.instagram.com'); calls.push({path:url.pathname,method:options.method,body:options.body});
-  let body={}; let status=200;
-  if(url.pathname.endsWith('/me')){body=rejectAccount?{error:{message:'denied'}}:{user_id:'account-fixture',username:'fixture',account_type:'BUSINESS'};if(rejectAccount)status=401;}
-  else if(url.pathname.endsWith('/refresh_access_token'))body={access_token:'fixture-refreshed-token-00000000',expires_in:5000000};
-  else if(url.pathname.endsWith('/me/media'))body={id:'container-fixture'};
-  else if(url.pathname.endsWith('/container-fixture'))body={status_code:'FINISHED'};
-  else if(url.pathname.endsWith('/me/media_publish')){body=rejectPublish?{error:{message:'publish denied'}}:{id:'published-fixture'};if(rejectPublish)status=403;}
-  else if(url.pathname.endsWith('/published-fixture'))body={permalink:'https://www.instagram.com/p/fixture/'};
-  else throw Error('Unexpected mocked path');
-  return new Response(JSON.stringify(body),{status,headers:{'content-type':'application/json'}});
-};
-try {
-  assert.equal(instagramApiConfigurada(dir),false);
-  await conectarInstagram('fixture-instagram-token-00000000',{dataDirectory:dir});
-  assert.equal(instagramApiConfigurada(dir),true);
-  const before=await fs.readFile(path.join(dir,'instagram-token.json'),'utf8');
-  rejectAccount=true;
-  await assert.rejects(conectarInstagram('fixture-rejected-token-00000000',{dataDirectory:dir}));
-  assert.equal(await fs.readFile(path.join(dir,'instagram-token.json'),'utf8'),before);
-  rejectAccount=false;
-  const restarted=execFileSync(process.execPath,['--input-type=module','-e',`import {instagramApiConfigurada} from './instagram-api.mjs';process.stdout.write(String(instagramApiConfigurada(process.argv[1])));`,dir],{cwd:new URL('../',import.meta.url),encoding:'utf8'});
-  assert.equal(restarted,'true');
-  const payload={caption:'fixture',imageUrl:'https://example.test/fixture.jpg'};
-  const published=await publicarEnInstagram(payload,{dataDirectory:dir});
-  assert.equal(published.status,'published_to_instagram');assert.equal(published.publicUrl,'https://www.instagram.com/p/fixture/');
-  assert.ok(calls.some(c=>c.path.endsWith('/me/media_publish')&&c.method==='POST'));
-  rejectPublish=true;
-  await assert.rejects(publicarEnInstagram(payload,{dataDirectory:dir}),/publish denied/);
-  assert.equal((await fs.stat(path.join(dir,'instagram-token.json'))).mode&0o777,0o600);
-  console.log('PASS: conexión validada, token persistente tras reinicio y privado, rechazo conserva la conexión previa; publicar espera confirmación de Instagram y propaga fallos. API simulada: ningún envío externo.');
-} finally { globalThis.fetch=originalFetch;if(originalToken===undefined)delete process.env.INSTAGRAM_ACCESS_TOKEN;else process.env.INSTAGRAM_ACCESS_TOKEN=originalToken;await fs.rm(dir,{recursive:true,force:true}); }
+import assert from 'node:assert/strict';import http from 'node:http';import {spawn} from 'node:child_process';import fs from 'node:fs/promises';import os from 'node:os';import path from 'node:path';
+const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-n8n-test-'));let fail=false,receivedOnly=false;const seen=[];
+const stub=http.createServer(async(req,res)=>{if(req.url==='/health'){res.setHeader('content-type','application/json');return res.end(JSON.stringify({ok:true,loggedIn:true,service:'fixture-worker'}));}assert.equal(req.url,'/webhook/publicar-instagram');let body='';for await(const chunk of req)body+=chunk;const p=JSON.parse(body);seen.push(p);res.setHeader('content-type','application/json');res.end(JSON.stringify(fail?{ok:false,error:'fixture worker failure'}:receivedOnly?{ok:true,status:'instagram_browser_worker_received'}:{ok:true,status:'published_by_external_worker',publishedAt:new Date().toISOString(),publicUrl:'https://www.instagram.com/p/fixture/'}));});await new Promise(r=>stub.listen(14413,'127.0.0.1',r));
+const child=spawn('node',['server.mjs'],{env:{...process.env,PORT:'14414',NODE_ENV:'production',DATA_DIRECTORY:dir,CONSOLE_PASSWORD:'test',SESSION_SECRET:'test-secret',FLOW_ROLE:'test',FLOW_EXECUTOR_ONLY:'false',FLOW_BRAIN_MIGRATE_FROM_LOCAL:'false',FLOW_SIN_TEMPORIZADORES:'1',OPENAI_API_KEY:'',N8N_URL:'http://127.0.0.1:14413',N8N_API_KEY:'fixture',DATABASE_URL:'',EDITORIAL_BRAIN_URL:'',EDITORIAL_BRAIN_API_TOKEN:'',BREVO_API_KEY:'',INSTAGRAM_ACCESS_TOKEN:'',PUBLICATION_EXTERNAL_WORKER_URL:'',INSTAGRAM_EXTERNAL_WORKER_URL:'http://127.0.0.1:14413/instagram/publish'},stdio:['ignore','pipe','pipe']});let logs='';child.stdout.on('data',b=>logs+=b);child.stderr.on('data',b=>logs+=b);const base='http://127.0.0.1:14414';
+try{for(let i=0;i<60;i++){try{if((await fetch(base+'/health')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===59)throw Error(logs);}
+const login=await fetch(base+'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'test'})});const headers={cookie:login.headers.getSetCookie().map(s=>s.split(';')[0]).join('; '),'content-type':'application/json'};
+const channels=await(await fetch(base+'/api/publications/channels/status',{headers})).json();const instagram=channels.channels.find(c=>c.id==='instagram');assert.equal(instagram.level,'active');assert.equal(instagram.delivery,'n8n · navegador');
+const send=async(caption)=>{const r=await fetch(base+'/api/publications/post',{method:'POST',headers,body:JSON.stringify({targetId:'instagram',action:'publish',caption,imageUrl:'https://example.test/fixture.jpg'})});return{status:r.status,...await r.json()};};
+const result=await send('fixture published');assert.equal(result.status,200);assert.equal(result.post.status,'published_by_external_worker');assert.ok(result.post.publishedAt);assert.equal(result.post.finalUrl,'https://www.instagram.com/p/fixture/');assert.equal(seen[0].skipMeta,true);assert.equal(seen[0].avoidMetaIntegration,true);assert.equal(seen[0].action,'external_flow');
+receivedOnly=true;const pending=await send('fixture pending');assert.equal(pending.status,200);assert.equal(pending.post.publishedAt,null);assert.notEqual(pending.post.status,'published');
+fail=true;const rejected=await send('fixture failed');assert.ok(rejected.status>=400);assert.match(rejected.error,/fixture worker failure/);
+console.log('PASS: Flow → webhook de n8n → confirmación del publicador, sin token de Meta; los acuses de recibo no cuentan como publicaciones y los fallos se propagan. Todo simulado, sin envíos externos.');
+}finally{child.kill('SIGTERM');await new Promise(r=>child.once('exit',r));await new Promise(r=>stub.close(r));await fs.rm(dir,{recursive:true,force:true});}
