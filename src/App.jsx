@@ -72,6 +72,10 @@ function toDatetimeLocalValue(value) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+function isPastPublicationTime(value) {
+  return new Date(value).getTime() <= Date.now();
+}
+
 function fromDatetimeLocalValue(value) {
   const text = String(value || "").trim();
   if (!text) return null;
@@ -5277,6 +5281,7 @@ function withNewsletterFooter(text, html = "") {
 
 function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSaved, initialForumWorkflowId = "", initialForumNoticeId = "", initialForumPublicationMode = false }) {
   const [composeStep,setComposeStep]=useState("content");
+  const [composeRevision, setComposeRevision] = useState(0);
   const [imageEditorOpen,setImageEditorOpen]=useState(false);
   const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null);
   const [caption, setCaption] = useState("");
@@ -5699,7 +5704,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       setError("Elige fecha y hora para programar.");
       return;
     }
-    if (action === "schedule" && new Date(scheduledAt).getTime() <= Date.now()) {
+    if (action === "schedule" && isPastPublicationTime(scheduledAt)) {
       setError("La programación tiene que ser futura.");
       return;
     }
@@ -5737,8 +5742,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         }),
       });
 	      if(historyRef.current)historyRef.current.open=true;
-          setEditingPostId(action === "publish" ? "" : result.post.id);
+          const confirmed = action === "publish" && (result.post.publishedAt || isConfirmedPublicationStatus(result.post.status));
+          setEditingPostId(confirmed ? "" : result.post.id);
           setPosts((current) => [result.post, ...current.filter((post) => post.id !== result.post.id)].slice(0, 50));
+          if (confirmed) {
+            discardPublishedWorkspaceDraft(result.post);
+            reset();
+          }
 	      onPublicationSaved?.();
 	      const learned = Boolean(result.learned);
 	      const learnedSignals = learned ? publicationLearningSignals(result.post) : [];
@@ -5852,6 +5862,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     finally { setBusy(""); }
   }
 
+  function discardPublishedWorkspaceDraft(post) {
+    const draft = savedDraft || readPublicationDraft();
+    if (draft && (draft.postId === post.id || (String(draft.caption || "").trim() === String(post.caption || "").trim() && String(draft.imageUrl || "") === String(post.videoUrl || post.imageUrl || "")))) {
+      deletePublicationDraft(); setSavedDraft(null);
+    }
+  }
+
   async function confirmPublication(postId) {
     setBusy("confirm");
     setError("");
@@ -5859,6 +5876,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     try {
       const result = await api(`/publications/posts/${encodeURIComponent(postId)}/confirm`, { method: "POST" });
       setPosts((current) => current.map((post) => post.id === postId ? result.post : post));
+      discardPublishedWorkspaceDraft(result.post);
+      if (editingPostId === postId || (caption.trim() === String(result.post.caption || "").trim() && imageUrl === String(result.post.videoUrl || result.post.imageUrl || ""))) reset();
       onPublicationSaved?.();
       if (result.learned) {
         setMessage(result.trainingSource === "editorial-brain"
@@ -5935,16 +5954,18 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function reset() {
+    setComposeRevision(current => current + 1);
+    setComposeStep("content"); setImageEditorOpen(false);
     setFeedbackOriginal(""); setBrainHashtags([]); setFeedbackNote("");
-    setEditingPostId("");
-    setPublicationLinkUrl("");
-    setCaption(selectedTarget.id === "linkedin" ? withNewsletterFooter("").text : "");
-    setCaptionHtml("");
-    setImageUrl("");
-    setMediaSource(null);
-    setMediaAspect("original");
-    setBlogArticleDraft((current) => ({ ...current, slug: "", title: "", excerpt: "", lede: "" }));
-    setMessage("");
+    setEditingPostId(""); setPublicationLinkUrl(""); setPublicationScheduledAt("");
+    setCaption(""); setCaptionHtml(""); setImageUrl(""); setMediaSource(null);
+    setMediaAspect("original"); setMediaFit("contain"); setMediaPosition({ x: 0, y: 0 });
+    setMediaLoadFailed(false); setPreflight(null); setLinkedinMode("post"); setTiktokMode("draft");
+    setBlogArticleDraft({ slug: "", title: "", category: "Datos", cat_class: "cat-teal", excerpt: "", lede: "", minutes: 5, published: 1 });
+    if (generatorDetailsRef.current) generatorDetailsRef.current.open = false;
+    if (libraryRef.current) libraryRef.current.open = false;
+    setMessage(""); setError("");
+    requestAnimationFrame(() => flowStepsRef.current?.scrollIntoView({ block: "start" }));
   }
 
   function addNewsletterFooter() {
@@ -6126,6 +6147,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             {message&&<div className="publication-flow-feedback notice success" role="status">{message}</div>}{error&&<div className="publication-flow-feedback notice error" role="alert">{error}</div>}
             <section className="publication-editor-generator" hidden={composeStep!=="content"}><details ref={generatorDetailsRef}><summary>Cerebro · generar o revisar texto</summary>
               <Generator
+                key={composeRevision}
                 embedded
                 targetFormat={selectedTarget.name}
                 targetId={selectedTarget.id}
@@ -6429,7 +6451,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </Button>
                   </details>
 
-                  <Button type="button" onClick={reset}>LIMPIAR</Button>
                 </div>
                 <details ref={historyRef} className="instagram-history panel"><summary>Historial de entregas de {selectedTarget.name}</summary>
                   <div className="panel-heading compact">
@@ -6477,7 +6498,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
               </section>
             </div>
-            <footer className="publication-flow-navigation"><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" onClick={()=>setComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
+            <footer className="publication-flow-navigation"><button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={reset}>Nueva publicación</button><button type="button" disabled={Boolean(busy)||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button><button type="button" onClick={()=>setPublisherScreen('hub')}>Volver a destinos</button>{composeStep!=='content'&&<button type="button" onClick={()=>setComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}{composeStep==='review'&&finalPublishAction}{composeStep!=='review'&&<button type="button" className="publication-next-step" onClick={()=>setComposeStep(composeStep==='content'?'media':'review')}>{composeStep==='content'?(isVideoTarget?'Siguiente: Vídeo':'Siguiente: Imagen'):'Siguiente: Revisar y publicar'}</button>}</footer>
           </div>
         )}
       </section>
