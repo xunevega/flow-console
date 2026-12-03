@@ -18,7 +18,8 @@
     "test:feedback": "node scripts/test-corrections.mjs && node scripts/test-feedback-integration.mjs",
     "test:visibility": "node scripts/test-radar-content.mjs && node scripts/test-radar-signals.mjs && node scripts/test-radar.mjs && node scripts/test-distribucion.mjs && node scripts/test-distribution-feedback.mjs && node scripts/test-manual-delivery.mjs && node scripts/test-stats-content.mjs",
     "test:publishing": "node scripts/test-content-library.mjs && node scripts/test-publication-list.mjs && node scripts/test-publication-history.mjs && node scripts/test-publisher-fields.mjs && node scripts/test-publication-media.mjs && node scripts/test-newsletter-weekly.mjs && node scripts/test-newsletter-accumulative.mjs && node scripts/test-stats-newsletter.mjs",
-    "test:avisos": "node scripts/test-notice-list.mjs && node scripts/test-aviso-state.mjs && node scripts/test-notices.mjs"
+    "test:avisos": "node scripts/test-notice-list.mjs && node scripts/test-aviso-state.mjs && node scripts/test-notices.mjs",
+    "test:calendar": "node scripts/test-calendar-layout.mjs && node scripts/test-calendar-data.mjs && node scripts/test-calendar-brain.mjs && node scripts/test-calendar-relations-ui.mjs && node scripts/test-calendar-api.mjs && node scripts/test-calendar-cancellation.mjs && node scripts/test-calendar-work.mjs"
   },
   "dependencies": {
     "basic-ftp": "^6.0.1",

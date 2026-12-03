@@ -2276,6 +2276,48 @@ td { padding: 12px 8px; border-bottom: 1px solid var(--line); color: var(--ink-2
 .flow-now-line{position:absolute;left:0;right:0;height:2px;background:var(--c-bad);z-index:4;pointer-events:none;}
 .flow-now-line i{position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--c-bad);}
 .flow-calendar-hint{margin:0!important;padding:10px 14px;background:var(--c-surface-2);color:var(--c-ink-3);font:11px/1.5 var(--font-ui);}
+.flow-overlap-summary{position:absolute;left:3px;right:4px;z-index:5;min-height:26px;border:1px solid var(--c-accent-line);border-radius:5px;background:var(--c-surface);box-shadow:0 1px 3px #1f344b20;color:var(--c-accent-ink);}
+.flow-overlap-summary>summary{padding:5px;font:600 11px/1.35 var(--font-ui);cursor:pointer;overflow-wrap:anywhere;}
+.flow-overlap-summary[open]{z-index:12;}
+.flow-overlap-summary>ul{position:absolute;left:0;top:100%;width:300px;max-width:calc(100vw - 42px);max-height:340px;overflow:auto;list-style:none;padding:6px;margin:3px 0 0;background:var(--c-surface);border:1px solid var(--c-line);border-radius:7px;box-shadow:0 6px 20px #1f344b30;}
+.flow-overlap-summary.align-end>ul{left:auto;right:0;}
+.flow-overlap-summary li+li{border-top:1px solid var(--c-line);}
+.app-shell .flow-overlap-summary li>button{display:grid;gap:5px;width:100%;padding:10px;border:0;border-radius:4px;background:transparent;box-shadow:none;text-align:left;white-space:normal;color:var(--c-ink-2);font:12px/1.5 var(--font-ui);}
+.flow-overlap-summary li>button strong{overflow-wrap:anywhere;}
+.flow-overlap-excerpt{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:11px;line-height:1.55;color:var(--c-ink-2);overflow-wrap:anywhere;}
+@media(max-width:600px){.app-shell .calendar-task-modal form>footer{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;min-width:0;width:100%;}.app-shell .calendar-task-modal form>footer>span{display:none;}.app-shell .calendar-task-modal form>footer>.button{min-width:0;max-width:100%;white-space:normal;padding-inline:10px;justify-content:center;}}
+.flow-overlap-summary li>button span{font-size:11px;color:var(--c-ink-3);}
+.flow-overlap-summary li>button:hover,.flow-overlap-summary li>button:focus-visible{background:var(--c-accent-soft);}
+.flow-overlap-summary>summary:focus-visible{outline:2px solid var(--c-accent);outline-offset:2px;}
+.calendar-task-relations{border-top:1px solid var(--c-line);padding:20px;min-width:0;color:var(--c-ink-2);font:13px/1.6 var(--font-ui);}
+.calendar-task-relations>header{display:block;margin:0 0 14px;padding:0;border:0;background:transparent;}
+.calendar-task-relations h3{margin:0 0 5px;font-size:16px;}
+.calendar-task-relations h4{margin:0 0 12px;font-size:14px;}
+.calendar-task-relations p{margin:8px 0;font-size:12px;line-height:1.7;}
+.calendar-task-relations label{display:grid;gap:6px;margin:12px 0;font-size:12px;color:var(--c-ink-2);}
+.calendar-task-relations input,.calendar-task-relations textarea,.calendar-task-relations select{width:100%;min-width:0;box-sizing:border-box;font:13px var(--font-ui);padding:9px 10px;border:1px solid var(--c-line);border-radius:6px;color:var(--c-ink-2);background:var(--c-surface);}
+.calendar-task-relations fieldset{margin:0;padding:0;border:0;min-width:0;}
+.calendar-task-relations small{font-size:11px;color:var(--c-ink-3);overflow-wrap:anywhere;}
+.calendar-relation-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:12px;}
+.calendar-relation-actions>.button,.calendar-task-relations .button{font-size:12px;padding:8px 10px;white-space:normal;}
+.calendar-relation-editor{margin-top:16px;padding:16px;background:var(--c-surface-2);border:1px solid var(--c-line);border-radius:8px;}
+.calendar-relation-note{color:var(--c-ink-3);}
+.calendar-relation-picker{list-style:none;padding:0;margin:8px 0;max-height:280px;overflow:auto;border:1px solid var(--c-line);border-radius:6px;}
+.calendar-relation-picker li+li{border-top:1px solid var(--c-line);}
+.app-shell .calendar-relation-picker li>button{display:grid;gap:4px;width:100%;margin:0;padding:10px;border:0;border-radius:0;text-align:left;background:var(--c-surface);color:var(--c-ink-2);box-shadow:none;font:12px/1.6 var(--font-ui);white-space:normal;}
+.calendar-relation-picker li>button[aria-pressed=true]{background:var(--c-accent-soft);box-shadow:inset 3px 0 var(--c-accent);}
+.calendar-relation-selected{padding:9px 10px;border-radius:5px;background:var(--c-accent-soft);}
+.calendar-relation-cancellation{margin-top:16px;padding:14px;border:1px solid #e6bd77;border-radius:7px;background:#fff7e8;color:#785b26;}
+.calendar-relation-error{color:#ac3030;}
+.calendar-task-diagram{display:grid;grid-template-columns:minmax(0,1fr) 24px minmax(0,1fr);align-items:center;gap:8px;margin:15px 0;}
+.calendar-task-diagram>div{display:grid;gap:6px;padding:12px;background:var(--c-surface-2);border:1px solid var(--c-line);border-radius:7px;min-width:0;overflow-wrap:anywhere;}
+.calendar-task-diagram>span{text-align:center;color:var(--c-ink-3);font-size:20px;}
+.calendar-task-diagram strong{font-size:12px;line-height:1.5;}
+.calendar-task-diagram>p{grid-column:1/-1;}
+.calendar-task-diagram .button{justify-self:start;}
+.calendar-task-relation-list{list-style:none;padding:0;margin:20px 0 0;}
+.calendar-task-relation-list>li{padding-bottom:14px;border-top:1px solid var(--c-line);}
+@media(max-width:600px){.calendar-task-relations{padding:16px}.calendar-task-diagram{grid-template-columns:minmax(0,1fr)}.calendar-task-diagram>span{transform:rotate(90deg)}.calendar-relation-actions>.button{flex:1 1 150px}.calendar-task-diagram>p{grid-column:1}.flow-overlap-summary>ul{width:270px}}
 @media(max-width:1100px){.flow-planner-layout{grid-template-columns:minmax(0,1fr);}.flow-planner-layout>.dashboard-month{display:none;}.flow-planner-layout>.dashboard-events{grid-column:1;}.app-shell .flow-planner{padding:10px;}.flow-calendar-filters{gap:9px;}.flow-planner .dashboard-calendar-header h2{font-size:22px;}}
 @media(max-width:600px){.flow-time-scroll{min-height:380px;max-height:65vh;}.flow-planner .dashboard-calendar-title-row{gap:5px;}.flow-planner .dashboard-calendar-actions{gap:5px;}.flow-planner .dashboard-calendar-actions .button{padding:0 9px;font-size:12px;}}
 .app-shell .flow-planner{width:100%;box-sizing:border-box;}

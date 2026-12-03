@@ -1,0 +1,22 @@
+import assert from 'node:assert/strict';
+import {recordsForSource,createSourceCollector} from '../brain/sources.mjs';
+import {createKnowledgeService} from '../brain/knowledge.mjs';
+
+const sourceTask={id:'tuesday',title:'Trabajo realizado',dueDate:'2026-12-01',status:'done',completion:{completedAt:'2026-12-01T10:00:00Z',completedOn:'2026-12-01',source:{kind:'manual'},recordedAt:'2026-12-01T10:00:00Z'}};
+const planned={id:'wednesday',title:'Preparar publicación',dueDate:'2026-12-02',time:'11:00',status:'pending',notes:'Solo datos verificados',relations:[{id:'relation',type:'related',taskId:'tuesday'}]};
+let tasks=[sourceTask,planned], snapshots=0,state,version=0;
+const snapshot=async name=>{if(name==='calendar-tasks.json'){snapshots++;return {value:{tasks:structuredClone(tasks)}};}return {value:{}};};
+const collector=createSourceCollector({read:async()=>({value:{}}),snapshot,events:async()=>[]});
+const service=createKnowledgeService({sources:collector,read:async()=>{if(!state)throw Object.assign(Error(),{code:'ENOENT'});return {value:structuredClone(state),version};},write:async(_name,value,{expectedVersion}={})=>{if(expectedVersion!==undefined)assert.equal(expectedVersion,version);state=structuredClone(value);return ++version;}});
+await service.sync();assert.equal(snapshots,1);
+const initial=recordsForSource('calendar-tasks.json',{tasks});const body=JSON.parse(initial[1].text);
+assert.equal(body.status,'pending');assert.equal(body.plannedDate,'2026-12-02');assert.equal(body.relations[0].taskId,'tuesday');assert.equal(body.notes,'Solo datos verificados');
+assert(!body.completion,'A relation alone is not evidence that the Wednesday task is complete');
+tasks[1]={...planned,status:'done',completion:{source:{kind:'task',id:'tuesday'},completedAt:sourceTask.completion.completedAt,completedOn:'2026-12-01',recordedAt:'2026-12-03T10:00:00Z',sourceSnapshot:{title:sourceTask.title},confirmedBy:'user'}};
+await service.sync();assert.equal(snapshots,1,'The existing cache remains until its source-change event arrives');
+await service.event({kind:'source_changed',source:'calendar-tasks.json'});
+await service.sync();assert.equal(snapshots,2,'A persisted calendar change invalidates the calendar source cache immediately');
+const remembered=state.items.find(value=>value.sourceRecord==='wednesday');assert(remembered);
+const result=JSON.parse(remembered.text);
+assert.equal(result.plannedDate,'2026-12-02');assert.equal(result.status,'done');assert.equal(result.completion.completedOn,'2026-12-01');assert.equal(result.completion.source.id,'tuesday');assert.equal(result.relations[0].taskId,'tuesday');
+console.log('PASS: Cerebro receives exact task links, notes, planned and real dates separately; a source_changed event refreshes cached context without a model or automatic completion.');

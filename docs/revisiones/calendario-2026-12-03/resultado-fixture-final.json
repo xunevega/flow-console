@@ -1,0 +1,138 @@
+{
+  "tasks": [
+    {
+      "id": "qa-plan-wednesday",
+      "title": "Publicar el ejemplo de procesos y alineación de IA",
+      "dueDate": "2026-12-09",
+      "time": "11:00",
+      "durationMinutes": 60,
+      "project": "LinkedIn",
+      "status": "pending",
+      "createdAt": "2026-12-03T10:00:00.000Z",
+      "updatedAt": "2026-12-03T21:57:48.451Z",
+      "publicationPostId": "qa-planned-next-day",
+      "sourcePieceId": "qa-piece-processes",
+      "notes": "Esta previsión se refiere a la misma pieza que se publicó el martes. Revisar si hace falta una nueva adaptación o si ya está resuelta.",
+      "completion": null,
+      "completionHistory": [
+        {
+          "source": {
+            "kind": "task",
+            "id": "publication-qa-completed-5"
+          },
+          "completedAt": "2026-12-01T09:00:00.000Z",
+          "completedOn": "2026-12-01",
+          "recordedAt": "2026-12-03T21:53:10.177Z",
+          "confirmedBy": "user",
+          "sourceSnapshot": {
+            "id": "publication-qa-completed-5",
+            "title": "Publicado en Instagram",
+            "status": "done",
+            "completedAt": "2026-12-01T09:00:00.000Z",
+            "completedOn": "2026-12-01",
+            "publicUrl": "https://example.test/publicado/5"
+          },
+          "note": "",
+          "previousStatus": "pending",
+          "reopenedAt": "2026-12-03T21:54:23.614Z"
+        }
+      ],
+      "relations": [
+        {
+          "id": "b6e7a9d6-0681-4a35-aee2-54c3ed7195a3",
+          "type": "related",
+          "taskId": "qa-manual-review",
+          "createdAt": "2026-12-03T21:55:03.335Z"
+        }
+      ]
+    },
+    {
+      "id": "qa-manual-review",
+      "title": "Revisar el guion de la demostración",
+      "dueDate": "2026-12-01",
+      "time": "09:00",
+      "durationMinutes": 60,
+      "project": "Tarea",
+      "status": "done",
+      "createdAt": "2026-12-03T10:00:00.000Z",
+      "updatedAt": "2026-12-03T10:00:00.000Z"
+    },
+    {
+      "id": "qa-manual-design",
+      "title": "Preparar portada y comprobar el encuadre · edición QA",
+      "dueDate": "2026-12-03",
+      "time": "09:30",
+      "durationMinutes": 60,
+      "project": "Tarea",
+      "status": "pending",
+      "createdAt": "2026-12-03T10:00:00.000Z",
+      "updatedAt": "2026-12-03T21:56:11.332Z",
+      "notes": "",
+      "publicationPostId": "",
+      "recurrence": null,
+      "userEditedAt": "2026-12-03T21:56:11.332Z"
+    },
+    {
+      "id": "qa-no-hour",
+      "title": "Ordenar el material de la próxima edición",
+      "dueDate": "2026-12-04",
+      "time": "",
+      "durationMinutes": 60,
+      "project": "Tarea",
+      "status": "done",
+      "createdAt": "2026-12-03T10:00:00.000Z",
+      "updatedAt": "2026-12-03T21:57:25.451Z",
+      "notes": "Prueba de edición que debe conservar la tarea sin hora asignada.",
+      "publicationPostId": "",
+      "recurrence": null,
+      "userEditedAt": "2026-12-03T21:56:22.712Z",
+      "completion": {
+        "source": {
+          "kind": "publication",
+          "id": "qa-legacy-published"
+        },
+        "completedAt": null,
+        "completedOn": "2026-12-01",
+        "recordedAt": "2026-12-03T21:57:25.451Z",
+        "confirmedBy": "user",
+        "sourceSnapshot": {
+          "id": "qa-legacy-published",
+          "title": "Un registro antiguo publicado cuya fecha real necesita confirmación.",
+          "publicUrl": "https://example.test/publicado/legacy",
+          "targetName": "Instagram",
+          "status": "published_by_user_confirmation",
+          "completedAt": null,
+          "completedOn": "2026-12-01"
+        },
+        "note": "",
+        "previousStatus": "pending"
+      }
+    },
+    {
+      "id": "qa-plan-unrelated",
+      "title": "Otra programación independiente de LinkedIn",
+      "dueDate": "2026-12-10",
+      "time": "14:00",
+      "durationMinutes": 45,
+      "project": "LinkedIn",
+      "status": "pending",
+      "publicationPostId": "qa-other-queue",
+      "sourcePieceId": "qa-other-piece",
+      "createdAt": "2026-12-03T10:00:00Z",
+      "updatedAt": "2026-12-03T10:00:00Z"
+    }
+  ],
+  "queues": [
+    {
+      "id": "qa-planned-next-day",
+      "status": "draft",
+      "action": "draft"
+    },
+    {
+      "id": "qa-other-queue",
+      "status": "scheduled",
+      "action": "schedule"
+    }
+  ],
+  "postCount": 9
+}

@@ -17,8 +17,9 @@ export function publicationListItem(post) {
   const imageUrl = url(post.imageUrl || (post.media?.kind !== 'video' ? post.media?.url : ''));
   const videoUrl = url(post.videoUrl || (post.media?.kind === 'video' ? post.media?.url : ''));
   return {
-    ...pick(post, ['id','action','status','targetId','createdAt','updatedAt','publishedAt','scheduledAt','manual','deliveryMode','confirmedBy','calendarTaskId','participationType','location','tag','audience','opportunityId','sourcePieceId','sourceVersionId']),
+    ...pick(post, ['id','action','status','targetId','createdAt','updatedAt','publishedAt','scheduledAt','manual','deliveryMode','confirmedBy','calendarTaskId','participationType','location','tag','audience','visibility','private','opportunityId','sourcePieceId','sourceVersionId']),
     target, caption, title:plain(post.title || options.title || options.blogArticleDraft?.title || caption.split('\n')[0]),
+    ...(post.privacyStatus || post.result?.privacyStatus || post.result?.youtube?.privacyStatus ? {privacyStatus:post.privacyStatus || post.result?.privacyStatus || post.result?.youtube?.privacyStatus} : {}),
     imageUrl, videoUrl, options,
     ...Object.fromEntries(['publicUrl','finalUrl','sourceUrl','contextUrl','communityUrl','rulesUrl'].map(field => [field, url(post[field])])),
     ...(post.lastError ? {lastError:plain(post.lastError)} : {}),

@@ -6,6 +6,8 @@ import "./workspace-ux.css";
 import PublicationImageEditor from "./PublicationImageEditor.jsx";
 import NotesWorkspace from "./NotesWorkspace.jsx";
 import CalendarTimeGrid from "./CalendarTimeGrid.jsx";
+import CalendarTaskRelations from "./CalendarTaskRelations.jsx";
+import {calendarPublicationState, calendarTaskPublicationId, calendarTaskView, uniqueCalendarEvents} from "./calendar-data.mjs";
 import {clock as calendarClock,duration as calendarDuration} from "./calendar-layout.mjs";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
@@ -2476,13 +2478,16 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   const today = useMemo(() => new Date(), []);
   const dayPanelRef = useRef(null);
   const dayDetailsRef=useRef(null);
+  const taskDraftIdentity=useRef('');
+  const taskDraftVersion=useRef(null);
   const [calendarView,setCalendarView]=useState("week");
   const [cursor, setCursor] = useState(() => new Date(today.getFullYear(), today.getMonth(), 1));
   const [selectedDate, setSelectedDate] = useState(today);
   const [notices, setNotices] = useState([]);
   const [posts, setPosts] = useState([]);
   const [publicationTargets, setPublicationTargets] = useState([]);
-  const [tasks, setTasks] = useState([]);
+  const [storedTasks, setTasks] = useState([]);
+  const tasks = useMemo(() => storedTasks.map(task => calendarTaskView(task, posts)), [storedTasks, posts]);
   const [signalStates, setSignalStates] = useState({});
   const [expandedSignalIds, setExpandedSignalIds] = useState(() => new Set());
   const [selectedTaskId, setSelectedTaskId] = useState("");
@@ -2515,7 +2520,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     try {
       const [noticeResult, postResult, taskResult, signalResult, targetResult] = await Promise.allSettled([
         api("/notices"),
-        api("/publications/posts"),
+        api("/publications/posts?view=summary"),
         api("/calendar/tasks"),
         api("/calendar/signals"),
         api("/publication-targets"),
@@ -2626,7 +2631,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     const postEvents = posts
       .filter((post) => post.scheduledAt || post.createdAt || post.publishedAt)
       .flatMap((post) => {
-        const scheduled = !post.publishedAt && !["published","published_by_user_confirmation"].includes(post.status) && (post.action === "schedule" || post.status === "scheduled");
+        const calendarState = calendarPublicationState(post);
+        const scheduled = calendarState.scheduled;
         const pendingPublication = post.action === "review" || post.status === "pending_publication";
         const awaitingConfirmation = isPublicationAwaitingConfirmation(post.status);
         const targetName = post.target?.name || "Publicación";
@@ -2638,7 +2644,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
           fullText,
           status: post.status,
           source: post.target?.id || "publicaciones",
-          kind: pendingPublication ? "Pendiente de publicación" : scheduled ? "Programación" : "Publicación",
+          kind: pendingPublication ? "Pendiente de publicación" : scheduled ? "Programación" : calendarState.confirmed && calendarState.dateBasis !== 'published' ? "Registro de publicación · fecha real no disponible" : "Publicación",
           actionLabel: pendingPublication ? "Revisar y publicar" : "Abrir publicaciones",
           action: () => onOpenInstagram(post),
           pendingPublication,
@@ -2648,7 +2654,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
         const publishEvent = {
           ...baseEvent,
           id: `publication:${post.id}`,
-          date: post.scheduledAt || post.publishedAt || post.createdAt,
+          date: calendarState.date,
         };
         if (!pendingPublication || !post.createdAt || sameDate(post.createdAt, publishEvent.date)) {
           return [publishEvent];
@@ -2716,25 +2722,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
         };
       });
 
-    const eventMap = new Map();
-    [...workflowEvents, ...noticeEvents, ...postEvents, ...brainEvents].forEach((event) => {
-      if (!eventMap.has(event.id)) eventMap.set(event.id, event);
-    });
-    const contentMap = new Map();
-    [...eventMap.values()].forEach((event) => {
-      const contentKey = [
-        event.source,
-        event.kind,
-        dateKey(new Date(event.date)),
-        compactText(event.title).toLowerCase(),
-      ].join("|");
-      const current = contentMap.get(contentKey);
-      if (!current || new Date(event.date) > new Date(current.date)) {
-        contentMap.set(contentKey, event);
-      }
-    });
-    return [...contentMap.values()]
-      .filter((event) => event.date && !Number.isNaN(new Date(event.date).getTime()))
+    return uniqueCalendarEvents([...workflowEvents, ...noticeEvents, ...postEvents, ...brainEvents])
       .map((event) => ({
         ...event,
         signalStatus: signalStates[event.id]?.status || event.signalStatus || (event.preparedPublication ? "managed" : event.pendingPublication ? "pending" : event.source !== "n8n" && event.source !== "inbox" && !/programado/i.test(event.title) ? "managed" : "pending"),
@@ -2750,6 +2738,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   const selectedEvents = visibleRealEvents.filter((event) => sameDate(event.date, selectedDate));
   const cells = monthCells(cursor.getFullYear(), cursor.getMonth());
   const editingTask = tasks.find((task) => task.id === selectedTaskId) || null;
+  const editingActivity = Boolean(editingTask?.sourcePublicationId || editingTask?.recordKind === 'publication');
   const editingSeriesTasks = useMemo(() => {
     if (!editingTask) return [];
     const groupId = editingTask.recurrence?.groupId || editingTask.id;
@@ -2786,13 +2775,16 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   })();
   useEffect(() => {
     if (editingTask) {
+      if (taskDraftIdentity.current === editingTask.id && taskDirty) return;
+      taskDraftIdentity.current = editingTask.id;
+      taskDraftVersion.current = editingTask.updatedAt || editingTask.createdAt || null;
       const recurrence = editingTask.recurrence || {};
       setTaskDraft({
         title: editingTask.title || "",
         notes: editingTask.notes || "",
         dueDate: editingTask.dueDate || selectedKey,
-        time: editingTask.time || DEFAULT_TASK_TIME,
-        durationMinutes:calendarDuration(editingTask.durationMinutes),
+        time: editingTask.time ?? "",
+        durationMinutes:editingTask.recordKind === "publication" ? "" : calendarDuration(editingTask.durationMinutes),
         status: editingTask.status || "pending",
         project: editingTask.project === "Tarea" ? GENERIC_TASK_PROJECT : editingTask.project || "",
         repeat: recurrence.type || "none",
@@ -2804,8 +2796,9 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
       setTaskEditorMode("edit");
       return;
     }
-    setTaskDraft((current) => ({ ...current, dueDate: selectedKey }));
-  }, [editingTask, editingSeriesTasks, selectedKey]);
+    taskDraftIdentity.current = '';
+    if (!taskDirty) setTaskDraft((current) => ({ ...current, dueDate: selectedKey }));
+  }, [editingTask, editingSeriesTasks, selectedKey, taskDirty]);
 
   useEffect(() => {
     if (!scrollToDay) return;
@@ -2821,19 +2814,37 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     if(calendarView==='month'){setCursor(current=>new Date(current.getFullYear(),current.getMonth()+amount,1));return;}
     const next=new Date(selectedDate);next.setDate(next.getDate()+amount*(calendarView==='week'?7:1));setSelectedDate(next);setCursor(new Date(next.getFullYear(),next.getMonth(),1));
   }
-  function createAt(day,time){selectDay(day);resetTaskDraft(day);setTaskDraft(current=>({...current,time}));setTaskEditorMode('new');}
+  function createAt(day,time){if(selectDay(day)===false)return;resetTaskDraft(day);setTaskDraft(current=>({...current,time}));setTaskEditorMode('new');}
   async function moveCalendarTask(task,dueDate,time,durationMinutes){
     setSavingTask(true);setError('');
-    try{const r=await api(`/calendar/tasks/${encodeURIComponent(task.id)}`,{method:'PATCH',body:JSON.stringify({...task,dueDate,time,durationMinutes})});setTasks(current=>current.map(t=>t.id===task.id?r.task:t));setSelectedDate(new Date(dueDate+'T12:00:00'));setCursor(new Date(dueDate+'T12:00:00'));if(task.publicationPostId)await load();}
+    try{const r=await api(`/calendar/tasks/${encodeURIComponent(task.id)}`,{method:'PATCH',body:JSON.stringify({dueDate,time,durationMinutes,expectedUpdatedAt:task.updatedAt||task.createdAt||null})});acceptCalendarTask(r.task,r);setSelectedDate(new Date(dueDate+'T12:00:00'));setCursor(new Date(dueDate+'T12:00:00'));if(task.publicationPostId)await load();}
     catch(e){setError(e.message);}finally{setSavingTask(false);}
   }
 
   function selectDay(day) {
+    if (taskEditorMode && !closeTaskEditor()) return false;
     setSelectedDate(day);
     if(calendarView!=="month")setCursor(new Date(day.getFullYear(),day.getMonth(),1));
     setSelectedTaskId("");
     setScrollToDay(calendarView==="month");
     if (taskEditorMode === "edit") setTaskEditorMode("");
+    return true;
+  }
+
+  function openCalendarTask(task) {
+    const id = typeof task === 'string' ? task : task.id;
+    if (savingTask || (id !== selectedTaskId && taskDirty && !window.confirm('Hay cambios sin guardar. ¿Descartarlos y abrir la otra tarea?'))) return;
+    if (id !== selectedTaskId) setTaskDirty(false);
+    setSelectedTaskId(id);
+    setTaskEditorMode('edit');
+  }
+
+  function acceptCalendarTask(task, result = {}) {
+    const updates = new Map((result.tasks || []).map(value => [value.id, value]));
+    if (task) updates.set(task.id, task);
+    setTasks(current => current.map(value => updates.get(value.id) || value));
+    const cancelled = new Set(result.cancelledPublicationIds || []);
+    if (cancelled.size) setPosts(current => current.map(post => cancelled.has(post.id) ? {...post, action:'draft', status:'draft', scheduledAt:null} : post));
   }
 
   function resetTaskDraft(day = selectedDate) {
@@ -2855,6 +2866,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   }
 
   function openNewTask(repeat = "none") {
+    if (taskEditorMode && !closeTaskEditor()) return;
     resetTaskDraft(selectedDate);
     setTaskDraft((current) => ({ ...current, repeat }));
     setTaskEditorMode("new");
@@ -2887,6 +2899,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     try {
       const payload = {
         ...taskDraft,
+        ...(editingTask ? {expectedUpdatedAt:taskDraftVersion.current} : {}),
         project: genericTask ? "Tarea" : taskDraft.project,
         title: taskDraft.title.trim() || (genericTask ? 'Tarea' : `Publicar en ${taskDraft.project || defaultPublicationTarget || "Publicaciones"}`),
         notes: taskDraft.notes,
@@ -2925,6 +2938,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     try {
       const payload = {
         ...taskDraft,
+        expectedUpdatedAt:taskDraftVersion.current,
         project: genericTask ? "Tarea" : taskDraft.project,
         title: genericTask ? taskDraft.title.trim() : taskDraft.title || `Publicar en ${taskDraft.project || defaultPublicationTarget || "Publicaciones"}`,
         notes: taskDraft.notes,
@@ -2948,26 +2962,31 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
   }
 
   async function updateTaskStatus(task, status) {
-    const previous = tasks;
-    const optimistic = { ...task, status };
-    setTasks((current) => current.map((item) => item.id === task.id ? optimistic : item));
+    if (savingTask) return;
+    setSavingTask(true);
     setError("");
     try {
-      const result = await api(`/calendar/tasks/${encodeURIComponent(task.id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ ...task, status }),
-      });
-      setTasks((current) => current.map((item) => item.id === task.id ? result.task : item));
+      const path = `/calendar/tasks/${encodeURIComponent(task.id)}`;
+      const payload = {source:{kind:'manual'}, expectedUpdatedAt:task.updatedAt || task.createdAt || null};
+      let result;
+      if (status === 'done') {
+        try {result = await api(path+'/complete', {method:'POST', body:JSON.stringify(payload)});}
+        catch (error) {
+          if (!error.response?.needsCancellation || !window.confirm('Esta tarea tiene un envío programado. ¿Completar la tarea y cancelar ese envío? La pieza quedará como borrador.')) throw error;
+          result = await api(path+'/complete', {method:'POST', body:JSON.stringify({...payload,cancelScheduledPublication:true})});
+        }
+      } else result = await api(path, {method:'PATCH', body:JSON.stringify({status,expectedUpdatedAt:task.updatedAt||task.createdAt||null})});
+      acceptCalendarTask(result.task,result);
     } catch (statusError) {
-      setTasks(previous);
+      if (statusError.response?.task) acceptCalendarTask(statusError.response.task);
       setError(statusError.message);
-    }
+    } finally {setSavingTask(false);}
   }
 
   async function openTaskPublication(task) {
     const target = publicationTargetForTask(task, publicationTargets);
     if (!target) {
-      setSelectedTaskId(task.id);
+      openCalendarTask(task);
       setTaskEditorMode("edit");
       return;
     }
@@ -3075,7 +3094,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
     setError("");
     setInfo("");
     try {
-      const result = await api(`/publications/posts/${encodeURIComponent(postId)}/confirm`, { method: "POST" });
+      const result = await api(`/publications/posts/${encodeURIComponent(postId)}/confirm`, { method: "POST", body:JSON.stringify({confirmedByUser:true}) });
       await load();
       if (result.learned) {
         setInfo(result.trainingSource === "editorial-brain"
@@ -3137,7 +3156,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 const currentMonth = cell.getMonth() === cursor.getMonth();
                 const holiday = ASTURIAS_HOLIDAYS[dateKey(cell)];
                 if(calendarView==='month'){
-                  const entries=[...dayTasks.filter(t=>t.status!=='ignored').map(task=>({id:'task:'+task.id,title:task.title,time:task.time,kind:task.publicationPostId?'publication':'task',action:()=>setSelectedTaskId(task.id)})),...dayEvents.filter(e=>!e.postId||!dayTasks.some(t=>t.status!=='ignored'&&t.publicationPostId===e.postId)).map(event=>({id:event.id,title:event.title,time:/^\d{4}-\d{2}-\d{2}$/.test(event.date)?'':new Date(event.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}),kind:event.id.startsWith('brain:')?'idea':event.postId?'publication':'notice',action:event.action}))];
+                  const entries=[...dayTasks.filter(t=>t.status!=='ignored').map(task=>({id:'task:'+task.id,title:task.title,time:task.time,kind:calendarTaskPublicationId(task,posts)?'publication':'task',action:()=>openCalendarTask(task)})),...dayEvents.filter(e=>!e.postId||!dayTasks.some(t=>t.status!=='ignored'&&calendarTaskPublicationId(t,posts)===e.postId)).map(event=>({id:event.id,title:event.title,time:/^\d{4}-\d{2}-\d{2}$/.test(event.date)?'':new Date(event.date).toLocaleTimeString('es-ES',{hour:'2-digit',minute:'2-digit'}),kind:event.id.startsWith('brain:')?'idea':event.postId?'publication':'notice',action:event.action}))];
                   const openDay=()=>{setSelectedDate(cell);setCursor(new Date(cell.getFullYear(),cell.getMonth(),1));setCalendarView('day');setSelectedTaskId('');};
                   return <div key={dateKey(cell)} className={`flow-month-tile ${currentMonth?'':'outside'} ${holiday||cell.getDay()===0||cell.getDay()===6?'is-holiday':''} ${sameDate(cell,today)?'is-today':''}`}>
                     <button type="button" className="flow-month-date" aria-label={`Ver el día ${cell.toLocaleDateString('es-ES',{day:'numeric',month:'long'})}`} onClick={openDay}>{cell.getDate()}</button>
@@ -3164,7 +3183,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
             </div>
           </section>
 
-          {calendarView!=="month"&&<CalendarTimeGrid date={selectedDate} mode={calendarView} tasks={tasks} events={visibleRealEvents.filter(e=>!e.postId||!tasks.some(t=>t.status!=="ignored"&&t.publicationPostId===e.postId))} holidays={ASTURIAS_HOLIDAYS} onCreate={createAt} onEdit={task=>setSelectedTaskId(task.id)} onMove={moveCalendarTask} onEvent={event=>event.action?.()} onSelect={day=>{setSelectedDate(day);}} saving={savingTask}/>}
+          {calendarView!=="month"&&<CalendarTimeGrid date={selectedDate} mode={calendarView} tasks={tasks} events={visibleRealEvents.filter(e=>!e.postId||!tasks.some(t=>t.status!=="ignored"&&calendarTaskPublicationId(t,posts)===e.postId))} holidays={ASTURIAS_HOLIDAYS} onCreate={createAt} onEdit={openCalendarTask} onMove={moveCalendarTask} onEvent={event=>event.action?.()} onSelect={day=>{setSelectedDate(day);}} saving={savingTask}/>}
           <details className="flow-day-details" ref={dayDetailsRef} hidden={calendarView==="month"}><summary>Agenda y acciones · {selectedTitle}</summary>
           <aside className="dashboard-events panel" ref={dayPanelRef}>
             <header>
@@ -3205,9 +3224,9 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                           {isInstagramTaskClient(task) && (
                             <button type="button" onClick={() => prepareInstagramTask(task)}>Dejar listo en Instagram</button>
                           )}
-                          {task.status !== "done" && <button type="button" onClick={() => updateTaskStatus(task, "done")}>Hecho</button>}
+                          {task.status !== "done" && <button type="button" disabled={savingTask} onClick={() => updateTaskStatus(task, "done")}>Hecho</button>}
                           <button type="button" onClick={() => deleteTaskById(task.id)}>Borrar</button>
-                          <button type="button" onClick={() => setSelectedTaskId(task.id)}>Editar</button>
+                          <button type="button" onClick={() => openCalendarTask(task)}>Editar</button>
                         </footer>
                       </div>
                     </article>
@@ -3317,20 +3336,20 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 placeholder="Añade un título"
               />
               <div className="task-kind-tabs">
-                <button type="button" className={taskDraft.repeat === "none" ? "active" : ""} onClick={() => { setTaskDirty(true); setTaskDraft((current) => ({ ...current, repeat: "none" })); }}>Tarea puntual</button>
-                <button type="button" className={taskDraft.repeat !== "none" ? "active" : ""} onClick={() => { setTaskDirty(true); setTaskDraft((current) => ({ ...current, repeat: current.repeat === "none" ? "weekly" : current.repeat })); }}>Tarea repetitiva</button>
+                <button type="button" className={taskDraft.repeat === "none" ? "active" : ""} disabled={editingActivity} onClick={() => { setTaskDirty(true); setTaskDraft((current) => ({ ...current, repeat: "none" })); }}>Tarea puntual</button>
+                <button type="button" className={taskDraft.repeat !== "none" ? "active" : ""} disabled={editingActivity} onClick={() => { setTaskDirty(true); setTaskDraft((current) => ({ ...current, repeat: current.repeat === "none" ? "weekly" : current.repeat })); }}>Tarea repetitiva</button>
               </div>
               <div className="task-form-grid">
                 <label>
                   Día
-                  <input type="date" value={taskDraft.dueDate} onChange={(event) => setTaskDraft((current) => ({ ...current, dueDate: event.target.value }))} />
+                  <input type="date" disabled={editingActivity} value={taskDraft.dueDate} onChange={(event) => setTaskDraft((current) => ({ ...current, dueDate: event.target.value }))} />
                 </label>
                 <label>
                   Hora
-                  <input type="time" value={taskDraft.time} onChange={(event) => setTaskDraft((current) => ({ ...current, time: event.target.value }))} /><small>Fin: {calendarClock((Number((taskDraft.time||"00:00").slice(0,2))*60+Number((taskDraft.time||"00:00").slice(3))+calendarDuration(taskDraft.durationMinutes))%1440)}</small>
+                  <input type="time" disabled={editingActivity} value={taskDraft.time} onChange={(event) => setTaskDraft((current) => ({ ...current, time: event.target.value }))} /><small>{editingActivity ? "Hora real de publicación" : !taskDraft.time ? "Sin hora asignada" : <>Fin: {calendarClock((Number((taskDraft.time||"00:00").slice(0,2))*60+Number((taskDraft.time||"00:00").slice(3))+calendarDuration(taskDraft.durationMinutes))%1440)}</>}</small>
                 </label>
               </div>
-              <label>Duración (minutos)<input type="number" min="5" max="720" step="5" value={taskDraft.durationMinutes} onChange={e=>setTaskDraft(current=>({...current,durationMinutes:e.target.value}))}/><small>La hora indica el inicio; la duración reserva el bloque de tiempo.</small></label>
+              {editingActivity ? <p className="calendar-relation-note">Registro de publicación: no reserva una duración de trabajo.</p> : <label>Duración (minutos)<input type="number" min="5" max="720" step="5" disabled={editingActivity} value={taskDraft.durationMinutes} onChange={e=>setTaskDraft(current=>({...current,durationMinutes:e.target.value}))}/><small>La hora indica el inicio; la duración reserva el bloque de tiempo.</small></label>}
               {taskDraft.repeat !== "none" && !editingTask && (
                 <>
                   <label>
@@ -3354,7 +3373,7 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
               )}
               <label>
                 Destino
-                <select value={taskDraft.project} onChange={(event) => {
+                <select disabled={editingActivity} value={taskDraft.project} onChange={(event) => {
                   const value = event.target.value;
                   const target = publicationTargets.find((item) => item.name === value);
                   setTaskDraft((current) => ({
@@ -3374,8 +3393,8 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
               {editingTask && (
                 <label>
                   Estado
-                  <select value={taskDraft.status} onChange={(event) => setTaskDraft((current) => ({ ...current, status: event.target.value }))}>
-                    {TASK_STATUSES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  <select disabled={editingActivity || editingTask?.status === "done"} value={taskDraft.status} onChange={(event) => setTaskDraft((current) => ({ ...current, status: event.target.value }))}>
+                    {TASK_STATUSES.filter(([value]) => value !== "done" || editingTask?.status === "done").map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
               )}
@@ -3386,10 +3405,11 @@ function Calendar({ workflows, refreshToken = 0, focusDateKey = "", onOpenWorkfl
                 <span />
                 <Button type="button" onClick={viewSelectedDayTasks}>Ver tareas</Button>
                 <Button type="button" onClick={closeTaskEditor}>Cancelar</Button>
-                {editingTask?.recurrence?.groupId && <Button type="button" kind="primary" disabled={savingTask} onClick={saveTaskSeries}>{savingTask ? "Guardando..." : "Guardar serie"}</Button>}
+                {editingTask?.recurrence?.groupId && editingTask.status !== 'done' && <Button type="button" kind="primary" disabled={savingTask} onClick={saveTaskSeries}>{savingTask ? "Guardando..." : "Guardar serie"}</Button>}
                 <Button kind="primary" disabled={!taskDraft.title.trim() || savingTask}>{savingTask ? "Guardando..." : editingTask ? "Guardar" : "Crear"}</Button>
               </footer>
             </form>
+            {editingTask && <CalendarTaskRelations key={editingTask.id} task={editingTask} tasks={tasks} posts={posts} api={api} onTaskUpdated={acceptCalendarTask} onOpenTask={openCalendarTask} disabled={savingTask || taskDirty} onNotice={({type,message}) => {if(type==='error')setError(message);else {setError('');setInfo(message);}}}/>}
           </section>
         </div>
       )}

@@ -3,6 +3,7 @@ import {createSemanticSearch} from './brain/semantic.mjs';
 import {createKnowledgeService,mountKnowledge} from "./brain/knowledge.mjs";
 import {mountBrainSettings,editorialSettingsContext} from "./brain/settings.mjs";
 import {calendarInstant} from "./calendar-time.mjs";
+import {calendarWorkError,calendarWorkMoment,calendarWorkParts,assertCalendarWorkVersion,calendarCompletion,reopenCalendarWork,addCalendarRelation,retainCalendarWork} from "./calendar-work.mjs";
 import {publicationBodyText} from "./publication-content.mjs";
 import {publicationListItem} from "./publication-list.mjs";
 import crypto from "node:crypto";
@@ -2672,7 +2673,10 @@ async function writeCalendarTasks(tasks) {
     const temporaryFile = `${calendarTasksFile}.${crypto.randomUUID()}.tmp`;
     await fs.writeFile(temporaryFile, JSON.stringify({ tasks }, null, 2), { mode: 0o600 });
     await fs.rename(temporaryFile, calendarTasksFile);
-    if(isExecutor())await enqueueFeedback(dataDirectory,{id:crypto.randomUUID(),kind:'calendar_state',tasks:tasks.map(t=>({id:t.id,title:t.title,dueDate:t.dueDate,time:t.time,durationMinutes:t.durationMinutes,status:t.status,done:t.done,project:t.project})).slice(0,100)});
+    if(isExecutor()){
+      await enqueueFeedback(dataDirectory,{id:crypto.randomUUID(),kind:'calendar_state',tasks:tasks.map(t=>({id:t.id,title:t.title,dueDate:t.dueDate,time:t.time,durationMinutes:t.durationMinutes,status:t.status,done:t.done,project:t.project,publicationPostId:t.publicationPostId,recordKind:t.recordKind,sourcePublicationId:t.sourcePublicationId,completion:t.completion,completionHistory:t.completionHistory,relations:t.relations}))});
+      await enqueueFeedback(dataDirectory,{id:crypto.randomUUID(),kind:'source_changed',source:'calendar-tasks.json'});
+    }
   });
 }
 
@@ -3009,15 +3013,16 @@ function cleanCalendarTask(value, current = {}) {
   const time = String(value?.time ?? current.time ?? "").trim().slice(0, 5);
   if(time)calendarInstant(dueDate,time);
   return {
+    ...current,
     id: current.id || crypto.randomUUID(),
     title,
     notes: String(value?.notes ?? current.notes ?? "").trim().slice(0, 1400),
     dueDate,
     time: /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time) ? time : "",
-    durationMinutes: Math.max(5,Math.min(720,Math.round(Number(value?.durationMinutes ?? current.durationMinutes)||60))),
+    durationMinutes: current.recordKind === 'publication' ? null : Math.max(5,Math.min(720,Math.round(Number(value?.durationMinutes ?? current.durationMinutes)||60))),
     status,
     project: String(value?.project ?? current.project ?? "").trim().slice(0, 80),
-    publicationPostId: String(value?.publicationPostId ?? current.publicationPostId ?? "").trim().slice(0, 80),
+    publicationPostId: String(current.publicationPostId || "").trim().slice(0, 80),
     recurrence: current.recurrence || null,
     createdAt: current.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
@@ -4560,45 +4565,83 @@ async function publishPublicationPayload(payload, source = "flow-console") {
   };
 }
 
+function calendarPostDelivered(post) {
+  return Boolean(calendarWorkMoment(post?.publishedAt) || confirmedPublicationStatus(post?.status));
+}
+function calendarPostConfirmed(post) {
+  if(/error|fail|draft|borrador|queue|pending|publishing|schedul|cancel|review|received/i.test(String(post?.status||'')))return false;
+  const visibility=[post?.visibility,post?.privacyStatus,post?.result?.privacyStatus,post?.result?.youtube?.privacyStatus,post?.audience].map(value=>String(value||'').trim().toLowerCase());
+  if(post?.private===true||visibility.some(value=>['private','unlisted','close','close_friends','closed','followers','followers_only'].includes(value)))return false;
+  return calendarPostDelivered(post);
+}
+function calendarPostLinked(post,task) {
+  return task.publicationPostId === post.id || post.calendarTaskId === task.id || task.id === `publication-scheduled-${post.id}`;
+}
+function calendarActivity(task) {
+  return task.recordKind === 'publication' || /^publication-(?!scheduled-)/.test(task.id);
+}
+function calendarTaskFailure(res,error,task) {
+  return res.status(error.status || 400).json({error:error.message,...(error.task || task ? {task:error.task || task} : {}),...(error.needsCancellation?{needsCancellation:true,publicationIds:error.publicationIds || []}:{})});
+}
+async function completeCalendarTask(id,body,{legacy=false,edit=null}={}) {
+  const tasks=await readCalendarTasks(),index=tasks.findIndex(t=>t.id===id);
+  if(index<0)throw calendarWorkError('Tarea no encontrada.',404);
+  const task=tasks[index],posts=await readPublicationPosts();
+  if(!legacy&&!Object.hasOwn(body,'expectedUpdatedAt'))throw calendarWorkError('Recarga la tarea antes de guardar.',400,{task});
+  if(task.status==='done'&&task.completion){
+    const same=task.completion.source?.kind===body.source?.kind&&(task.completion.source?.id||'')===String(body.source?.id||'')&&(!body.completedOn||body.completedOn===task.completion.completedOn);
+    if(same)return{task,cancelledPublicationIds:[]};
+    throw calendarWorkError('La tarea ya está completada con otro trabajo o fecha. Reábrela antes de cambiarlo.',409,{task});
+  }
+  const edited=edit?cleanCalendarTask(edit,task):task;
+  const completion=calendarCompletion(edited,body,{tasks,posts,confirmed:calendarPostConfirmed});
+  assertCalendarWorkVersion(task,body,{required:!legacy});
+  if(calendarActivity(task))throw calendarWorkError('Este registro ya acredita una publicación real; úsalo como fuente de otra tarea.',409,{task});
+  const linked=posts.filter(post=>calendarPostLinked(post,task));
+  if(linked.some(post=>['publishing','robot_publishing','robot_queued'].includes(post.status)))throw calendarWorkError('La publicación vinculada se está enviando. Espera al resultado.',409,{task});
+  const pending=linked.filter(post=>!calendarPostDelivered(post));
+  const scheduled=pending.filter(post=>post.action==='schedule'||['scheduled','schedule'].includes(post.status));
+  if(scheduled.length&&body.cancelScheduledPublication!==true)throw calendarWorkError('La tarea tiene una publicación programada. Confirma su cancelación para evitar una entrega duplicada.',409,{task,needsCancellation:true,publicationIds:scheduled.map(p=>p.id)});
+  const cancelledPublicationIds=scheduled.map(p=>p.id),now=new Date().toISOString();
+  if(cancelledPublicationIds.length)await writePublicationPosts(posts.map(post=>cancelledPublicationIds.includes(post.id)?{...post,action:'draft',status:'draft',scheduledAt:null,scheduleCancelledAt:now,updatedAt:now}:post));
+  tasks[index]={...edited,status:'done',completion,updatedAt:now};
+  await writeCalendarTasks(tasks);
+  return{task:tasks[index],cancelledPublicationIds};
+}
+
 async function rememberPublishedCalendarTask(post) {
-  if (!post?.id) return;
-  return withJsonFileLock(calendarTasksFile, async () => {
-  const publishedAt = post.publishedAt || post.updatedAt || post.createdAt || new Date().toISOString();
-  const date = new Date(publishedAt);
-  const tasks = await readCalendarTasks();
-  const taskId = `publication-${post.id}`;
-  const task = cleanCalendarTask({
-    title: `Publicado en ${post.target?.name || "Publicaciones"}`,
-    notes: String(post.caption || "").slice(0, 900),
-    dueDate: dateKey(date),
-    time: date.toTimeString().slice(0, 5),
-    status: "done",
-    project: post.target?.name || "Publicaciones",
-  }, { id: taskId, createdAt: post.createdAt || publishedAt });
-  const scheduledTaskId = `publication-scheduled-${post.id}`;
-  const current = tasks.find(item => item.id === taskId);
-  const comparable = value => JSON.stringify({...value, updatedAt:undefined});
-  if (current && comparable(current) === comparable(task) && !tasks.some(item => item.id === scheduledTaskId)) return;
-  const next = [task, ...tasks.filter((item) => item.id !== taskId && item.id !== scheduledTaskId)].slice(0, 300);
-  await writeCalendarTasks(next);
+  if(!post?.id||!calendarPostConfirmed(post))return;
+  return withJsonFileLock(calendarTasksFile,async()=>{
+    const tasks=await readCalendarTasks(),taskId=`publication-${post.id}`,current=tasks.find(item=>item.id===taskId);
+    // Confirmation without a publication timestamp is not a known calendar day.
+    const publishedAt=calendarWorkMoment(post.publishedAt);
+    if(!publishedAt)return;
+    const actual=calendarWorkParts(publishedAt),now=new Date().toISOString();
+    const receipt={source:{kind:'publication',id:post.id},completedAt:publishedAt,completedOn:actual.day,recordedAt:now,confirmedBy:post.confirmedBy==='user'?'user':'publication',sourceSnapshot:{id:post.id,title:post.options?.title||post.title||String(post.caption||'').split('\n')[0]||'Publicación',publicUrl:post.publicUrl||post.finalUrl||'',targetName:post.target?.name||post.targetId||'',status:post.status,completedAt:publishedAt,completedOn:actual.day},note:''};
+    const task=cleanCalendarTask({title:current?.title||`Publicado en ${post.target?.name||'Publicaciones'}`,notes:current?.notes??String(post.caption||'').slice(0,900),dueDate:actual.day,time:actual.time,status:'done',project:current?.project||post.target?.name||'Publicaciones'}, {...current,id:taskId,createdAt:current?.createdAt||publishedAt,recordKind:'publication',sourcePublicationId:post.id,completion:current?.completion||receipt});
+    const next=tasks.map(item=>{
+      if(item.id===taskId)return task;
+      if(!calendarPostLinked(post,item)||item.completion)return item;
+      return{...item,status:'done',completion:{...receipt,previousStatus:item.status||'pending'},updatedAt:now};
+    });
+    if(!current)next.unshift(task);
+    const comparable=items=>JSON.stringify(items.map(item=>({...item,updatedAt:undefined})));
+    const retained=retainCalendarWork(next);
+    if(comparable(tasks)===comparable(retained))return;
+    await writeCalendarTasks(retained);
   });
 }
 
 async function rememberScheduledCalendarTask(post) {
-  if (!post?.id || !post.scheduledAt) return;
-  const date = new Date(post.scheduledAt);
-  const tasks = await readCalendarTasks();
-  const taskId = `publication-scheduled-${post.id}`;
-  const task = cleanCalendarTask({
-    title: `Publicar en ${post.target?.name || "Publicaciones"}`,
-    notes: String(post.caption || "").slice(0, 900),
-    dueDate: dateKey(date),
-    time: date.toTimeString().slice(0, 5),
-    status: "pending",
-    project: post.target?.name || "Publicaciones",
-  }, { id: taskId, createdAt: post.createdAt || new Date().toISOString() });
-  const next = [task, ...tasks.filter((item) => item.id !== taskId)].slice(0, 300);
-  await writeCalendarTasks(next);
+  if(!post?.id||!post.scheduledAt||calendarPostDelivered(post))return;
+  return withJsonFileLock(calendarTasksFile,async()=>{
+    const tasks=await readCalendarTasks(),taskId=`publication-scheduled-${post.id}`,current=tasks.find(item=>item.id===taskId);
+    // A task created from Calendar already has its own persistent identity.
+    if(tasks.some(item=>item.id!==taskId&&calendarPostLinked(post,item)))return;
+    const planned=calendarWorkParts(post.scheduledAt);
+    const task=cleanCalendarTask({title:current?.title||`Publicar en ${post.target?.name||'Publicaciones'}`,notes:current?.notes??String(post.caption||'').slice(0,900),dueDate:planned.day,time:planned.time,status:current?.status||'pending',project:current?.project||post.target?.name||'Publicaciones'}, {...current,id:taskId,createdAt:current?.createdAt||post.createdAt||new Date().toISOString(),publicationPostId:post.id});
+    await writeCalendarTasks(retainCalendarWork([task,...tasks.filter(item=>item.id!==taskId)]));
+  });
 }
 
 async function syncPublishedCalendarTasks(posts) {
@@ -6341,13 +6384,16 @@ app.get("/api/calendar/tasks", requireAuth, async (_, res) => {
 
 app.post("/api/calendar/tasks", requireAuth, async (req, res) => {
   try {
+    if(req.body?.publicationPostId)throw calendarWorkError('Selecciona el trabajo realizado después de crear la tarea; no sustituyas su programación.',409);
     const tasks = await readCalendarTasks();
     const createdTasks = repeatedCalendarTasks(req.body);
+    if(createdTasks.length>1&&createdTasks.some(task=>task.status==='done'))throw calendarWorkError('Completa sólo la ocurrencia realizada, no toda la serie.',409);
     const targets = await readPublicationTargets();
     const posts = await readPublicationPosts();
     const createdPosts = [];
     const now = new Date().toISOString();
     for (const task of createdTasks) {
+      if(task.status==='done'){task.completion=calendarCompletion(task,{source:{kind:'manual'}},{tasks,posts,confirmed:calendarPostConfirmed});continue;}
       const target = targets.find((item) => item.name === task.project || item.id === task.project);
       if (!target || task.project === "Tarea") continue;
       const scheduledAt = calendarInstant(task.dueDate,task.time||"12:00");
@@ -6376,37 +6422,57 @@ app.post("/api/calendar/tasks", requireAuth, async (req, res) => {
     if (createdPosts.length) await writePublicationPosts([...createdPosts, ...posts]);
     res.status(201).json({ task: createdTasks[0], tasks: createdTasks, posts: createdPosts });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    calendarTaskFailure(res,error);
   }
 });
 
+app.post('/api/calendar/tasks/:id/complete',requireAuth,async(req,res)=>{
+  try{res.json(await completeCalendarTask(req.params.id,req.body||{}));}catch(error){calendarTaskFailure(res,error);}
+});
+app.post('/api/calendar/tasks/:id/reopen',requireAuth,async(req,res)=>{
+  let task;try{
+    const tasks=await readCalendarTasks(),index=tasks.findIndex(t=>t.id===req.params.id);if(index<0)throw calendarWorkError('Tarea no encontrada.',404);
+    task=tasks[index];assertCalendarWorkVersion(task,req.body);if(calendarActivity(task))throw calendarWorkError('Una publicación ya realizada no se puede reabrir.',409,{task});
+    if(task.status!=='done')throw calendarWorkError('Esta tarea no está completada.',409,{task});
+    tasks[index]=reopenCalendarWork(task);await writeCalendarTasks(tasks);res.json({task:tasks[index],cancelledPublicationIds:[]});
+  }catch(error){calendarTaskFailure(res,error,task);}
+});
+app.post('/api/calendar/tasks/:id/relations',requireAuth,async(req,res)=>{
+  let task;try{
+    const tasks=await readCalendarTasks(),index=tasks.findIndex(t=>t.id===req.params.id);if(index<0)throw calendarWorkError('Tarea no encontrada.',404);
+    task=tasks[index];assertCalendarWorkVersion(task,req.body);tasks[index]=addCalendarRelation(task,req.body||{},tasks);await writeCalendarTasks(tasks);res.json({task:tasks[index]});
+  }catch(error){calendarTaskFailure(res,error,task);}
+});
+app.delete('/api/calendar/tasks/:id/relations/:relationId',requireAuth,async(req,res)=>{
+  let task;try{
+    const tasks=await readCalendarTasks(),index=tasks.findIndex(t=>t.id===req.params.id);if(index<0)throw calendarWorkError('Tarea no encontrada.',404);
+    task=tasks[index];assertCalendarWorkVersion(task,req.body);if(!(task.relations||[]).some(r=>r.id===req.params.relationId))throw calendarWorkError('Relación no encontrada.',404,{task});
+    tasks[index]={...task,relations:task.relations.filter(r=>r.id!==req.params.relationId),updatedAt:new Date().toISOString()};await writeCalendarTasks(tasks);res.json({task:tasks[index]});
+  }catch(error){calendarTaskFailure(res,error,task);}
+});
+
 app.patch("/api/calendar/tasks/:id", requireAuth, async (req, res) => {
-  try {
-    const tasks = await readCalendarTasks();
-    const index = tasks.findIndex((task) => task.id === req.params.id);
-    if (index === -1) return res.status(404).json({ error: "Tarea no encontrada" });
-    tasks[index] = cleanCalendarTask(req.body, tasks[index]);
-    await writeCalendarTasks(tasks);
-    const task = tasks[index];
-    if (task.publicationPostId) {
-      const posts = await readPublicationPosts();
-      const nextPosts = posts.map((post) => {
-        if (post.id !== task.publicationPostId || post.publishedAt || ["published","published_by_user_confirmation"].includes(post.status)) return post;
-        const scheduledAt = calendarInstant(task.dueDate,task.time||"12:00");
-        return {
-          ...post,
-          caption: task.notes || post.caption,
-          scheduledAt,
-          status: post.status === "scheduled" || post.action === "schedule" ? "scheduled" : post.status,
-          updatedAt: new Date().toISOString(),
-        };
-      });
+  let task;try {
+    const tasks=await readCalendarTasks(),index=tasks.findIndex(item=>item.id===req.params.id);
+    if(index<0)return res.status(404).json({error:'Tarea no encontrada'});
+    task=tasks[index];assertCalendarWorkVersion(task,req.body,{required:false});
+    if(Object.hasOwn(req.body,'publicationPostId')&&String(req.body.publicationPostId||'')!==String(task.publicationPostId||''))throw calendarWorkError('El vínculo de programación no se puede sustituir. Usa Completar con trabajo realizado.',409,{task});
+    const posts=await readPublicationPosts(),cleaned=cleanCalendarTask(req.body,task),activity=calendarActivity(task);
+    if(activity&&(cleaned.status!=='done'||cleaned.dueDate!==task.dueDate||cleaned.time!==task.time||cleaned.project!==task.project))throw calendarWorkError('Este registro acredita una publicación real; puedes corregir su título o notas, pero no mover la fecha ni reabrirla.',409,{task});
+    if(task.status!=='done'&&cleaned.status==='done')return res.json(await completeCalendarTask(task.id,{...req.body,source:{kind:'manual'}},{legacy:true,edit:req.body}));
+    const allLinked=posts.filter(post=>calendarPostLinked(post,task));
+    if(allLinked.some(post=>['publishing','robot_publishing','robot_queued'].includes(post.status))&&(cleaned.status!==task.status||['dueDate','time','notes','title','project'].some(key=>cleaned[key]!==task[key])))throw calendarWorkError('La publicación vinculada se está enviando. Espera al resultado antes de editar la tarea.',409,{task});
+    const linked=allLinked.filter(post=>!calendarPostDelivered(post));
+    let next=cleaned;
+    if(task.status==='done'&&cleaned.status!=='done'){const reopened=reopenCalendarWork(task);next={...cleaned,completion:null,completionHistory:reopened.completionHistory};}
+    if(['dueDate','time','notes','title','project','durationMinutes'].some(key=>cleaned[key]!==task[key]))next.userEditedAt=new Date().toISOString();
+    const changedSchedule=cleaned.dueDate!==task.dueDate||cleaned.time!==task.time,changedText=cleaned.notes!==task.notes;
+    if((changedSchedule||changedText)&&linked.length){
+      const nextPosts=posts.map(post=>!linked.some(item=>item.id===post.id)?post:{...post,...(changedText?{caption:cleaned.notes||post.caption}:{}),...(changedSchedule?{scheduledAt:calendarInstant(cleaned.dueDate,cleaned.time||'12:00')}:{}),updatedAt:new Date().toISOString()});
       await writePublicationPosts(nextPosts);
     }
-    res.json({ task: tasks[index] });
-  } catch (error) {
-    res.status(400).json({ error: error.message });
-  }
+    tasks[index]=next;await writeCalendarTasks(tasks);res.json({task:next});
+  }catch(error){calendarTaskFailure(res,error,task);}
 });
 
 app.patch("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
@@ -6414,6 +6480,9 @@ app.patch("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
     const tasks = await readCalendarTasks();
     const task = tasks.find((item) => item.id === req.params.id);
     if (!task) return res.status(404).json({ error: "Tarea no encontrada" });
+    assertCalendarWorkVersion(task,req.body,{required:false});
+    if(Object.hasOwn(req.body,'publicationPostId')&&String(req.body.publicationPostId||'')!==String(task.publicationPostId||''))throw calendarWorkError('El vínculo de programación no se puede sustituir.',409,{task});
+    if(req.body.status&&req.body.status!==task.status)throw calendarWorkError('Completa o reabre una sola ocurrencia; no se cambia el estado de toda la serie.',409,{task});
     const groupId = task.recurrence?.groupId || task.id;
     const seriesTasks = tasks
       .filter((item) => item.id === task.id || item.recurrence?.groupId === groupId)
@@ -6424,6 +6493,7 @@ app.patch("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
     const updatedSeries = tasks.map((item) => {
       const inSeries = item.id === task.id || item.recurrence?.groupId === groupId;
       if (!inSeries) return item;
+      if(item.status==='done'||item.recordKind==='publication')return item;
       const shiftedDate = dayDelta ? dateKey(addCalendarDays(item.dueDate, dayDelta)) : item.dueDate;
       const recurrence = item.recurrence
         ? {
@@ -6445,7 +6515,7 @@ app.patch("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
         dueDate: shiftedDate,
         time: cleaned.time,
         durationMinutes:cleaned.durationMinutes,
-        status: cleaned.status,
+        status: item.status,
         project: cleaned.project,
         recurrence,
         updatedAt: now,
@@ -6458,7 +6528,7 @@ app.patch("/api/calendar/tasks/:id/series", requireAuth, async (req, res) => {
       tasks: updatedSeries.filter((item) => item.id === task.id || item.recurrence?.groupId === groupId),
     });
   } catch (error) {
-    res.status(400).json({ error: error.message });
+    calendarTaskFailure(res,error);
   }
 });
 
@@ -6662,7 +6732,7 @@ app.post("/api/calendar/signals/proponer", requireAuth, async (req,res)=>{
   try{
     const hoy=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Madrid'}).format(new Date());
     const [tasks,posts,targets,vis,signals]=await Promise.all([readCalendarTasks(),readPublicationPosts(),readPublicationTargets(),readDocument('visibilidad.json'),readCalendarSignals()]);
-    const r=await openaiChat({model:openaiTextModel,json:true,maxTokens:4000,messages:[{role:'system',content:'Propón hasta cinco acciones editoriales para los próximos siete días. No programes ni publiques: solo propuestas pendientes de revisión. Prioriza LinkedIn como descubrimiento y newsletter como continuidad, sin forzar un descargable ni un proyecto único. Respeta las tareas ya acordadas y las propuestas existentes. Usa únicamente hechos de las fichas y materiales recibidos; indica qué falta preparar. Cada acción debe incluir texto listo para revisar o brief concreto, motivo y fecha sugerida, sin inventar resultados o mejores horas. '+OPCIONES_EDITORIALES+' Devuelve JSON {acciones:[{titulo,fecha:"YYYY-MM-DD",destino:"id permitido",que,porque,texto}]}.'},{role:'user',content:JSON.stringify({hoy,enfoque:String(req.body?.enfoque||'').slice(0,1200),tareas:tasks.slice(0,60).map(t=>({id:t.id,title:String(t.title||'').slice(0,180),dueDate:t.dueDate,time:t.time,durationMinutes:t.durationMinutes,done:t.done,status:t.status,notes:String(t.notes||'').slice(0,600)})),publicado:posts.slice(0,25).map(p=>({id:p.id,caption:String(p.caption||'').slice(0,1200),status:p.status,publishedAt:p.publishedAt,targetId:p.targetId||p.target?.id,url:p.publicUrl})),destinos:[...targets.map(t=>({id:t.id,name:t.name})),{id:'newsletter',name:'Newsletter semanal'}],fichas:vis.fichas,planNewsletter:vis.planSemanal?{tema:vis.planSemanal.tema,promesa:vis.planSemanal.promesa,newsletter:{asunto:vis.planSemanal.newsletter?.asunto,tipo:vis.planSemanal.newsletter?.tipo}}:null,especiales:(vis.especiales||[]).slice(0,5).map(e=>({titulo:e.titulo,formato:e.formato,publico:e.publico})),propuestasExistentes:Object.values(signals).filter(x=>x.status==='pending').slice(0,15)})}]});
+    const r=await openaiChat({model:openaiTextModel,json:true,maxTokens:4000,messages:[{role:'system',content:'Propón hasta cinco acciones editoriales para los próximos siete días. No programes ni publiques: solo propuestas pendientes de revisión. Prioriza LinkedIn como descubrimiento y newsletter como continuidad, sin forzar un descargable ni un proyecto único. Respeta las tareas ya acordadas y las propuestas existentes. Una tarea done con completion ya está realizada aunque su fecha prevista sea futura: distingue dueDate del completedOn real. Una relación related o depends_on no acredita cumplimiento ni una publicación. No infieras vínculos por parecido de título, texto ni canal. Usa únicamente hechos de las fichas y materiales recibidos; indica qué falta preparar. Cada acción debe incluir texto listo para revisar o brief concreto, motivo y fecha sugerida, sin inventar resultados o mejores horas. '+OPCIONES_EDITORIALES+' Devuelve JSON {acciones:[{titulo,fecha:"YYYY-MM-DD",destino:"id permitido",que,porque,texto}]}.'},{role:'user',content:JSON.stringify({hoy,enfoque:String(req.body?.enfoque||'').slice(0,1200),tareas:tasks.slice(0,60).map(t=>({id:t.id,title:String(t.title||'').slice(0,180),dueDate:t.dueDate,time:t.time,durationMinutes:t.durationMinutes,done:t.done,status:t.status,notes:String(t.notes||'').slice(0,600),publicationPostId:t.publicationPostId,recordKind:t.recordKind,sourcePublicationId:t.sourcePublicationId,completion:t.completion,completionHistory:(t.completionHistory||[]).slice(-2),relations:(t.relations||[]).slice(0,10)})),muestra:{tasks:{available:tasks.length,used:Math.min(tasks.length,60)},publications:{available:posts.length,used:Math.min(posts.length,25)},completionHistoryPerTask:2,relationsPerTask:10},publicado:posts.slice(0,25).map(p=>({id:p.id,caption:String(p.caption||'').slice(0,1200),status:p.status,publishedAt:p.publishedAt,targetId:p.targetId||p.target?.id,url:p.publicUrl})),destinos:[...targets.map(t=>({id:t.id,name:t.name})),{id:'newsletter',name:'Newsletter semanal'}],fichas:vis.fichas,planNewsletter:vis.planSemanal?{tema:vis.planSemanal.tema,promesa:vis.planSemanal.promesa,newsletter:{asunto:vis.planSemanal.newsletter?.asunto,tipo:vis.planSemanal.newsletter?.tipo}}:null,especiales:(vis.especiales||[]).slice(0,5).map(e=>({titulo:e.titulo,formato:e.formato,publico:e.publico})),propuestasExistentes:Object.values(signals).filter(x=>x.status==='pending').slice(0,15)})}]});
     const value=JSON.parse(r.text.replace(/^```(?:json)?\s*|\s*```$/g,''));
     const until=new Date(hoy+'T12:00:00Z');until.setUTCDate(until.getUTCDate()+7);const max=until.toISOString().slice(0,10);
     const incoming=(Array.isArray(value.acciones)?value.acciones:[]).slice(0,5).filter(a=>a.titulo&&/^\d{4}-\d{2}-\d{2}$/.test(a.fecha)&&a.fecha>=hoy&&a.fecha<=max&&(a.destino==='newsletter'||targets.some(t=>t.id===a.destino))).map(a=>({id:'plan:'+crypto.createHash('sha256').update(a.fecha+':'+a.titulo).digest('hex').slice(0,20),date:a.fecha,title:String(a.titulo).slice(0,180),subtitle:String(a.porque||'').slice(0,260),fullText:String(a.texto||a.que||'').slice(0,3000),kind:'Propuesta editorial',actionTarget:a.destino,payload:{what:String(a.que||'').slice(0,2000),why:String(a.porque||'').slice(0,2000),targetId:a.destino},source:'flow-brain'}));
