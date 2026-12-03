@@ -1,4 +1,6 @@
 import { consultarRecorridos } from "./stats-journeys.mjs";
+import { mesAnterior, hoyMadrid, periodosComparables, comparacionFuente, limitesMadrid } from "./stats-periods.mjs";
+import { enriquecerContenido } from "./stats-content.mjs";
 // Estadísticas de Flow: junta en una sola respuesta lo que dicen GA4, Search Console,
 // Pinterest, YouTube, el blog, Bing, Umami y lo que Roberto sube a mano (LinkedIn por Excel,
 // Instagram por captura). Cada fuente va por separado: si una falla, las demás siguen.
@@ -31,17 +33,7 @@ const r0 = (v) => Math.round(num(v));
 const pad = (n) => String(n).padStart(2, "0");
 const isoDia = (date) => date.toISOString().slice(0, 10);
 
-function rangoMes(year, month) {
-  const inicio = new Date(Date.UTC(year, month - 1, 1));
-  const fin = new Date(Date.UTC(year, month, 0));
-  const hoy = new Date();
-  const hasta = fin > hoy ? new Date(Date.UTC(hoy.getUTCFullYear(), hoy.getUTCMonth(), hoy.getUTCDate())) : fin;
-  return { desde: isoDia(inicio), hasta: isoDia(hasta), finMes: isoDia(fin), inicio, fin: hasta };
-}
-
-function mesAnterior(year, month) {
-  return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
-}
+const fechaFinal = fechas => fechas.filter(fecha => /^\d{4}-\d{2}-\d{2}$/.test(fecha || "")).sort().at(-1) || null;
 
 async function leerJson(archivo, vacio) {
   try {
@@ -154,31 +146,31 @@ function canalDeOrigen(source, medium) {
   return "Otras webs";
 }
 
-async function ga4(year, month) {
+async function ga4(year, month, plan) {
   const { propertyId, refreshToken } = d.ga4OAuthConfig();
   if (!propertyId || !refreshToken) return { estado: "sin_conectar", detalle: "Falta autorizar GA4." };
   const token = await d.ga4AccessToken();
   const correr = (body) => d.ga4RunReport({ propertyId, accessToken: token, body });
-  const actual = rangoMes(year, month);
-  const ant = mesAnterior(year, month);
-  const anterior = rangoMes(ant.year, ant.month);
+  const { actual, anterior } = plan;
   const metricas = [{ name: "sessions" }, { name: "activeUsers" }, { name: "screenPageViews" }, { name: "engagedSessions" }];
   const rango = [{ startDate: actual.desde, endDate: actual.hasta }];
   const opcional = async body => { try { const r = await correr(body); return {estado:"ok",rows:r.rows||[],rowCount:r.rowCount??null}; } catch(e) { return {estado:"error",detalle:String(e.message).slice(0,250),rows:[]}; } };
-  const [totales, origenes, paginas, campanas, diario, anio, atencion, entradas, acciones] = await Promise.all([
-    correr({ dateRanges: [{ startDate: actual.desde, endDate: actual.hasta, name: "actual" }, { startDate: anterior.desde, endDate: anterior.finMes, name: "anterior" }], metrics: metricas }),
+  const [totales, origenes, paginas, campanas, diario, anio, atencion, entradas, acciones, diarioAnt] = await Promise.all([
+    correr({ dateRanges: [{ startDate: actual.desde, endDate: actual.hasta, name: "actual" }, { startDate: anterior.desde, endDate: anterior.hasta, name: "anterior" }], metrics: metricas }),
     correr({ dateRanges: rango, dimensions: [{ name: "sessionSource" }, { name: "sessionMedium" }], metrics: [{ name: "sessions" }, { name: "activeUsers" }], limit: 200 }),
     correr({ dateRanges: rango, dimensions: [{ name: "pagePathPlusQueryString" }, { name: "pageTitle" }], metrics: [{ name: "screenPageViews" }, { name: "activeUsers" }], orderBys: [{ metric: { metricName: "screenPageViews" }, desc: true }], limit: 100 }),
     correr({ dateRanges: rango, dimensions: [{ name: "sessionCampaignName" }, { name: "sessionManualAdContent" }, { name: "sessionSource" }], metrics: [{ name: "sessions" }], limit: 200 }).catch(() => ({ rows: [] })),
     correr({ dateRanges: rango, dimensions: [{ name: "date" }], metrics: [{ name: "sessions" }], orderBys: [{ dimension: { dimensionName: "date" } }], limit: 40 }),
-    correr({ dateRanges: [{ startDate: `${year}-01-01`, endDate: rangoMes(year, 12).hasta }], dimensions: [{ name: "month" }], metrics: [{ name: "sessions" }, { name: "activeUsers" }], limit: 12 }).catch(() => ({ rows: [] })),
+    correr({ dateRanges: [{ startDate: `${year}-01-01`, endDate: `${year}-12-31` < hoyMadrid() ? `${year}-12-31` : hoyMadrid() }], dimensions: [{ name: "month" }], metrics: [{ name: "sessions" }, { name: "activeUsers" }], limit: 12 }).catch(() => ({ rows: [] })),
     opcional({dateRanges:rango,dimensions:[{name:"pagePathPlusQueryString"},{name:"pageTitle"}],metrics:[{name:"userEngagementDuration"},{name:"activeUsers"},{name:"screenPageViews"}],limit:250}),
     opcional({dateRanges:rango,dimensions:[{name:"landingPagePlusQueryString"},{name:"sessionSource"},{name:"sessionMedium"}],metrics:[{name:"sessions"},{name:"engagedSessions"}],orderBys:[{metric:{metricName:"sessions"},desc:true}],limit:250}),
     opcional({dateRanges:rango,dimensions:[{name:"pagePathPlusQueryString"},{name:"eventName"},{name:"linkUrl"}],metrics:[{name:"eventCount"}],dimensionFilter:{filter:{fieldName:"eventName",inListFilter:{values:["click","file_download","form_submit"]}}},orderBys:[{metric:{metricName:"eventCount"},desc:true}],limit:250}),
+    correr({ dateRanges: [{ startDate: anterior.desde, endDate: anterior.hasta }], dimensions: [{ name: "date" }], metrics: [{ name: "sessions" }], limit: 40 }).catch(() => ({ rows: [] })),
   ]);
   const fila = (nombre) => {
     const row = (totales.rows || []).find((r) => (r.dimensionValues || []).some((v) => v.value === nombre)) || null;
-    const v = row?.metricValues || [];
+    if (!row) return null;
+    const v = row.metricValues || [];
     return { visitas: r0(v[0]?.value), personas: r0(v[1]?.value), vistas: r0(v[2]?.value), conInteres: r0(v[3]?.value) };
   };
   const porCanal = new Map();
@@ -196,9 +188,13 @@ async function ga4(year, month) {
     if (String(campana).toLowerCase() !== "flow" || !contenido || contenido.startsWith("(")) continue;
     marcas[contenido] = (marcas[contenido] || 0) + r0(row.metricValues?.[0]?.value);
   }
+  const fechaGA = r => fechaFinal((r.rows || []).map(row => { const f = row.dimensionValues?.[0]?.value || ""; return /^\d{8}$/.test(f) ? `${f.slice(0,4)}-${f.slice(4,6)}-${f.slice(6,8)}` : ""; }));
+  const zona = totales.metadata?.timeZone || null;
+  const comparacion = comparacionFuente(plan, { baseDisponible: Boolean(fila("actual") && fila("anterior")), fechaFinalDatos: fechaGA(diario), fechaFinalAnterior: fechaGA(diarioAnt), zonaHorariaDatos: zona, motivo: !zona ? "GA4 no informa de la zona horaria del informe." : zona !== "Europe/Madrid" ? "GA4 usa una zona horaria distinta de Madrid." : "" });
   return {
     ...fila("actual"),
-    anterior: fila("anterior"),
+    anterior: comparacion.comparable ? fila("anterior") : null,
+    comparacion,
     canales: [...porCanal.values()].filter((c) => c.visitas > 0).sort((a, b) => b.visitas - a.visitas),
     paginas: (paginas.rows || []).map((row) => ({
       ruta: row.dimensionValues?.[0]?.value || "/",
@@ -228,7 +224,7 @@ async function ga4(year, month) {
 
 // ───────────────────────── Search Console ─────────────────────────
 
-async function searchConsole(year, month) {
+async function searchConsole(year, month, plan) {
   const { siteUrl, refreshToken } = d.searchConsoleOAuthConfig();
   if (!siteUrl || !refreshToken) return { estado: "sin_conectar", detalle: "Falta autorizar Search Console." };
   const token = await d.searchConsoleAccessToken();
@@ -236,24 +232,26 @@ async function searchConsole(year, month) {
   const consulta = (body) => pedir(url, {
     method: "POST",
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-    body: JSON.stringify(body),
+    body: JSON.stringify({ ...body, dataState: "final" }),
   }, "Search Console");
-  const actual = rangoMes(year, month);
-  const ant = mesAnterior(year, month);
-  const anterior = rangoMes(ant.year, ant.month);
-  const [tot, totAnt, consultas, paginas] = await Promise.all([
-    consulta({ startDate: actual.desde, endDate: actual.finMes }),
-    consulta({ startDate: anterior.desde, endDate: anterior.finMes }),
-    consulta({ startDate: actual.desde, endDate: actual.finMes, dimensions: ["query"], rowLimit: 15 }),
-    consulta({ startDate: actual.desde, endDate: actual.finMes, dimensions: ["page"], rowLimit: 50 }),
+  const { actual, anterior } = plan;
+  const [tot, totAnt, consultas, paginas, dias, diasAnt] = await Promise.all([
+    consulta({ startDate: actual.desde, endDate: actual.hasta }),
+    consulta({ startDate: anterior.desde, endDate: anterior.hasta }).catch(() => null),
+    consulta({ startDate: actual.desde, endDate: actual.hasta, dimensions: ["query"], rowLimit: 15 }),
+    consulta({ startDate: actual.desde, endDate: actual.hasta, dimensions: ["page"], rowLimit: 50 }),
+    consulta({ startDate: actual.desde, endDate: actual.hasta, dimensions: ["date"], rowLimit: 31 }).catch(() => ({ rows: [] })),
+    consulta({ startDate: anterior.desde, endDate: anterior.hasta, dimensions: ["date"], rowLimit: 31 }).catch(() => ({ rows: [] })),
   ]);
   const resumen = (r) => {
     const row = r.rows?.[0] || {};
     return { clics: r0(row.clicks), impresiones: r0(row.impressions), ctr: num(row.ctr), posicion: num(row.position) };
   };
+  const comparacion = comparacionFuente(plan, { baseDisponible: Boolean(tot.rows?.length && totAnt?.rows?.length), fechaFinalDatos: fechaFinal((dias.rows || []).map(r => r.keys?.[0])), fechaFinalAnterior: fechaFinal((diasAnt.rows || []).map(r => r.keys?.[0])), zonaHorariaDatos: "America/Los_Angeles" });
   return {
     ...resumen(tot),
-    anterior: resumen(totAnt),
+    anterior: comparacion.comparable ? resumen(totAnt) : null,
+    comparacion,
     consultas: (consultas.rows || []).map((row) => ({
       texto: row.keys?.[0] || "", clics: r0(row.clicks), impresiones: r0(row.impressions), posicion: Math.round(num(row.position) * 10) / 10,
     })),
@@ -268,7 +266,7 @@ function fechaBing(valor) {
   return m ? isoDia(new Date(Number(m[0]))) : "";
 }
 
-async function bing(year, month) {
+async function bing(year, month, plan) {
   const clave = String(process.env.BING_WEBMASTER_API_KEY || "").trim();
   const sitio = String(process.env.BING_SITE_URL || process.env.SEARCH_CONSOLE_SITE_URL || "https://aeternal-flow.es/").trim();
   if (!clave) return { estado: "sin_conectar", detalle: "Falta la clave de Bing Webmaster." };
@@ -278,14 +276,15 @@ async function bing(year, month) {
     pedir(`${base}/GetRankAndTrafficStats?${q}`, {}, "Bing"),
     pedir(`${base}/GetQueryStats?${q}`, {}, "Bing").catch(() => ({ d: [] })),
   ]);
-  const prefijo = `${year}-${pad(month)}`;
-  const ant = mesAnterior(year, month);
-  const prefijoAnt = `${ant.year}-${pad(ant.month)}`;
-  const suma = (pre) => (trafico.d || []).filter((x) => fechaBing(x.Date).startsWith(pre))
+  const { actual, anterior } = plan;
+  const filas = rango => (trafico.d || []).filter(x => { const f = fechaBing(x.Date); return f >= rango.desde && f <= rango.hasta; });
+  const suma = rango => filas(rango)
     .reduce((acc, x) => ({ clics: acc.clics + r0(x.Clicks), impresiones: acc.impresiones + r0(x.Impressions) }), { clics: 0, impresiones: 0 });
+  const comparacion = comparacionFuente(plan, { baseDisponible: filas(actual).length > 0 && filas(anterior).length > 0, fechaFinalDatos: fechaFinal(filas(actual).map(x => fechaBing(x.Date))), fechaFinalAnterior: fechaFinal(filas(anterior).map(x => fechaBing(x.Date))) });
   return {
-    ...suma(prefijo),
-    anterior: suma(prefijoAnt),
+    ...suma(actual),
+    anterior: comparacion.comparable ? suma(anterior) : null,
+    comparacion,
     consultas: (consultas.d || [])
       .map((x) => ({ texto: x.Query, clics: r0(x.Clicks), impresiones: r0(x.Impressions), posicion: Math.round(num(x.AvgImpressionPosition) * 10) / 10 }))
       .sort((a, b) => b.clics - a.clics || b.impresiones - a.impresiones)
@@ -320,28 +319,26 @@ async function umamiToken() {
 
 const valorUmami = (v) => (v && typeof v === "object" ? num(v.value) : num(v));
 
-async function umami(year, month) {
+async function umami(year, month, plan) {
   const c = umamiConfig();
   if (!c.url || !c.usuario || !c.clave || !c.web) return { estado: "sin_conectar", detalle: "Umami aún no está montado." };
   const token = await umamiToken();
   const get = (ruta, params) => pedir(`${c.url}/api/websites/${c.web}${ruta}?${new URLSearchParams(params)}`, {
     headers: { Authorization: `Bearer ${token}` },
   }, "Umami");
-  const actual = rangoMes(year, month);
-  const ant = mesAnterior(year, month);
-  const anterior = rangoMes(ant.year, ant.month);
-  const desde = Date.parse(`${actual.desde}T00:00:00Z`);
-  const hasta = Date.parse(`${actual.hasta}T23:59:59Z`);
+  const { actual, anterior } = plan;
+  const { desde, hasta } = limitesMadrid(actual);
+  const limitesAnt = limitesMadrid(anterior);
   const zona = { timezone: "Europe/Madrid" };
   const [recorridos, stats, statsAnt, referentes, paginas, titulos, serie, anio] = await Promise.all([
     consultarRecorridos(get,desde,hasta),
     get("/stats", { startAt: desde, endAt: hasta }),
-    get("/stats", { startAt: Date.parse(`${anterior.desde}T00:00:00Z`), endAt: Date.parse(`${anterior.finMes}T23:59:59Z`) }),
+    get("/stats", { startAt: limitesAnt.desde, endAt: limitesAnt.hasta }).catch(() => null),
     get("/metrics", { startAt: desde, endAt: hasta, type: "referrer", limit: 50 }).catch(() => []),
     get("/metrics", { startAt: desde, endAt: hasta, type: "path", limit: 50 }).catch(() => get("/metrics", { startAt: desde, endAt: hasta, type: "url", limit: 50 }).catch(() => [])),
     get("/metrics", { startAt: desde, endAt: hasta, type: "title", limit: 100 }).catch(() => []),
     get("/pageviews", { startAt: desde, endAt: hasta, unit: "day", ...zona }).catch(() => ({})),
-    get("/pageviews", { startAt: Date.parse(`${year}-01-01T00:00:00Z`), endAt: Math.min(Date.now(), Date.parse(`${year}-12-31T23:59:59Z`)), unit: "month", ...zona }).catch(() => ({})),
+    get("/pageviews", { startAt: limitesMadrid({ desde: `${year}-01-01`, hasta: `${year}-12-31` }).desde, endAt: Math.min(Date.now(), limitesMadrid({ desde: `${year}-01-01`, hasta: `${year}-12-31` }).hasta), unit: "month", ...zona }).catch(() => ({})),
   ]);
   const resumen = (s) => ({
     visitas: r0(valorUmami(s.visits) || valorUmami(s.sessions)),
@@ -356,9 +353,12 @@ async function umami(year, month) {
   }
   const sesionesSerie = lista(serie.sessions).length ? lista(serie.sessions) : lista(serie.pageviews);
   const sesionesAnio = lista(anio.sessions).length ? lista(anio.sessions) : lista(anio.pageviews);
+  const tieneResumen = s => s && [s.visits, s.sessions, s.visitors, s.pageviews].some(v => v !== null && v !== undefined && Number.isFinite(Number(typeof v === "object" ? v.value : v)));
+  const comparacion = comparacionFuente(plan, { baseDisponible: Boolean(tieneResumen(stats) && tieneResumen(statsAnt)), fechaFinalDatos: plan.comparacion.mesEnCurso ? null : actual.hasta, fechaFinalAnterior: tieneResumen(statsAnt) ? anterior.hasta : null, zonaHorariaDatos: "Europe/Madrid" });
   return {
     ...resumen(stats),
-    anterior: resumen(statsAnt),
+    anterior: comparacion.comparable ? resumen(statsAnt) : null,
+    comparacion,
     canales: [...porCanal.entries()].map(([canal, visitas]) => ({ canal, visitas })).sort((a, b) => b.visitas - a.visitas),
     paginas: lista(paginas).map((p) => ({ ruta: p.x, vistas: r0(p.y) })),
     titulos: lista(titulos).map((p) => ({ titulo: p.x, vistas: r0(p.y) })),
@@ -370,12 +370,12 @@ async function umami(year, month) {
 
 // ───────────────────────── Pinterest ─────────────────────────
 
-async function pinterest(year, month) {
+async function pinterest(year, month, plan) {
   const token = tokenPinterest();
   if (!token) return { estado: "sin_conectar", detalle: "Falta el token de Pinterest." };
   await renovarPinterestSiToca().catch(() => {});
   const h = { headers: { Authorization: `Bearer ${tokenPinterest()}` } };
-  const actual = rangoMes(year, month);
+  const { actual } = plan;
   const limite = isoDia(new Date(Date.now() - 89 * 864e5));
   const desde = actual.desde < limite ? limite : actual.desde;
   const fueraDeRango = actual.hasta < limite;
@@ -433,6 +433,7 @@ async function pinterest(year, month) {
     totalPines: pines.length,
     parcial: desde !== actual.desde,
     fueraDeRango,
+    comparacion: comparacionFuente(plan, { motivo: "Pinterest no aporta una base del periodo anterior en este informe." }),
     contenido,
   };
 }
@@ -449,7 +450,7 @@ async function youtubeToken() {
   return r;
 }
 
-async function youtube(year, month) {
+async function youtube(year, month, plan) {
   if (!refreshTokenYoutube()) return { estado: "sin_conectar", detalle: "Falta autorizar YouTube." };
   const t = await youtubeToken();
   const alcance = String(t.scope || "");
@@ -468,28 +469,30 @@ async function youtube(year, month) {
   const videos = ids.length
     ? await pedir(`https://www.googleapis.com/youtube/v3/videos?part=statistics,snippet&id=${ids.join(",")}`, h, "YouTube")
     : { items: [] };
-  const actual = rangoMes(year, month);
-  const ant = mesAnterior(year, month);
-  const anterior = rangoMes(ant.year, ant.month);
+  const { actual, anterior } = plan;
   let analitica = null;
   let analiticaAnt = null;
+  let comparacion = comparacionFuente(plan, { motivo: "No hay analítica de ambos periodos disponible." });
   let porVideo = new Map();
   if (/yt-analytics/.test(alcance)) {
     const informe = (desde, hasta, extra = {}) => pedir(`https://youtubeanalytics.googleapis.com/v2/reports?${new URLSearchParams({
       ids: "channel==MINE", startDate: desde, endDate: hasta,
       metrics: "views,estimatedMinutesWatched,likes,subscribersGained", ...extra,
     })}`, h, "YouTube Analytics");
-    const [a, b, v] = await Promise.all([
+    const [a, b, v, diario, diarioAnt] = await Promise.all([
       informe(actual.desde, actual.hasta),
-      informe(anterior.desde, anterior.finMes),
+      informe(anterior.desde, anterior.hasta).catch(() => null),
       informe(actual.desde, actual.hasta, { dimensions: "video", sort: "-views", maxResults: "50" }).catch(() => ({ rows: [] })),
+      informe(actual.desde, actual.hasta, { dimensions: "day", sort: "day", maxResults: "31" }).catch(() => ({ rows: [] })),
+      informe(anterior.desde, anterior.hasta, { dimensions: "day", sort: "day", maxResults: "31" }).catch(() => ({ rows: [] })),
     ]);
     const fila = (r) => {
       const x = r.rows?.[0] || [];
       return { visualizaciones: r0(x[0]), minutos: r0(x[1]), likes: r0(x[2]), suscriptores: r0(x[3]) };
     };
     analitica = fila(a);
-    analiticaAnt = fila(b);
+    comparacion = comparacionFuente(plan, { baseDisponible: Boolean(a.rows?.length && b?.rows?.length), fechaFinalDatos: fechaFinal((diario.rows || []).map(r => r[0])), fechaFinalAnterior: fechaFinal((diarioAnt.rows || []).map(r => r[0])), zonaHorariaDatos: "America/Los_Angeles" });
+    analiticaAnt = comparacion.comparable ? fila(b) : null;
     porVideo = new Map((v.rows || []).map((x) => [x[0], { visualizacionesMes: r0(x[1]), minutosMes: r0(x[2]) }]));
   }
   const contenido = (videos.items || [])
@@ -514,6 +517,7 @@ async function youtube(year, month) {
     visualizacionesTotales: r0(c.statistics?.viewCount),
     ...(analitica || {}),
     anterior: analiticaAnt,
+    comparacion,
     sinAnalitica: !analitica,
     contenido,
   };
@@ -579,7 +583,7 @@ function manualDelMes(entradas, year, month) {
   const pre = `${year}-${pad(month)}`;
   const delMes = entradas.filter((e) => e.fecha.startsWith(pre));
   const contenido = delMes.filter((e) => e.tipo !== "mes").map((e) => ({
-    canal: e.canal, id: e.id, fecha: e.fecha, titulo: e.titulo || `${e.canal} ${e.fecha}`, url: e.url, metricas: e.metricas, manual: true, origen: e.origen,
+    canal: e.canal, id: e.id, fecha: e.fecha, titulo: e.titulo || `${e.canal} ${e.fecha}`, url: e.url, metricas: e.metricas, manual: true, origen: e.origen, actualizado: e.actualizado,
   }));
   const resumenDe = (canal) => {
     const meses = delMes.filter((e) => e.canal === canal && e.tipo === "mes");
@@ -857,9 +861,9 @@ async function guardarMes(year, month, fuentes) {
 
 function frase({ web, contenido, mesNombre }) {
   const partes = [];
-  if (web) {
-    const dif = web.anterior?.visitas ? Math.round(((web.visitas - web.anterior.visitas) / web.anterior.visitas) * 100) : null;
-    partes.push(`En ${mesNombre} llegaron ${web.visitas} ${web.visitas === 1 ? "visita" : "visitas"} a la web${dif !== null ? ` (${dif >= 0 ? "+" : ""}${dif} % que el mes anterior)` : ""}.`);
+  if (web && Number.isFinite(web.visitas)) {
+    const dif = web.comparacion?.comparable && web.anterior?.visitas ? Math.round(((web.visitas - web.anterior.visitas) / web.anterior.visitas) * 100) : null;
+    partes.push(`En ${mesNombre} llegaron ${web.visitas} ${web.visitas === 1 ? "visita" : "visitas"} a la web${dif !== null ? ` (${dif >= 0 ? "+" : ""}${dif} % frente a los mismos días del mes anterior)` : ""}.`);
     const canal = (web.canales || []).find((c) => c.canal !== "Directo");
     if (canal) partes.push(`Fuera de las visitas directas, lo que más trajo fue ${canal.canal} (${canal.visitas}).`);
   }
@@ -879,21 +883,26 @@ const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "
 async function resumen(year, month) {
   const clave = `${year}-${pad(month)}`;
   const enCache = cache.get(clave);
-  if (enCache && enCache.hasta > Date.now()) return enCache.valor;
+  const plan = periodosComparables(year, month);
+  if (enCache && enCache.hasta > Date.now() && enCache.dia === hoyMadrid()) return enCache.valor;
+  const consultar = (nombre, fn) => plan.actual.hasta ? fuente(nombre, fn) : Promise.resolve({ estado: "sin_datos", detalle: plan.comparacion.motivo });
 
   const [g, sc, pin, yt, bi, um, manual] = await Promise.all([
-    fuente("ga4", () => ga4(year, month)),
-    fuente("searchConsole", () => searchConsole(year, month)),
-    fuente("pinterest", () => pinterest(year, month)),
-    fuente("youtube", () => youtube(year, month)),
-    fuente("bing", () => bing(year, month)),
-    fuente("umami", () => umami(year, month)),
+    consultar("ga4", () => ga4(year, month, plan)),
+    consultar("searchConsole", () => searchConsole(year, month, plan)),
+    consultar("pinterest", () => pinterest(year, month, plan)),
+    consultar("youtube", () => youtube(year, month, plan)),
+    consultar("bing", () => bing(year, month, plan)),
+    consultar("umami", () => umami(year, month, plan)),
     leerManual(),
   ]);
   const paginasBlog = um.estado === "ok" && um.visitas > 0
     ? [...(um.paginas || []), ...(um.titulos || [])]
     : g.paginas || [];
-  const bl = await fuente("blog", () => blog(year, month, paginasBlog));
+  const bl = await consultar("blog", () => blog(year, month, paginasBlog));
+  for (const f of [g, sc, pin, yt, bi, um, bl]) {
+    if (!f.comparacion) f.comparacion = comparacionFuente(plan, { motivo: f.detalle || "Esta fuente no aporta una base equivalente del periodo anterior." });
+  }
   const man = manualDelMes(manual, year, month);
   const meses = await guardarMes(year, month, { ga4: g, searchConsole: sc, pinterest: pin, youtube: yt, bing: bi, umami: um }).catch(() => ({}));
   const guardado = meses[clave] || {};
@@ -906,6 +915,7 @@ async function resumen(year, month) {
     personas: webFuente.personas,
     vistas: webFuente.vistas,
     anterior: webFuente.anterior,
+    comparacion: webFuente.comparacion,
     canales: webFuente.canales,
     paginas: (webFuente.paginas || []).slice(0, 50).map((p) => ({ ...p, titulo: p.titulo || (g.paginas || []).find((x) => x.ruta === p.ruta)?.titulo || "" })),
     comportamiento: g.estado === "ok" ? g.comportamiento : null,
@@ -919,19 +929,12 @@ async function resumen(year, month) {
   // Visitas que trajo cada publicación de Flow (marca utm_content).
   const marcas = g.marcas || {};
   const posts = await d.readPublicationPosts().catch(() => []);
-  const flowContenido = posts
-    .filter((p) => p.marcaFlow && String(p.publishedAt || "").startsWith(clave))
-    .map((p) => ({ marca: p.marcaFlow, visitasWeb: marcas[p.marcaFlow] || 0, canal: p.target?.name || p.targetId, fecha: String(p.publishedAt).slice(0, 10) }));
-
-  const contenido = [
+  const contenido = enriquecerContenido([
     ...(pin.contenido || []),
     ...(yt.contenido || []),
     ...(bl.contenido || []),
     ...man.contenido,
-  ].map((c) => {
-    const f = flowContenido.find((x) => x.canal && c.canal && x.canal.toLowerCase().includes(c.canal.toLowerCase()) && x.fecha === c.fecha);
-    return f ? { ...c, visitasWeb: f.visitasWeb } : c;
-  }).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
+  ], posts, marcas).sort((a, b) => String(b.fecha).localeCompare(String(a.fecha)));
 
   // Año: visitas por mes (Umami o GA4) completadas con lo guardado.
   const anioFuente = (webFuente?.anio || []);
@@ -950,29 +953,32 @@ async function resumen(year, month) {
 
   const pinterestResumen = pin.estado === "ok" && !pin.fueraDeRango ? pin : guardado.pinterest ? { ...guardado.pinterest, deMemoria: true } : null;
   const valor = {
-    periodo: { year, month, ...rangoMes(year, month) },
+    periodo: { year, month, ...plan.actual },
+    comparacion: { ...plan.comparacion, soloRangos: true },
     frase: frase({ web, contenido, mesNombre: MESES[month - 1] }),
     web,
-    google: sc.estado === "ok" ? { clics: sc.clics, impresiones: sc.impresiones, ctr: sc.ctr, posicion: sc.posicion, anterior: sc.anterior, consultas: sc.consultas } : null,
-    bing: bi.estado === "ok" ? { clics: bi.clics, impresiones: bi.impresiones, anterior: bi.anterior, consultas: bi.consultas } : null,
+    google: sc.estado === "ok" ? { clics: sc.clics, impresiones: sc.impresiones, ctr: sc.ctr, posicion: sc.posicion, anterior: sc.anterior, consultas: sc.consultas, comparacion: sc.comparacion } : null,
+    bing: bi.estado === "ok" ? { clics: bi.clics, impresiones: bi.impresiones, anterior: bi.anterior, consultas: bi.consultas, comparacion: bi.comparacion } : null,
     redes: {
       pinterest: pinterestResumen && {
         impresiones: pinterestResumen.impresiones, guardados: pinterestResumen.guardados, clics: pinterestResumen.clics,
         clicsWeb: pinterestResumen.clicsWeb, parcial: pinterestResumen.parcial, deMemoria: pinterestResumen.deMemoria,
+        comparacion: comparacionFuente(plan, { motivo: "Pinterest no aporta una base equivalente del periodo anterior en este informe." }),
       },
       youtube: yt.estado === "ok" ? {
         visualizaciones: yt.visualizaciones, minutos: yt.minutos, likes: yt.likes, suscriptores: yt.suscriptores,
         suscriptoresTotales: yt.suscriptoresTotales, sinAnalitica: yt.sinAnalitica, anterior: yt.anterior,
+        comparacion: yt.comparacion,
       } : null,
-      instagram: man.instagram.hayDatos ? man.instagram : null,
-      linkedin: man.linkedin.hayDatos ? man.linkedin : null,
+      instagram: man.instagram.hayDatos ? { ...man.instagram, comparacion: comparacionFuente(plan, { motivo: "Las cargas manuales no confirman cobertura de días equivalentes." }) } : null,
+      linkedin: man.linkedin.hayDatos ? { ...man.linkedin, comparacion: comparacionFuente(plan, { motivo: "Las cargas manuales no confirman cobertura de días equivalentes." }) } : null,
     },
     publicaciones: contenido.filter((c) => String(c.fecha).startsWith(clave)).length,
     contenido,
     anio,
     fuentes: Object.fromEntries(Object.entries({
       ga4: g, searchConsole: sc, pinterest: pin, youtube: yt, blog: bl, bing: bi, umami: um,
-    }).map(([k, f]) => [k, { estado: f.estado, detalle: f.detalle || "" }])),
+    }).map(([k, f]) => [k, { estado: f.estado, detalle: f.detalle || "", comparacion: f.comparacion }])),
     manual: {
       instagram: manual.filter((e) => e.canal === "Instagram").length,
       linkedin: manual.filter((e) => e.canal === "LinkedIn").length,
@@ -981,7 +987,7 @@ async function resumen(year, month) {
     pinterestRenovable: Boolean(tokens.pinterest?.refresh_token),
     generado: new Date().toISOString(),
   };
-  cache.set(clave, { hasta: Date.now() + CACHE_MS, valor });
+  cache.set(clave, { hasta: Date.now() + CACHE_MS, dia: hoyMadrid(), valor });
   return valor;
 }
 
@@ -1047,10 +1053,10 @@ export function montarEstadisticas(app, dependencias) {
   }
   const { requireAuth } = d;
   const fechaValida = (req) => {
-    const hoy = new Date();
-    const year = Number(req.query.year || hoy.getFullYear());
-    const month = Number(req.query.month || hoy.getMonth() + 1);
-    if (!(year >= 2020 && year <= 2100 && month >= 1 && month <= 12)) throw new Error("Mes inválido");
+    const hoy = hoyMadrid();
+    const year = Number(req.query.year || hoy.slice(0, 4));
+    const month = Number(req.query.month || hoy.slice(5, 7));
+    if (!(Number.isInteger(year) && Number.isInteger(month) && year >= 2020 && year <= 2100 && month >= 1 && month <= 12)) throw new Error("Mes inválido");
     return { year, month };
   };
 
@@ -1239,9 +1245,9 @@ export function montarEstadisticas(app, dependencias) {
 
   // Foto diaria: recalcula el mes actual y el anterior para que quede guardado.
   const foto = async () => {
-    const hoy = new Date();
-    const y = hoy.getFullYear();
-    const m = hoy.getMonth() + 1;
+    const hoy = hoyMadrid();
+    const y = Number(hoy.slice(0, 4));
+    const m = Number(hoy.slice(5, 7));
     const a = mesAnterior(y, m);
     cache.clear();
     await resumen(y, m).catch(() => {});
