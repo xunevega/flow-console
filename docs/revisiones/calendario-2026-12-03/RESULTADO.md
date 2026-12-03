@@ -12,6 +12,8 @@ Se conserva la base de día, semana y mes. La ficha de cada tarea incorpora un d
 
 Los registros de publicaciones realizadas muestran fecha y hora reales de Madrid y no reservan una hora de trabajo ficticia. Su fecha y estado son datos del hecho publicado, sin arrastre ni cambio de duración. Se conservan los títulos, notas y relaciones editados por el usuario. Los registros antiguos se reconocen por el ID exacto de publicación y una entrega confirmada; la primera carga no depende de que termine la reparación en segundo plano.
 
+La ficha de una actividad muestra su recibo y la fecha real; no dibuja un «Plan» consigo misma. Solo las tareas previstas tienen fecha de planificación, también en el contexto de Cerebro.
+
 ## Legibilidad y edición
 
 Los bloques aprovechan las columnas libres durante su intervalo. Cuando los solapamientos reales no caben, aparece un resumen que abre una lista con título, extracto, hora y estado de cada elemento. Se mantienen todas las identidades; un título o canal parecido no permite ocultar una publicación distinta.

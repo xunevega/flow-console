@@ -45,3 +45,9 @@ La finalización se ejecutó por selección explícita de una fuente de publicac
 No se pulsó Publicar ni Proponer semana, no se enviaron correos ni se ejecutaron modelos. El registro del harness no contiene POST a rutas de publicación ni accesos externos; las mutaciones fueron exclusivamente locales de tareas/relaciones y la configuración inicial de grupos. Los intentos iniciales del scheduler se dirigieron al mock local y no a n8n real.
 
 La pestaña temporal se cerró y el viewport se restableció. El supervisor 60705 finalizó limpiamente y 14418 no tiene listener. El informe de 14409 sigue disponible con PID 74954. Se conservan los datos temporales, las fixtures y todas las capturas.
+
+## Último ajuste de actividad: sin plan consigo misma
+
+Comprobación mínima adicional con `app-Buzvcmnc.js` y el mismo CSS `template-BIObli8a.css`, sobre los mismos datos conservados. La actividad muestra «Publicación realizada · mar, 1 dic 2026», el enlace correcto de la entrega 5 y «Este trabajo completa otra tarea». Ya no dibuja la actividad como un plan completado por sí misma. Los vínculos inversos con otras tareas siguen disponibles; el plan que aparece en ese bloque corresponde a otra tarea existente de la fixture, no a una reserva inventada para la actividad. [Captura final de actividad](despues-12-actividad-sin-plan-ficticio.jpg).
+
+No se repitieron ni alteraron los demás recorridos. No se guardaron cambios en esta comprobación adicional. La pestaña temporal se cerró; el supervisor adicional 6630 finalizó limpiamente y se conserva el servidor de informes.
