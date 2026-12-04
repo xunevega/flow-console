@@ -11,6 +11,12 @@ const fail = (message,status=403,code='AUDIT_SCOPE_DENIED') => Object.assign(new
 const load = async file => JSON.parse(await fs.readFile(file,'utf8'));
 const write = async (file,value) => {await fs.mkdir(path.dirname(file),{recursive:true});const tmp=file+'.'+crypto.randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(value,null,2),{mode:0o600});await fs.rename(tmp,file);};
 const pick = (v,keys) => Object.fromEntries(keys.filter(k=>v?.[k]!==undefined).map(k=>[k,v[k]]));
+const textHash = value => typeof value==='string'?crypto.createHash('sha256').update(value).digest('hex'):null;
+const publicUrl = value => {try{const u=new URL(String(value));if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return null;for(const key of [...u.searchParams.keys()])if(/token|key|auth|secret|password/i.test(key))u.searchParams.delete(key);return u.href;}catch{return null;}};
+const workflowObservation = value => {
+  const nodes=Array.isArray(value.nodes)?value.nodes:[];
+  return {...pick(value,['id','name','active','isArchived','createdAt','updatedAt']),nodes:nodes.slice(0,500).map(node=>({...pick(node,['id','name','type','disabled']),...(node.type==='n8n-nodes-base.httpRequest'?{http:{method:String(node.parameters?.method||'GET').toUpperCase(),sendBody:node.parameters?.sendBody===true,contentType:node.parameters?.contentType||null,specifyBody:node.parameters?.specifyBody||null,jsonBodyHash:textHash(String(node.parameters?.jsonBody||''))}}:{})})),connections:Object.entries(value.connections||{}).flatMap(([from,outputs])=>Object.entries(outputs||{}).flatMap(([type,groups])=>(Array.isArray(groups)?groups:[]).flatMap(group=>(Array.isArray(group)?group:[]).map(edge=>({from,to:edge.node,type}))))),definitionComplete:Array.isArray(value.nodes)&&Boolean(value.connections)&&nodes.length<=500};
+};
 
 // Un agente puede imponer esta retención; ningún token de agente puede levantarla.
 export async function assertOutboundNotQuarantined(directory) {
@@ -24,7 +30,7 @@ export async function assertOutboundNotQuarantined(directory) {
   }
 }
 
-export function mountSupervision(app,{dataDirectory,registerIncident,clock=Date.now,role=isBrain()?'brain':'flow'}) {
+export function mountSupervision(app,{dataDirectory,registerIncident,clock=Date.now,role=isBrain()?'brain':'flow',readN8n,readDocumentVersion=readVersionedDocument,readGenerationEvidence}) {
   const contractFile=new URL('./contracts/flow-outbound.v1.json',import.meta.url);
   const policyFile=path.join(dataDirectory,'outbound-policy.json');
   let serial=Promise.resolve();
@@ -38,9 +44,33 @@ export function mountSupervision(app,{dataDirectory,registerIncident,clock=Date.
     await write(policyFile,value);return value;
   });
   if(role==='flow')void policy().catch(error=>console.error('No se pudo registrar el inicio del contrato de salida:',error.message));
-  // No temporizadores, modelos, proveedores ni operaciones de publicación en este módulo.
+  // Reads only: providers are optional injected GET readers. No timers, models
+  // or publication operations may be invoked to produce audit evidence.
+  let n8nCollected=null;
+  async function n8nSection(name) {
+    const execution=name==='n8n-executions',collection=execution?'executions':'workflows';
+    if(typeof readN8n==='function')try {
+      const cached=n8nCollected?.[name];if(cached&&clock()-cached.at<30000)return cached.value;
+      const items=[],seen=new Set();let cursor=null,pages=0;
+      do {
+        const query=new URLSearchParams({limit:'100',...(execution?{includeData:'false'}:{excludePinnedData:'true'}),...(cursor?{cursor}:{})});
+        const response=await readN8n('/'+collection+'?'+query);if(!Array.isArray(response?.data))throw Error('n8n no devolvió una página válida.');
+        items.push(...response.data.map(row=>execution?pick(row,['id','workflowId','status','finished','mode','startedAt','stoppedAt','retryOf','retrySuccessId']):workflowObservation(row)));pages++;
+        cursor=response.nextCursor||null;if(cursor&&seen.has(cursor))throw Error('n8n repitió un cursor de paginación.');if(cursor)seen.add(cursor);
+      }while(cursor&&pages<4);
+      const value={items,complete:!cursor,reason:cursor?'Consulta n8n limitada a cuatro páginas de 100 registros; no se acredita todo el proveedor.':execution?'Observaciones retenidas por n8n; no acreditan toda su historia ni que una ejecución sin tráfico esté averiada.':null,metadata:{sourceMode:'live',sourceObservedAt:observed(),providerPagination:{pages,pageSize:100,boundedAt:400,hasMore:Boolean(cursor)},historyComplete:false}};
+      n8nCollected={...(n8nCollected||{}),[name]:{at:clock(),value}};return value;
+    }catch(error){return n8nCached(name,text(error.message,300));}
+    return n8nCached(name,'No se configuró el lector GET de n8n.');
+  }
+  async function n8nCached(name,error) {
+    let cache;try{cache=(await load(path.join(dataDirectory,'notices.json'))).__noticeCache;}catch(e){if(e.code!=='ENOENT')throw e;}
+    if(!cache)return {items:[],complete:false,unavailable:true,reason:error+' Tampoco hay observación guardada.',metadata:{sourceMode:'unavailable',sourceObservedAt:null}};
+    const items=name==='n8n-workflows'?(cache.currentWorkflows||cache.workflows||[]).map(row=>({...pick(row,['id','name','active']),definitionComplete:false})):Object.values(cache.items||{}).map(row=>({id:row.executionId,workflowId:row.workflowId,status:row.status,startedAt:row.startedAt,sourceNoticeId:row.id})).filter(row=>row.id);
+    return {items:[...new Map(items.map(row=>[row.id,row])).values()],complete:false,reason:error+' Se muestra una observación histórica del buzón, no el estado actual de n8n.',metadata:{sourceMode:'cache',sourceObservedAt:cache.lastSync||null,historyComplete:false}};
+  }
   async function document(name) {
-    if(role==='brain')return (await readVersionedDocument(name)).value;
+    if(role==='brain')return (await readDocumentVersion(name)).value;
     return load(path.join(dataDirectory,name));
   }
   async function section(name) {
@@ -58,24 +88,35 @@ export function mountSupervision(app,{dataDirectory,registerIncident,clock=Date.
       const v=await document('calendar-tasks.json'),rows=Array.isArray(v)?v:v.tasks||[];
       return {items:rows.map(p=>pick(p,['id','status','dueDate','time','done','publicationPostId','sourcePublicationId','recordKind','completion','relations'])),complete:true};
     }
+    if(role==='flow'&&['n8n-workflows','n8n-executions'].includes(name))return n8nSection(name);
+    if(role==='flow'&&name==='metrics') {
+      const manifest=await load(path.join(dataDirectory,'audit-statistics','latest.json'));
+      if(manifest.schemaVersion!==1||!manifest.statistics||typeof manifest.statistics!=='object')return{items:[],complete:false,unavailable:true,reason:'El informe observado no tiene un esquema de estadísticas válido.'};
+      if(Buffer.byteLength(JSON.stringify(manifest))>450000)return{items:[],complete:false,unavailable:true,reason:'El informe observado supera el límite de una evidencia. Se conserva íntegro; no se recorta ni se presenta como comprobado.',metadata:{sourceMode:'saved-observation',sourceObservedAt:manifest.observedAt||null,snapshotId:manifest.snapshotId||null}};
+      return {items:[manifest],complete:true,metadata:{sourceMode:'saved-observation',sourceObservedAt:manifest.observedAt||manifest.statistics.generado||null,scope:'last-observed-report'}};
+    }
     if(role==='flow'&&['outbox','outbound-approvals'].includes(name)) {
       const folder=path.join(dataDirectory,name==='outbox'?'brain-outbox':'outbound-approvals');
       const files=(await fs.readdir(folder).catch(e=>{if(e.code==='ENOENT')return [];throw e;})).filter(n=>/^[a-zA-Z0-9-]+\.json$/.test(n)).sort();
       const rows=[];for(const file of files.slice(0,2000)) {
         const v=await load(path.join(folder,file));
-        rows.push(name==='outbox'?pick(v,['id','kind','at','source']):{...pick(v,['id','operation','resourceId','target','scopeHash','issuedAt','expiresAt','status','consumedAt']),job:v.job?pick(v.job,['postId','jobHash']):null,receipt:v.receipt?pick(v.receipt,['approvalId','scopeHash','finishedAt','result']):null});
+        rows.push(name==='outbox'?{...pick(v,['id','kind','at','source']),eventHash:supervisionHash(v),beforeHash:textHash(v.before),afterHash:textHash(v.after),sourcePostId:v.post?.id||null}: {...pick(v,['id','operation','resourceId','target','scopeHash','issuedAt','expiresAt','status','consumedAt']),job:v.job?pick(v.job,['postId','jobHash']):null,receipt:v.receipt?pick(v.receipt,['approvalId','scopeHash','finishedAt','result']):null});
       }
       return {items:rows,complete:files.length<=2000,totalKnown:files.length,reason:files.length>2000?'La ventana está limitada a 2000 registros.':null};
     }
     if(role==='brain'&&['corrections','lessons'].includes(name)) {
-      const voz=await document('mi-voz.json');
-      const rows=name==='corrections'?voz.correcciones||[]:voz.lecciones||[];
-      return {items:rows.map(v=>pick(v,['id','correctionId','fingerprint','status','stored','fecha','createdAt','updatedAt','lessonIds','lessons','sourceCorrectionId','sourceCorrectionIds','activa','active'])),complete:false,reason:'Historial con retención limitada; no acredita todo el historial ni su uso en el prompt final.'};
+      const doc=await readDocumentVersion('mi-voz.json'),voz=doc.value,schemaValid=Boolean(voz&&Array.isArray(voz.correcciones)&&Array.isArray(voz.lecciones));
+      const metadata={documentName:'mi-voz.json',documentVersion:doc.version,documentExists:true,schemaValid,sourceMode:'postgres-document',retention:{corrections:100,lessons:40},counts:{corrections:Array.isArray(voz?.correcciones)?voz.correcciones.length:null,lessons:Array.isArray(voz?.lecciones)?voz.lecciones.length:null,examples:Array.isArray(voz?.ejemplos)?voz.ejemplos.length:null},retainedComplete:true};
+      if(!schemaValid)return{items:[],complete:false,unavailable:true,reason:'El documento existe pero no contiene las colecciones actuales correcciones[] y lecciones[]. No se interpreta como cero.',metadata};
+      const rows=name==='corrections'?voz.correcciones:voz.lecciones;
+      return {items:rows.map(v=>({...pick(v,['id','correctionId','fingerprint','status','stored','fecha','createdAt','updatedAt','lessonIds','sourceCorrectionId','sourceCorrectionIds','activa','active','source','attempts','retryable','reason']),...(Array.isArray(v.lessons)?{lessons:v.lessons.map(l=>pick(l,['id','texto','activa','source','correctionId']))}:{}),beforeHash:textHash(v.before),afterHash:textHash(v.after),...(name==='lessons'?{text:typeof v.texto==='string'?v.texto:null,textHash:textHash(v.texto)}:{})})),complete:false,metadata,reason:'Se exporta el documento retenido completo; el historial está limitado a 100 correcciones y 40 lecciones. No acredita su uso ni cumplimiento en una generación.'};
     }
     if(role==='brain'&&name==='radar') {
       const v=await document('visibility-radar.json');
-      return {items:[{id:'radar',...pick(v,['updatedAt','lastRefresh','lastRefreshAt','lastCheckedAt','providers','coverage','errors']),signalCount:Array.isArray(v.signals)?v.signals.length:null,opportunityCount:Array.isArray(v.opportunities)?v.opportunities.length:null}],complete:false,reason:'Sin registro exhaustivo por ejecución de señales evaluadas y omitidas.'};
+      const signals=Array.isArray(v.signals)?v.signals:[],opportunities=Array.isArray(v.opportunities)?v.opportunities:[];
+      return {items:[{id:'radar',...pick(v,['lastStartedAt','lastCompletedAt','nextDueAt','error','coverage']),sourceStatus:(v.sourceStatus||[]).map(s=>({...pick(s,['sourceId','name','status','consultadoEn','count','scope','cached','filteredOut','note','error']),url:publicUrl(s.url)})),sources:(v.settings?.sources||[]).map(s=>({...pick(s,['id','kind','enabled']),url:publicUrl(s.url)})),signals:signals.map(s=>pick(s,['id','sourceId','publishedAt','observedAt','discoveredAt','assessedAt','excluded','exclusionReason','aliasSignalIds'])),opportunities:opportunities.map(o=>pick(o,['id','status','sourceIds','createdAt','feedbackAt'])),signalCount:signals.length,opportunityCount:opportunities.length}],complete:true,metadata:{scope:'retained-state-only',historyComplete:false},reason:'IDs, decisiones y cobertura del estado retenido; no representa todo Internet ni acredita pertinencia o lectura de cada fuente.'};
     }
+    if(role==='brain'&&name==='generation-evidence'&&typeof readGenerationEvidence==='function')return readGenerationEvidence();
     return {items:[],complete:false,unavailable:true,reason:'No hay una fuente de evidencias verificable implementada para esta sección; no se ejecuta ningún flujo para obtenerla.'};
   }
   app.get('/api/internal/audit/snapshot',handle(async req=>{
@@ -87,9 +128,14 @@ export function mountSupervision(app,{dataDirectory,registerIncident,clock=Date.
     const cursor=String(req.query.cursor||'0');if(!/^\d{1,8}$/.test(cursor))throw fail('Cursor inválido.',400);
     let data;
     try {data=await section(name);}catch(error){data={items:[],complete:false,unavailable:true,reason:error.code==='ENOENT'?'La fuente todavía no existe.':text(error.message,300)};}
-    const offset=Number(cursor),items=data.items.slice(offset,offset+limit),next=offset+items.length;
-    const result={schemaVersion:1,service:role,observedAt:observed(),section:name,items,coverage:{status:data.unavailable?'unavailable':data.complete?'complete':'partial',returned:items.length,totalKnown:data.totalKnown??data.items.length,nextCursor:next<data.items.length?String(next):null,reason:data.reason||null}};
-    result.snapshotId=supervisionHash({service:role,section:name,data:data.items});
+    const offset=Number(cursor),items=[];let pageBytes=0;
+    for(const item of data.items.slice(offset,offset+limit)){
+      const size=Buffer.byteLength(JSON.stringify(item));if(size>450000)throw fail('Una evidencia excede el límite de página; no se recorta ni se marca como comprobada.',413);
+      if(items.length&&pageBytes+size>450000)break;items.push(item);pageBytes+=size;
+    }
+    const next=offset+items.length;
+    const result={schemaVersion:1,service:role,observedAt:observed(),section:name,items,...(data.metadata?{metadata:data.metadata}:{}),coverage:{status:data.unavailable?'unavailable':data.complete?'complete':'partial',returned:items.length,totalKnown:data.totalKnown??data.items.length,nextCursor:next<data.items.length?String(next):null,reason:data.reason||null}};
+    result.snapshotId=supervisionHash({service:role,section:name,data:data.items,metadata:data.metadata||null});
     if(Buffer.byteLength(JSON.stringify(result))>512000)throw fail('La evidencia excede el límite. Solicita una página menor.',413);
     return result;
   }));

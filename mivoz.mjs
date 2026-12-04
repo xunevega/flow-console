@@ -23,17 +23,13 @@ const MAX_LECCIONES = 40;
 const texto = (v, max) => String(v ?? "").trim().slice(0, max);
 
 const VACIA = { ejemplos: [], reglas: "", lecciones: [], correcciones: [] };
+export const normalizeVoice=value=>({ejemplos:Array.isArray(value?.ejemplos)?value.ejemplos:[],reglas:String(value?.reglas||''),lecciones:Array.isArray(value?.lecciones)?value.lecciones:[],correcciones:Array.isArray(value?.correcciones)?value.correcciones:[]});
 
 export async function leerVoz() {
   if (!archivo) return { ...VACIA };
   try {
     const v = JSON.parse(await fs.readFile(archivo, "utf8"));
-    return {
-      ejemplos: Array.isArray(v.ejemplos) ? v.ejemplos : [],
-      reglas: String(v.reglas || ""),
-      lecciones: Array.isArray(v.lecciones) ? v.lecciones : [],
-      correcciones: Array.isArray(v.correcciones) ? v.correcciones : [],
-    };
+    return normalizeVoice(v);
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
     return { ...VACIA };
@@ -74,8 +70,8 @@ export function cuerpoDeEjemplo(t, max = 1500) {
 }
 
 // Lo que se añade a las instrucciones de cualquier texto. Vacío si no hay nada todavía.
-export async function instruccionVoz({ maxEjemplos = 4 } = {}) {
-  const v = await leerVoz();
+export async function instruccionVoz({ maxEjemplos = 4, voiceSnapshot } = {}) {
+  const v = voiceSnapshot===undefined?await leerVoz():normalizeVoice(voiceSnapshot);
   const partes = [];
   if (v.reglas.trim()) partes.push(`Reglas de Roberto (obligatorias):\n${v.reglas.trim()}`);
   const lecciones = v.lecciones.filter((l) => l.activa !== false).slice(0, 25);

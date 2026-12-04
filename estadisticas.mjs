@@ -2,6 +2,7 @@ import { consultarRecorridos } from "./stats-journeys.mjs";
 import { mesAnterior, hoyMadrid, periodosComparables, comparacionFuente, limitesMadrid } from "./stats-periods.mjs";
 import { enriquecerContenido, contenidoManualSinMedir } from "./stats-content.mjs";
 import { estadisticasNewsletter } from "./stats-newsletter.mjs";
+import { createStatisticsSnapshotStore } from "./stats-audit-snapshot.mjs";
 // Estadísticas de Flow: junta en una sola respuesta lo que dicen GA4, Search Console,
 // Pinterest, YouTube, el blog, Bing, Umami y lo que Roberto sube a mano (LinkedIn por Excel,
 // Instagram por captura). Cada fuente va por separado: si una falla, las demás siguen.
@@ -1055,6 +1056,8 @@ function paginaOauth(titulo, cuerpo, ok = true) {
 
 export function montarEstadisticas(app, dependencias) {
   d = dependencias;
+  cache.clear();
+  const auditSnapshot = createStatisticsSnapshotStore({dataDirectory:dependencias.dataDirectory});
   archivos = {
     meses: path.join(d.dataDirectory, "estadisticas-meses.json"),
     manual: path.join(d.dataDirectory, "estadisticas-manual.json"),
@@ -1078,7 +1081,9 @@ export function montarEstadisticas(app, dependencias) {
     try {
       const { year, month } = fechaValida(req);
       if (req.query.fresco) cache.delete(`${year}-${pad(month)}`);
-      res.json(await resumen(year, month));
+      const report = await resumen(year, month);
+      const snapshot = await auditSnapshot.capture(report);
+      res.json(snapshot.stored ? report : {...report, auditSnapshot:{stored:false, code:snapshot.code, warning:snapshot.warning}});
     } catch (error) {
       res.status(400).json({ error: error.message });
     }

@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { mountBrainBridge } from '../brain/bridge.mjs';
 import { remote } from '../brain/runtime.mjs';
 import { montarNewsletter, enviarNumero } from '../newsletter.mjs';
+import { createOutboundApproval } from '../outbound-approval.mjs';
 
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'flow-feedback-http-'));
@@ -76,7 +77,7 @@ globalThis.fetch = async (input, options = {}) => {
     await fs.appendFile(requestsFile, JSON.stringify({request,mode:control.mode})+'\\n');
     if (control.expectPersistedNewsletter) {
       const saved = JSON.parse(await read(directory+'/newsletter.json','utf8')).numeros.find(number=>number.id===control.expectPersistedNewsletter);
-      if (saved?.estado !== 'enviado') throw new Error('Newsletter delivery must persist before correction analysis');
+      if (saved?.estado !== control.expectedNewsletterState || saved?.cuerpo !== control.expectedNewsletterText) throw new Error('Newsletter edit must persist before correction analysis');
     }
     if (control.mode === 'error') return Response.json({error:{message:'Injected model failure'}},{status:503});
     if (control.failPersistence) failVoiceRename = true;
@@ -103,6 +104,7 @@ globalThis.fetch = async (input, options = {}) => {
       FLOW_SIN_TEMPORIZADORES: '1', OPENAI_API_KEY: 'test-provider-intercepted',
       DATABASE_URL: '', EDITORIAL_BRAIN_URL: '', EDITORIAL_BRAIN_API_TOKEN: '',
       FLOW_BRAIN_URL: '', FLOW_BRAIN_TOKEN: '', N8N_URL: '', N8N_API_KEY: '',
+      FLOW_CONSOLE_PUBLIC_URL: base, NEWSLETTER_REMITENTE: 'fixture-owner@example.test',
       BREVO_API_KEY: 'test-brevo-intercepted', AETERNAL_BLOG_API_URL: 'https://feedback-blog.fixture/publish',
       AETERNAL_BLOG_API_TOKEN: 'test-blog-intercepted', INDEXNOW_KEY: '',
     },
@@ -123,10 +125,11 @@ globalThis.fetch = async (input, options = {}) => {
   const headers = {
     cookie: login.headers.getSetCookie().map(value => value.split(';')[0]).join('; '),
     'content-type': 'application/json',
+    origin:base,
   };
-  async function call(route, method = 'GET', body) {
+  async function call(route, method = 'GET', body, extraHeaders = {}) {
     const response = await fetch(base + route, {
-      method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      method, headers:{...headers,...extraHeaders}, ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const value = await response.json();
     return { status: response.status, value, receipt: value.receipt || value.feedback || value };
@@ -261,47 +264,60 @@ globalThis.fetch = async (input, options = {}) => {
   assert.equal(draftRetry.value.feedback.status, 'learned');
   assert.equal(draftRetry.value.feedback.correctionId, failedDraft.value.feedback.correctionId);
 
-  // The legacy newsletter/article completion paths use intercepted delivery
-  // endpoints: these assertions never send a real email or publish an article.
+  // Newsletter corrections are checked on draft save. A dynamic mailing list
+  // remains blocked, even in this isolated test. Article completion uses a real
+  // local approval policy and an intercepted transport, never a real publisher.
   for (const kind of ['newsletter', 'article']) {
     for (const scenario of ['learned', 'failed', 'unchanged', 'missing']) {
       const id = `${kind}-${scenario}`;
-      await setControl(scenario === 'failed' ? 'error' : 'success', { lesson: `Lección verificable de ${id}.`, ...(kind === 'newsletter' ? { expectPersistedNewsletter: id } : {}) });
       const before = scenario === 'missing' ? '' : original + id;
       const after = scenario === 'unchanged' ? before : edited + id;
+      await setControl(scenario === 'failed' ? 'error' : 'success', { lesson: `Lección verificable de ${id}.`, ...(kind === 'newsletter' ? { expectPersistedNewsletter: id,expectedNewsletterState:'borrador',expectedNewsletterText:after } : {}) });
       const beforeCount = (await modelRequests()).length;
       if (kind === 'newsletter') {
-        const fixture = { id, asunto: id, cuerpo: after, original: before, estado: 'borrador', actualizado: '2026-01-01', campanaActualizada: '2026-01-01', campanaId: 123 };
+        const fixture = { id, asunto: id, cuerpo: before, original: before, estado: 'borrador', actualizado: '2026-01-01' };
         await fs.writeFile(path.join(directory, 'newsletter.json'), JSON.stringify({ numeros: [fixture] }));
       } else {
         const fixture = { id, titulo: id, cuerpo: after, original: before, estado: 'borrador', versiones: { linkedin: 'Versión previamente preparada.' } };
         await fs.writeFile(path.join(directory, 'visibilidad.json'), JSON.stringify({ fichas: [], borradores: [fixture] }));
       }
-      const route = kind === 'newsletter' ? `/api/newsletter/numeros/${id}/enviar` : `/api/visibilidad/borradores/${id}/publicar`;
-      const completion = await call(route, 'POST', {});
+      const route = kind === 'newsletter' ? `/api/newsletter/numeros/${id}` : `/api/visibilidad/borradores/${id}/publicar`;
+      let approvalHeaders={};
+      if(kind==='article'){
+        const descriptor={operation:'blog.visibility.publish',resourceId:id,payload:{}};
+        assert.equal((await call(route,'POST',{})).status,403,'An article cannot publish without the local owner approval');
+        const check=await call('/api/outbound/check','POST',descriptor);assert.equal(check.status,200,JSON.stringify(check.value));
+        const session=await call('/api/outbound/session');assert.equal(session.status,200);
+        const grant=await call('/api/outbound/authorize','POST',{...descriptor,expectedScopeHash:check.value.scopeHash},{'x-flow-csrf':session.value.csrfToken});assert.equal(grant.status,200,JSON.stringify(grant.value));
+        approvalHeaders={'x-flow-approval':grant.value.approvalToken};
+      }
+      const completion = await call(route, kind==='newsletter'?'PATCH':'POST', kind==='newsletter'?{cuerpo:after}:{}, approvalHeaders);
       assert.equal(completion.status, 200, JSON.stringify(completion.value));
-      assert.equal(completion.value.estado, kind === 'newsletter' ? 'enviado' : 'publicado');
+      assert.equal(completion.value.estado, kind === 'newsletter' ? 'borrador' : 'publicado');
+      const receipt=kind==='newsletter'?completion.value.feedbackCorreccion:completion.value.feedback;
       if (scenario === 'unchanged' || scenario === 'missing') {
-        assert.equal(completion.value.feedback, undefined);
+        assert.equal(receipt, undefined);
         assert.equal((await modelRequests()).length, beforeCount, 'No correction may be inferred without a changed original');
       } else {
-        assert.equal(completion.value.feedback.status, scenario, JSON.stringify(completion.value.feedback));
-        assert.equal(completion.value.feedback.stored, true);
-        assert.equal(completion.value.lecciones.length, scenario === 'learned' ? 1 : 0);
-        assert.ok(completion.value.feedback.message);
+        assert.equal(receipt.status, scenario, JSON.stringify(receipt));
+        assert.equal(receipt.stored, true);
+        assert.equal(receipt.lessonCount, scenario === 'learned' ? 1 : 0);
+        assert.ok(receipt.message);
         const persisted = JSON.parse(await fs.readFile(path.join(directory, kind === 'newsletter' ? 'newsletter.json' : 'visibilidad.json'), 'utf8'));
         const item = (persisted.numeros || persisted.borradores)[0];
-        assert.equal(item.feedback.correctionId, completion.value.feedback.correctionId);
-        const evidence = (await voice()).correcciones.find(record => record.id === item.feedback.correctionId);
+        const savedReceipt=kind==='newsletter'?item.feedbackCorreccion:item.feedback;
+        assert.equal(savedReceipt.correctionId, receipt.correctionId);
+        const evidence = (await voice()).correcciones.find(record => record.id === savedReceipt.correctionId);
         assert.equal(evidence.before, before);
         assert.equal(evidence.after, after);
         assert.equal(evidence.where, kind === 'newsletter' ? `newsletter: ${id}` : `artículo: ${id}`);
       }
       if (kind === 'newsletter') {
-        const deliveriesBeforeRetry = await fs.readFile(deliveriesFile, 'utf8');
-        const repeatSend = await call(route, 'POST', {});
-        assert.equal(repeatSend.status, 400, 'A delivered newsletter must not be sent again');
-        assert.equal(await fs.readFile(deliveriesFile, 'utf8'), deliveriesBeforeRetry);
+        const deliveriesBeforeRetry = await fs.readFile(deliveriesFile, 'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;});
+        const requestsBeforeBlockedSend=(await modelRequests()).length;
+        for(const action of ['enviar','prueba'])assert.equal((await call(route+'/'+action,'POST',{})).status,403,'No list send or test email may bypass its owner guard');
+        assert.equal(await fs.readFile(deliveriesFile, 'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;}), deliveriesBeforeRetry);
+        assert.equal((await modelRequests()).length,requestsBeforeBlockedSend,'A blocked send must not trigger correction analysis');
       }
     }
   }
@@ -311,21 +327,30 @@ globalThis.fetch = async (input, options = {}) => {
   const resultFixture = { id: 'result-event-failure', asunto: 'Prueba', cuerpo: edited, original: edited, estado: 'borrador', actualizado: '2026-01-01', campanaActualizada: '2026-01-01', campanaId: 123 };
   await fs.writeFile(path.join(resultDirectory, 'newsletter.json'), JSON.stringify({ numeros: [resultFixture] }));
   const savedFetch = globalThis.fetch;
-  const savedEnvironment = Object.fromEntries(['BREVO_API_KEY', 'FLOW_ROLE', 'FLOW_EXECUTOR_ONLY'].map(key => [key, process.env[key]]));
-  process.env.BREVO_API_KEY = 'test-result-intercepted'; process.env.FLOW_ROLE = 'test'; process.env.FLOW_EXECUTOR_ONLY = 'false';
-  globalThis.fetch = async input => {
+  const savedEnvironment = Object.fromEntries(['BREVO_API_KEY', 'NEWSLETTER_REMITENTE', 'FLOW_ROLE', 'FLOW_EXECUTOR_ONLY'].map(key => [key, process.env[key]]));
+  process.env.BREVO_API_KEY = 'test-result-intercepted'; process.env.NEWSLETTER_REMITENTE='fixture-owner@example.test'; process.env.FLOW_ROLE = 'test'; process.env.FLOW_EXECUTOR_ONLY = 'false';
+  let resultDeliveries=0;
+  globalThis.fetch = async (input,options) => {
     assert.equal(new URL(String(input)).hostname, 'api.brevo.com');
+    assert.equal(new URL(String(input)).pathname,'/v3/smtp/email');assert.equal(options.method,'POST');resultDeliveries++;
     return Response.json({ id: 123 });
   };
   try {
-    montarNewsletter(express(), { dataDirectory: resultDirectory, requireAuth: (_req, _res, next) => next(), feedback: async () => { throw new Error('Injected result queue failure'); } });
-    const result = await enviarNumero(resultFixture.id);
-    assert.equal(result.estado, 'enviado');
+    const policy=createOutboundApproval({directory:resultDirectory,secret:'isolated-result-policy',humanSession:req=>req.fixtureOwner===true,sessionToken:()=> 'isolated-owner-session',expectedOrigin:()=> 'https://result.fixture.invalid'});
+    montarNewsletter(express(), { dataDirectory: resultDirectory, outbound:policy, requireAuth: (_req, _res, next) => next(), feedback: async () => { throw new Error('Injected result queue failure'); } });
+    await assert.rejects(enviarNumero(resultFixture.id),error=>error.status===403);assert.equal(resultDeliveries,0);
+    const request={fixtureOwner:true,headers:{origin:'https://result.fixture.invalid'},body:{}};
+    request.headers['x-flow-csrf']=policy.session(request).csrfToken;
+    const descriptor={operation:'newsletter.test',resourceId:resultFixture.id,payload:{}};
+    const checked=await policy.check(request,descriptor),grant=await policy.authorize(request,{...descriptor,expectedScopeHash:checked.scopeHash});request.headers['x-flow-approval']=grant.approvalToken;
+    const result = await enviarNumero(resultFixture.id,{prueba:true},request);
+    assert.equal(result.estado, 'borrador');assert(result.prueba);assert.equal(resultDeliveries,1);
     assert.equal(result.feedbackResultado.status, 'failed');
     assert.match(result.feedbackResultado.message, /se envió/);
     const persistedResult = JSON.parse(await fs.readFile(path.join(resultDirectory, 'newsletter.json'), 'utf8')).numeros[0];
-    assert.equal(persistedResult.estado, 'enviado');
+    assert.equal(persistedResult.estado, 'borrador');assert.equal(persistedResult.prueba,result.prueba);assert.equal(persistedResult.envioEnCurso,undefined);
     assert.equal(persistedResult.feedbackResultado.error, 'Injected result queue failure');
+    const repeated=await enviarNumero(resultFixture.id,{prueba:true},request);assert.equal(repeated.prueba,result.prueba);assert.equal(resultDeliveries,1,'A feedback failure cannot cause the same test email approval to send twice');
   } finally {
     globalThis.fetch = savedFetch;
     for (const [key, value] of Object.entries(savedEnvironment)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
@@ -423,7 +448,7 @@ globalThis.fetch = async (input, options = {}) => {
 
   const blocked = await fs.readFile(blockedFile, 'utf8').catch(() => '');
   assert.equal(blocked, '', 'The test attempted an unexpected external request');
-  console.log('PASS: real local HTTP /generator/feedback → receipt → Mi voz/file → next generation payload; unchanged, zero, duplicate/replay, malformed/model/write failure and retry; draft save/resume baseline; legacy newsletter/article success survives failed analysis and preserves evidence; executor durably queues correction; bridge preserves receipts. Model and all delivery/downstream endpoints mocked; PostgreSQL, browser and live model/delivery are not covered. No external actions.');
+  console.log('PASS: real local HTTP /generator/feedback → receipt → Mi voz/file → next generation payload; unchanged, zero, duplicate/replay, malformed/model/write failure and retry; newsletter draft corrections preserve evidence while mass sends stay blocked; locally approved mocked article/test-email receipts survive feedback failure without resend; executor durably queues correction; bridge preserves receipts. All providers and deliveries mocked; no production, browser, live model or external actions.');
 } finally {
   for (const listener of listeners) await new Promise(resolve => listener.close(resolve));
   for (const [key, value] of Object.entries(previousEnvironment)) {
