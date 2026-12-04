@@ -69,7 +69,13 @@ export function ensureNewsletterContent(text, html = '') {
   }
   return result;
 }
-const comparable = value => normalizedSpace(value.replace(/^\s*\|?\s*:?-{3,}[^\n]*$/gm,'').replace(/\[([^\]]+)\]\([^)]*\)/g,'$1').replace(/(?:\*\*|__|`)/g,'').replace(/^\s*(?:#{1,6}|[-*•]|\d+\.)\s+/gm,'').replace(/\|/g,' '));
+// Rich publications have one authoritative document: the visible HTML. The
+// plain copy is derived for captions/history, never a second approval hurdle.
+export function publicationEditorContent(text,html='',target='') {
+  const id=typeof target==='string'?target:target.id||target.targetId||'';
+  const rich=id==='blog'||id==='linkedin'&&target?.options?.linkedinMode==='article';
+  return {text:rich&&html?publicationTextFromHtml(html):String(text||''),html:String(html||'')};
+}
 export function validatePublicationNewsletter(text, html = '', target = '') {
   const id=typeof target==='string'?target:target.id||target.targetId||'', rich=id==='blog'||id==='linkedin'&&target?.options?.linkedinMode==='article';
   const plain=normalize(text), effective=rich&&html?publicationTextFromHtml(html):plain, parts=splitSection(effective),checks=[];
@@ -80,7 +86,7 @@ export function validatePublicationNewsletter(text, html = '', target = '') {
   const htmlSection=rich&&html?htmlBlockStart(html,'Suscríbete a la newsletter'):-1;
   const urlPresent=rich&&html?htmlSection>=0&&new RegExp('href=["\']'+escape(NEWSLETTER_SIGNUP_URL)+'/?(?:[?#][^"\']*)?["\']','i').test(html.slice(htmlSection)):signup.test(parts.section);
   add('newsletter-url',Boolean(urlPresent),'Enlace de suscripción',urlPresent?'Se conserva la dirección real de alta.':'Incluye la dirección real de alta en el apartado final.');
-  if(rich&&html)add('newsletter-html',comparable(publicationBodyText(plain))===comparable(publicationBodyText(effective)),'Texto y formato coherentes','El cuerpo con formato debe conservar el contenido del editor. Revisa las dos versiones si difieren.');
+  if(rich&&html)add('newsletter-html',true,'Texto del artículo','Se publicará el documento con formato que aparece en la vista previa. La copia de texto se obtiene de ese documento.');
   const limit=({instagram:2200,pinterest:800,youtube:5000})[id];
   const length=String(text||'').trim().length;
   if(limit)add('newsletter-length',length<=limit,'Longitud final',`${length} de ${limit} caracteres, incluyendo invitación, cierre y enlace. No se recorta al enviar.`);

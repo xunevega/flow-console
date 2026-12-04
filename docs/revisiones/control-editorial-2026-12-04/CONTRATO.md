@@ -12,7 +12,7 @@ La configuración vive en el documento versionado `brain-settings.json` de Cereb
 
 ## Cálculos y límites
 
-- Comprobaciones deterministas: contenido propio, invitación, apartado, URL real, coherencia entre cuerpo y HTML y límites finales de Instagram, Pinterest y YouTube. El cierre cuenta dentro del límite. No se recorta una pieza para poder enviarla.
+- Comprobaciones deterministas: contenido propio, invitación, apartado, URL real y límites finales de Instagram, Pinterest y YouTube. En artículos, el HTML visible es el documento principal y su copia simple se deriva de él. Cambiar al modo artículo al final conserva el texto y su formato; una copia simple antigua no bloquea la publicación. El cierre cuenta dentro del límite. No se recorta una pieza para poder enviarla.
 - Juicio editorial: objetivo, gancho, reserva técnica y aplicación pertinente. El agente entrega motivo, cita literal y propuesta por criterio. Las citas positivas pertenecen al cuerpo propio o al título; la plantilla no demuestra interés. «No aplica» solo es válido para los dos criterios técnicos y exige motivo.
 - El estado se calcula a partir de los cuatro criterios; no se acepta un `ready` declarado por el modelo. Sigue siendo juicio editorial, no una prueba de veracidad, atención, ventas ni seguridad reputacional. Imágenes, vídeo y HTML no se analizan semánticamente.
 - Las observaciones del agente se ligan al texto, HTML, título, canal, referencias de medios, metadatos de artículo y versiones/hashes de criterios y Mi voz. Si la pieza cambia, se muestran como observaciones sobre una versión anterior. Revisar otra vez es voluntario y no condiciona la publicación.

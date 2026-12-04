@@ -37,7 +37,12 @@ try{
   const titleTooLong=await post('/api/publications/preflight',{targetId,caption:prepared.text,options:{title:'x'.repeat(101)}});assert.equal(titleTooLong.preview.title.length,101);assert(titleTooLong.checks.some(c=>c.id==='newsletter-title-length'&&c.level==='block'));
  }
  const html=ensureNewsletterContent(body,'<p><b>'+body+'</b></p>');
- const mismatched=await post('/api/publications/preflight',{targetId:'blog',caption:html.text,captionHtml:html.html.replace('resultado','beneficio no medido')});assert(mismatched.checks.some(c=>c.id==='newsletter-html'&&c.level==='block'));
+ const visible='<h2>Título del artículo convertido</h2>'+html.html.replace('resultado','resultado visible');
+ for(const targetId of ['blog','linkedin']){
+  const converted=await post('/api/publications/preflight',{targetId,caption:'Texto antiguo antes de cambiar a artículo',captionHtml:visible,options:{linkedinMode:'article'}});
+  assert.equal(converted.status,200);assert(!converted.checks.some(c=>c.id==='newsletter-html'&&c.level==='block'));
+  assert(converted.preview.bodyHtml.includes('resultado visible'));assert(!converted.preview.bodyHtml.includes('Texto antiguo'));
+ }
  for(const targetId of ['instagram','linkedin','pinterest','youtube','blog']){
   const rejected=await post('/api/publications/post',{action:'publish',targetId,caption:body});assert.equal(rejected.status,400);assert.equal(rejected.code,'PUBLICATION_NEWSLETTER_INVALID');
  }

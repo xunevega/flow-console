@@ -10,7 +10,7 @@ import {createOutboundApproval,guardN8nFetch} from './outbound-approval.mjs';
 import {assertOutboundNotQuarantined} from './supervision.mjs';
 import {mountPublicationJobs,deliverApprovedInstagram} from './publication-jobs.mjs';
 import {calendarWorkError,calendarWorkMoment,calendarWorkParts,assertCalendarWorkVersion,calendarCompletion,reopenCalendarWork,addCalendarRelation,retainCalendarWork} from "./calendar-work.mjs";
-import {publicationBodyText,validatePublicationNewsletter,publicationTextFromHtml,NEWSLETTER_SIGNUP_URL} from "./publication-content.mjs";
+import {publicationBodyText,validatePublicationNewsletter,publicationTextFromHtml,publicationEditorContent,NEWSLETTER_SIGNUP_URL} from "./publication-content.mjs";
 import {publicationListItem} from "./publication-list.mjs";
 import crypto from "node:crypto";
 import {boundedMessages} from "./brain/context.mjs";
@@ -3589,9 +3589,9 @@ function cleanPublicationPayload(value) {
     icon: value?.target?.icon || "",
     builtIn: value?.target?.builtIn,
   }, { includeLifecycle: false });
-  const caption = String(value?.caption || "").trim();
   const captionHtml = cleanPublicationHtml(value?.captionHtml);
   const linkedinMode = value?.options?.linkedinMode === "article" || value?.linkedinMode === "article" ? "article" : "post";
+  const caption = publicationEditorContent(value?.caption,captionHtml,{id:target.id,options:{linkedinMode}}).text.trim();
   const tiktokMode = value?.options?.tiktokMode === "publish" || value?.tiktokMode === "publish" ? "publish" : "draft";
   const mediaAspect = ["original", "1-1", "4-5", "16-9"].includes(value?.options?.mediaAspect) ? value.options.mediaAspect : "";
   const mediaFit = ["cover", "contain"].includes(value?.options?.mediaFit) ? value.options.mediaFit : "";

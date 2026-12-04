@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import {ensureNewsletterContent,validatePublicationNewsletter,publicationBodyText,publicationTextFromHtml,NEWSLETTER_BODY_INVITATION,NEWSLETTER_FOOTER,NEWSLETTER_SIGNUP_URL,LINKEDIN_NEWSLETTER_FOOTER} from '../publication-content.mjs';
+import {ensureNewsletterContent,validatePublicationNewsletter,publicationBodyText,publicationTextFromHtml,publicationEditorContent,NEWSLETTER_BODY_INVITATION,NEWSLETTER_FOOTER,NEWSLETTER_SIGNUP_URL,LINKEDIN_NEWSLETTER_FOOTER} from '../publication-content.mjs';
 import {marcarEnlaces} from '../estadisticas.mjs';
 import {createOutboundApproval} from '../outbound-approval.mjs';
 
@@ -30,7 +30,14 @@ const markdownFooter=ensureNewsletterContent(prepared.text.replace('Suscríbete 
 assert.deepEqual(ensureNewsletterContent(markdownFooter.text,markdownFooter.html),markdownFooter,'Markdown footer headings cannot create duplicate HTML closings');assert.equal(markdownFooter.html.split('Suscríbete a la newsletter').length-1,1);
 assert.equal(validatePublicationNewsletter(formatted.text,formatted.html,{id:'blog'}).ok,true);
 assert.equal(validatePublicationNewsletter(formatted.text,formatted.html.replace('href="'+NEWSLETTER_SIGNUP_URL+'"',''),{id:'blog'}).ok,false,'A visible URL without a subscription link is not a working rich CTA');
-assert.equal(validatePublicationNewsletter(formatted.text,formatted.html.replace('límite comprobable','beneficio inventado'),{id:'blog'}).ok,false,'HTML with a different body cannot pass review');
+const visibleHtml=formatted.html.replace('límite comprobable','resultado visible');
+assert.equal(validatePublicationNewsletter('Copia antigua de la publicación',visibleHtml,{id:'blog'}).ok,true,'The visible rich document is authoritative, not a second plain copy');
+for(const id of ['blog','linkedin']){
+ const article=publicationEditorContent('Copia antigua',visibleHtml,{id,options:{linkedinMode:'article'}});
+ assert.equal(article.html,visibleHtml);assert.equal(article.text,publicationTextFromHtml(visibleHtml));assert(article.html.includes('style="color:#4b7fbc"'));
+ assert.deepEqual(publicationEditorContent(article.text,article.html,{id,options:{linkedinMode:'article'}}),article);
+}
+assert.equal(publicationEditorContent('Publicación editada',visibleHtml,{id:'linkedin',options:{linkedinMode:'post'}}).text,'Publicación editada','Plain mode keeps the current plain editor authoritative');
 const richLegacy=ensureNewsletterContent(text+'\n\n'+LINKEDIN_NEWSLETTER_FOOTER,'<p><b>'+text+'</b></p>'+LINKEDIN_NEWSLETTER_FOOTER.split('\n').map(line=>'<div>'+line+'</div>').join(''));
 assert.equal(validatePublicationNewsletter(richLegacy.text,richLegacy.html,{id:'blog'}).ok,true);assert(!publicationTextFromHtml(richLegacy.html).includes('Una carta cada semana.'));assert(richLegacy.html.includes('<b>'+text+'</b>'));
 const sourceUrl='https://aeternal-flow.es/blog.php?post=prueba&modo=amplio',escapedSourceUrl=sourceUrl.replaceAll('&','&amp;');

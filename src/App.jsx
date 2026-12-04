@@ -16,7 +16,7 @@ import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
 import MiVoz from "./MiVoz.jsx";
 import Newsletter from "./Newsletter.jsx";
-import { NEWSLETTER_SIGNUP_URL, ensureNewsletterContent, validatePublicationNewsletter, publicationBodyText, publicationTextFromHtml } from "../publication-content.mjs";
+import { NEWSLETTER_SIGNUP_URL, ensureNewsletterContent, validatePublicationNewsletter, publicationBodyText, publicationTextFromHtml, publicationEditorContent } from "../publication-content.mjs";
 import EditorialReview from "./EditorialReview.jsx";
 import { Aviso } from "./AvisosFlow.jsx";
 import { ETIQUETA } from "./notice-types.mjs";
@@ -5722,7 +5722,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (busy || mediaBusy || imageBusy) return;
     setError('');
     if(step==='review'){
-      const prepared=ensureNewsletterContent(caption,captionHtml||(supportsRichCaption?generatedTextToCaptionHtml(caption):''));
+      const current=publicationEditorContent(caption,captionHtml,{id:selectedTarget.id,options:{linkedinMode}});
+      const prepared=ensureNewsletterContent(current.text,current.html||(supportsRichCaption?generatedTextToCaptionHtml(current.text):''));
       if(prepared.text!==caption||prepared.html!==captionHtml){setCaption(prepared.text);setCaptionHtml(prepared.html);}
     }
     if (step === "review" && selectedTarget.id === "instagram" && imageUrl && imageUrl !== preparedInstagramUrl) {
@@ -6494,7 +6495,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                         type="button"
                         className={linkedinMode === "article" ? "active" : ""}
                         aria-pressed={linkedinMode === "article"}
-                        onClick={() => { setLinkedinMode("article"); setPublicationDirty(true); }}
+                        onClick={() => { const html=sanitizeCaptionHtml(captionHtml||generatedTextToCaptionHtml(caption)); const current=publicationEditorContent(caption,html,{id:'linkedin',options:{linkedinMode:'article'}}); setCaption(current.text); setCaptionHtml(current.html); setLinkedinMode("article"); setPreflight(null); setPublicationDirty(true); }}
                       >
                         Escribir artículo
                       </button>
