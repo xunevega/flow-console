@@ -5,4 +5,9 @@
 .editorial-review-criteria li{padding:1rem;border:1px solid #d5deea;border-radius:8px}.editorial-review-criteria li[data-state=revise]{background:#fff7e7;border-color:#d6aa59}
 .editorial-review-criteria li>div{display:flex;gap:.75rem;justify-content:space-between}.editorial-review-criteria span{font-size:.85rem;white-space:nowrap}.editorial-review blockquote{margin:.75rem 0;padding-left:.8rem;border-left:3px solid #6c849a;white-space:pre-wrap}
 .editorial-review code{display:block;overflow-wrap:anywhere;font-size:.8rem;color:#596c7f}
+.editorial-review-actions{display:flex;flex-wrap:wrap;gap:.65rem;margin:.75rem 0}.editorial-review-actions button{white-space:normal}
+.editorial-review-observations details{margin:.75rem 0}.editorial-review-observations summary{cursor:pointer;font-weight:600}
+.editorial-review-stale,.editorial-review-choice{padding:.75rem;border-radius:8px;background:#f2f5f8;color:#42586f}
+.editorial-review-observations[data-stale] .editorial-review-criteria{opacity:.85}
+.editorial-review li,.editorial-review blockquote,.editorial-review p{min-width:0;overflow-wrap:anywhere}
 @media(max-width:760px){.editorial-review header{display:block}.editorial-review-criteria{grid-template-columns:1fr}}

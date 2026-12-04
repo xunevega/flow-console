@@ -5210,7 +5210,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const generatorDetailsRef=useRef(null),flowStepsRef=useRef(null),historyRef=useRef(null),libraryRef=useRef(null),preflightRef=useRef(null);
   const [publicationDirty, setPublicationDirty] = useState(false);
   const [caption, setCaptionState] = useState("");
-  function setCaption(value) { setPublicationDirty(true); setCaptionState(value); }
+  function setCaption(value) { setPublicationDirty(true); setCaptionState(value); setError(''); }
   const [captionHtml, setCaptionHtml] = useState("");
   const [brainHashtags, setBrainHashtags] = useState([]);
   const [feedbackOriginal, setFeedbackOriginal] = useState("");
@@ -5222,7 +5222,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const traceOf=value=>Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId","visibilityDraftId","sourceUrl","contextUrl"].map(key=>[key,value?.[key]||""]));
   const manualOf=value=>(value?.manual||value?.options?.manual)?{id:value.targetId||value.target?.id||"manual",name:value.targetName||value.target?.name||"Comunidad",communityUrl:value.communityUrl||value.options?.communityUrl||value.contextUrl||value.sourceUrl||"",rulesUrl:value.rulesUrl||value.options?.rulesUrl||"",participationType:value.participationType||"post",manual:true,webhookPath:""}:null;
   const [imageUrl, setImageUrlState] = useState("");
-  function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); }
+  function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); setError(''); }
   const [publicationTitle, setPublicationTitle] = useState("");
   const [preparedInstagramUrl, setPreparedInstagramUrl] = useState("");
   const [publicationScheduledAt, setPublicationScheduledAt] = useState("");
@@ -5275,7 +5275,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [mediaPosition, setMediaPosition] = useState({ x: 0, y: 0 });
   const [preflight, setPreflight] = useState(null);
   const [preflightRevision, setPreflightRevision] = useState(0);
-  const [editorialReviewState, setEditorialReviewState] = useState(null);
   const [visualAnalysis, setVisualAnalysis] = useState(null);
   const [visualBusy, setVisualBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
@@ -5303,7 +5302,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     communityUrl:manualDestination?.communityUrl,rulesUrl:manualDestination?.rulesUrl,participationType:manualDestination?.participationType,...publicationContext,
     options:{title:publicationTitle,linkUrl:publicationLinkUrl,blogArticleDraft:selectedTarget.id==='blog'?blogArticleDraft:undefined,linkedinMode:selectedTarget.id==='linkedin'?linkedinMode:undefined,tiktokMode:selectedTarget.id==='tiktok'?tiktokMode:undefined},
   }, [selectedTarget,blogArticleDraft,caption,captionHtml,imageUrl,manualDestination,publicationContext,publicationTitle,publicationLinkUrl,linkedinMode,tiktokMode]);
-  const editorialReviewReady = editorialReviewState?.ready === true && editorialReviewState.payloadKey === JSON.stringify(editorialReviewPayload);
+  const clearEditorialFeedback=useCallback(()=>{setError('');setMessage('');},[]);
 
   const clearPublicationPending = useUnsavedChanges(publisherScreen === 'editor' && publicationDirty, 'la publicación');
   const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,feedbackOriginal,feedbackNote,manualDestination,publicationContext,manualPublicUrl,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
@@ -5319,6 +5318,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   useEffect(() => {
     if (draftCaption?.source !== "publication") return;
     if(draftCaption.targetId==='newsletter'){setNewsletterOpportunityId(draftCaption.opportunityId||'');setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
+    setComposeRevision(revision=>revision+1);
     if (draftCaption.id && !draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status)) {
       resumeIncomingPublication(draftCaption);
       onCaptionConsumed?.();
@@ -5643,6 +5643,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       const result = await api(`/blog/articles?slug=${encodeURIComponent(slug)}`);
       if (latestPublicationSnapshot.current !== openingSnapshot) { setMessage('El artículo no se ha abierto porque has seguido editando. Guarda tus cambios y vuelve a abrirlo.'); return; }
       const next = result.article || article;
+      setComposeRevision(revision=>revision+1);
       setEditingPostId(''); setPublicationContext(next.url ? {sourceUrl:next.url} : {});
       setPublicationTitle(''); setPublicationLinkUrl(''); setPublicationScheduledAt('');
       deletePublicationDraft(); setSavedDraft(null);
@@ -5677,7 +5678,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (!blogArticleDraft.slug) return;
     if (!publicationBodyText(caption)) { setError("Añade el contenido del artículo antes de guardarlo."); return; }
     const newsletter=validatePublicationNewsletter(caption,captionHtml,{id:'blog'});
-    if(!newsletter.ok||!editorialReviewReady){setError(!newsletter.ok?newsletter.checks.find(check=>check.level==='block').detail:'Revisa esta versión con el agente de Mi voz antes de actualizar el artículo.');setComposeStep('review');return;}
+    if(!newsletter.ok){setError(newsletter.checks.find(check=>check.level==='block').detail);setComposeStep('review');return;}
     const intent=confirmOutboundIntent(event,{operation:'blog.update',resourceId:blogArticleDraft.slug,message:`¿Autorizas expresamente actualizar «${blogArticleDraft.title||blogArticleDraft.slug}» en el blog con el texto y la imagen revisados?`});
     if(!intent)return;
     const submittedSnapshot = latestPublicationSnapshot.current;
@@ -5719,6 +5720,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   async function changeComposeStep(step) {
     if (busy || mediaBusy || imageBusy) return;
+    setError('');
     if(step==='review'){
       const prepared=ensureNewsletterContent(caption,captionHtml||(supportsRichCaption?generatedTextToCaptionHtml(caption):''));
       if(prepared.text!==caption||prepared.html!==captionHtml){setCaption(prepared.text);setCaptionHtml(prepared.html);}
@@ -5747,7 +5749,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if(action!=='draft'){
       const newsletter=validatePublicationNewsletter(caption,captionHtml,{...selectedTarget,options:{linkedinMode,title:publicationTitle}});
       if(!newsletter.ok){setError(newsletter.checks.find(check=>check.level==='block').detail);setComposeStep('content');return;}
-      if(action==='publish'&&!editorialReviewReady){setError('Revisa esta versión con el agente de Mi voz antes de publicar.');setComposeStep('review');return;}
     }
     if (action !== "draft" && selectedTarget.id === "instagram" && caption.length > 2200) {
       setError("El pie de foto supera los 2200 caracteres de Instagram. Acórtalo antes de enviar; no se recortará automáticamente.");
@@ -6134,6 +6135,16 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const targetPending = ["pending", "attention"].includes(selectedChannel?.level || "") && ["pinterest", "instagram"].includes(selectedTarget.id) && selectedConnectionCheck?.level !== 'ok';
   const preflightChecking = !preflight || preflight.level === 'checking';
   const preflightBlocked = preflightChecking || preflight?.level === 'block' || preflight?.checks?.some((check) => check.level === "block");
+  const blockField=/title/.test(blockingCheck?.id||'')?'title':/^(?:caption|newsletter-)/.test(blockingCheck?.id||'')?'text':/^(?:media|image|video)$/.test(blockingCheck?.id||'')?'media':'checks';
+  function focusPublicationBlock(){
+    if(blockField==='checks'){preflightRef.current?.scrollIntoView({block:'center'});preflightRef.current?.focus({preventScroll:true});return;}
+    void changeComposeStep(blockField==='media'?'media':'content');
+    requestAnimationFrame(()=>{
+      if(blockField==='title')document.querySelector('.publication-title-field input')?.focus();
+      else if(blockField==='text')[...document.querySelectorAll('.publication-editor-layout textarea.instagram-caption, .publication-editor-layout [contenteditable="true"]')].find(element=>element.offsetParent!==null)?.focus();
+      else document.querySelector('.publication-media-actions')?.scrollIntoView({block:'center'});
+    });
+  }
   const previewMediaFit = "contain";
   const publishButtonLabel = (() => {
     if (selectedTarget.unavailable) return "DESTINO NO DISPONIBLE";
@@ -6158,7 +6169,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   <Button
                     type="button"
                     kind="primary"
-                    disabled={disabled || mediaBusy || imageBusy || publishContentMissing || !newsletterValidation.ok || !editorialReviewReady || !selectedTarget.webhookPath || targetPending || preflightBlocked}
+                    disabled={disabled || mediaBusy || imageBusy || publishContentMissing || !newsletterValidation.ok || !selectedTarget.webhookPath || targetPending || preflightBlocked}
                     onClick={event => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit(event) : submit("publish",{event}))}
                   >
                     {busy === "publish" || busy === "blog-save"
@@ -6337,8 +6348,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             <p>Comprueba las normas antes de compartir. Si prohíben promoción o enlaces de suscripción, esta política es incompatible con ese destino; no se habilita un envío automático.</p>
             {imageUrl&&<p><a href={imageUrl} target="_blank" rel="noreferrer">Abrir archivo de acompañamiento</a></p>}
             {brainTools}
-            <EditorialReview api={api} payload={editorialReviewPayload} disabled={Boolean(busy)||!newsletterValidation.ok} onState={setEditorialReviewState}/>
-            <div className="vis-acciones"><button type="button" className="button" disabled={Boolean(busy)||!caption.trim()} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" className="button" disabled={!caption.trim()||!newsletterValidation.ok||!editorialReviewReady} onClick={()=>copyPostCaption({caption})}>Copiar texto</button>{manualDestination.communityUrl&&<a className="button" href={manualDestination.communityUrl} target="_blank" rel="noreferrer">Abrir comunidad para revisar ↗</a>}</div>
+            <EditorialReview key={composeRevision+':'+editingPostId} api={api} payload={editorialReviewPayload} disabled={Boolean(busy)} onAction={clearEditorialFeedback}/>
+            <div className="vis-acciones"><button type="button" className="button" disabled={Boolean(busy)||!caption.trim()} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" className="button" disabled={!caption.trim()||!newsletterValidation.ok} onClick={()=>copyPostCaption({caption})}>Copiar texto</button>{manualDestination.communityUrl&&<a className="button" href={manualDestination.communityUrl} target="_blank" rel="noreferrer">Abrir comunidad para revisar ↗</a>}</div>
             <label>Enlace de lo que ya publiqué<input type="url" value={manualPublicUrl} onChange={event=>setManualPublicUrl(event.target.value)} placeholder="https://…" /></label>
             <div className="vis-acciones"><button type="button" className="button primary" disabled={Boolean(busy)||!caption.trim()||!/^https?:\/\//i.test(manualPublicUrl)} onClick={registerManualPublication}>{busy==='manual-register'?'Registrando…':'Registrar publicación manual'}</button><button type="button" className="button" disabled={Boolean(busy)} onClick={()=>{if(!publicationDirty||window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?'))reset();}}>Nueva publicación</button></div>
           </section>
@@ -6601,7 +6612,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
-                {composeStep==='review'&&<EditorialReview api={api} payload={editorialReviewPayload} disabled={Boolean(busy)||mediaBusy||imageBusy||!newsletterValidation.ok} onState={setEditorialReviewState}/>}
                 <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}
                   {preflight?.preview?.title && <h4>{preflight.preview.title}</h4>}
                   {preflight?.preview?.kind==='blog' && <><p><strong>Resumen de la tarjeta:</strong> {preflight.preview.excerpt}</p><p><strong>Entradilla:</strong> {preflight.preview.lede}</p></>}
@@ -6610,7 +6620,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   {(preflight?.preview?.linkUrl||publicationLinkUrl) && selectedTarget.id === 'pinterest' && <p>Enlace de destino: <a href={preflight?.preview?.linkUrl||publicationLinkUrl} target="_blank" rel="noreferrer">{preflight?.preview?.linkUrl||publicationLinkUrl}</a></p>}
                   {preflight?.preview ? <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{__html:sanitizeCaptionHtml(preflight.preview.bodyHtml || generatedTextToCaptionHtml(preflight.preview.text || 'Falta el texto de la publicación.'))}}/> : !supportsRichCaption ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}
                   {publishContentMissing && <p role="alert">Falta contenido: el cierre de newsletter es solo la plantilla.</p>}
-                  <button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
+                  <button type="button" onClick={()=>changeComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>changeComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>
 
 
                 {preflightChecking && <p className="notice publication-checking" role="status">Comprobando texto, archivo y conexión de entrega…</p>}
@@ -6636,6 +6646,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   </div>
                 ) : null}
 
+                <EditorialReview key={composeRevision+':'+editingPostId} api={api} payload={editorialReviewPayload} active={composeStep==='review'} disabled={Boolean(busy)||mediaBusy||imageBusy} onAction={clearEditorialFeedback}/>
                 <div className="instagram-actions panel">
                   <details className="publication-schedule-options"><summary>Programar para otra fecha</summary>
                   <label className="publication-schedule-field">
@@ -6710,7 +6721,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             </div>
             <footer className="publication-flow-navigation" aria-label="Acciones de la publicación">
               {error && <p className="publication-action-error" role="alert">{error}</p>}
-              {composeStep === 'review' && !preflightChecking && blockingCheck && <p className="publication-action-hint">{blockingCheck.label}. <button type="button" onClick={() => { preflightRef.current?.scrollIntoView({block:'center'}); preflightRef.current?.focus({preventScroll:true}); }}>Ver comprobaciones</button></p>}
+              {composeStep === 'review' && !preflightChecking && blockingCheck && <p className="publication-action-hint">La entrega está bloqueada por: {blockingCheck.label}. {blockingCheck.detail} <button type="button" onClick={focusPublicationBlock}>{blockField==='title'?'Editar título':blockField==='text'?'Editar texto':blockField==='media'?'Revisar archivo':'Ver conexión y comprobaciones'}</button></p>}
+              {composeStep==='review'&&!preflightChecking&&!blockingCheck&&<p className="publication-action-hint">Publicar autoriza esta entrega. No tienes que aceptar sugerencias de Mi voz.</p>}
               <span className="publication-save-status" role="status">{busy === 'draft' ? 'Guardando en Flow…' : mediaBusy ? 'Preparando el archivo final…' : publicationDirty ? 'Cambios sin guardar · recuperación local' : editingPostId ? 'Guardado en Flow' : blogArticleDraft.slug ? 'Artículo del blog cargado' : 'Nueva publicación'}</span>
               <button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy||(!caption.trim()&&!imageUrl)} onClick={saveWorkspaceDraft}>{editingPostId ? "Guardar cambios" : "Guardar borrador"}</button>
               {composeStep!=='content' && <button type="button" disabled={Boolean(busy)||mediaBusy||imageBusy} onClick={()=>changeComposeStep(composeStep==='review'?'media':'content')}>Anterior</button>}

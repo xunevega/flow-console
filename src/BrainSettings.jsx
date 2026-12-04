@@ -25,13 +25,12 @@ export default function BrainSettings({api}){
   </div>
   <p className="brain-small">Ambas intensidades deben respetar las fuentes. No permiten inventar resultados, cifras, urgencia ni beneficios demostrados.</p>
   <fieldset className="brain-control-required"><legend>Requisitos de las publicaciones</legend>
-   <label><input type="checkbox" checked={editorialControl.enabled===true} disabled readOnly/><span>Control editorial previo a la publicación</span></label>
    <label><input type="checkbox" checked={editorialControl.technicalDepth==='teaser'} disabled readOnly/><span>Avance técnico en público; reservar el desarrollo para la newsletter</span></label>
    <label><input type="checkbox" checked={editorialControl.programmingBridge==='when_relevant'} disabled readOnly/><span>Conectar con programación cuando el tema lo permita</span></label>
    <label><input type="checkbox" checked={editorialControl.newsletterRequired===true&&editorialControl.inBodyInvite===true} disabled readOnly/><span>Invitación a la newsletter dentro del texto</span></label>
    <label><input type="checkbox" checked={editorialControl.subscriptionSection===true} disabled readOnly/><span>Apartado «Suscríbete a la newsletter»</span></label>
   </fieldset>
-  <p className="brain-small">Son requisitos fijos del control. El resultado de cada revisión se consulta en la publicación correspondiente.</p>
+  <p className="brain-small">Cerebro utiliza estos criterios al redactar. Pedir una revisión adicional a Mi voz es opcional: puedes ignorar sus sugerencias y publicar tu texto. Tu clic en Publicar autoriza el envío.</p>
   <label className="brain-control-url">Enlace de suscripción<input type="url" value={NEWSLETTER_SIGNUP_URL} readOnly aria-readonly="true"/></label>
   <label className="brain-control-notes">Matices para el control<textarea rows={4} maxLength={3000} disabled={busy} value={editorialControl.notes||''} onChange={e=>setEditorialControl(v=>({...v,notes:e.target.value}))} placeholder="Qué preservar de tu reputación, cómo despertar interés o qué desarrollo reservar…"/></label>
   <p className="brain-small">{(editorialControl.notes||'').length}/3.000 caracteres. Se guarda como preferencia explícita, sin atribuirla a un aprendizaje anterior.</p>

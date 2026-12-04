@@ -658,7 +658,7 @@ export function montarVisibilidad(app, dependencias) {
   montarRadar(app, { ...d, leerVisibilidad: leer, readDistributionSites: async () => { try { return JSON.parse(await fs.readFile(path.join(d.dataDirectory,"distribucion.json"),"utf8")).sitios || []; } catch(error) { if(error.code === "ENOENT")return []; throw error; } } });
   const { requireAuth } = d;
   d.outbound?.register('blog.visibility.publish',()=>{
-    throw Object.assign(new Error('Continúa en Publicación para revisar el texto, la suscripción y el informe de Mi voz antes de autorizar el artículo. El borrador se conserva.'),{status:409,code:'PUBLICATION_EDITOR_REQUIRED'});
+    throw Object.assign(new Error('Continúa en Publicación para ver la versión final y publicarla con tu clic. El borrador se conserva.'),{status:409,code:'PUBLICATION_EDITOR_REQUIRED'});
   });
   const responder = (fn) => async (req, res) => {
     try {

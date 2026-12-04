@@ -32,7 +32,11 @@ export function createEditorialReviewer({readSettings,readVoice,modelReview,stor
   const payload=normalizeEditorialPayload(input),revision=editorialRevision(payload);
   const [settingsSnapshot,voiceSnapshot]=await Promise.all([readSettings().then(copy),readVoice().then(copy)]);
   if(!settingsSnapshot?.value||!voiceSnapshot?.value||!Array.isArray(voiceSnapshot.value.lecciones)||!Array.isArray(voiceSnapshot.value.ejemplos)||typeof voiceSnapshot.value.reglas!=='string')throw failure('No se pudieron congelar los criterios y la voz del autor.');
-  const control=normalizeEditorialControl(settingsSnapshot.value.editorialControl),policyHash=digest({control,rules:settingsSnapshot.value.rules||{}}),voiceHash=digest(voiceSnapshot.value);
+  const control=normalizeEditorialControl(settingsSnapshot.value.editorialControl);
+  // Whether the author asks for advice is a UI decision, not a change to the
+  // assessment criteria. Keep existing paid-for observations reusable.
+  const assessmentControl=Object.fromEntries(Object.entries(control).filter(([key])=>key!=='reviewRequired'));
+  const policyHash=digest({control:assessmentControl,rules:settingsSnapshot.value.rules||{}}),voiceHash=digest(voiceSnapshot.value);
   const contract={settingsVersion:settingsSnapshot.version??null,voiceVersion:voiceSnapshot.version??null,policyHash,voiceHash,maxModelCalls:1,maxOutputTokens:maxTokens,processingTimeoutMs:processingMs,judgment:'editorial-model-evaluation',truthVerified:false,mediaReviewed:false};
   const key=digest({revision,policyVersion:contract.settingsVersion,policyHash,voiceVersion:contract.voiceVersion,voiceHash});
   return{payload,revision,settingsSnapshot,voiceSnapshot,control,contract,key};

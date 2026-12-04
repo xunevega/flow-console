@@ -299,17 +299,10 @@ for(const [route,method] of [['/api/brain/editorial-review','review'],['/api/bra
     const payload=cleanPublicationPayload({...req.body,action:'publish'});
     marcarEnlaces(payload);
     const report=isExecutor()?await remote(route,{method:'POST',body:payload}):await editorialReviewer[method](payload);
-    if(method==='review'&&['failed','expired','unavailable'].includes(report.status))await registrarAtasco({key:'editorial-review:'+report.revision,operation:'editorial.review',resourceId:report.revision,code:'EDITORIAL_REVIEW_INCOMPLETE',reason:report.error||'La revisión editorial no se completó bajo su contrato.',source:'Mi voz',actionRequired:'Revisa el motivo y el contrato de Mi voz. El aviso no autoriza ni reanuda publicaciones.'}).catch(error=>console.error('Aviso de revisión pendiente:',error.message));
     res.json(report);
   }catch(error){
-    if(method==='review'&&(!error.status||error.status>=500))await registrarAtasco({key:'editorial-review-unavailable',operation:'editorial.review',code:'EDITORIAL_REVIEW_UNAVAILABLE',reason:error.message,source:'Mi voz',actionRequired:'Revisa la conexión o los criterios del agente. No se repite automáticamente la consulta ni se publica.'}).catch(()=>{});
     res.status(error.status||503).json({error:error.message,code:error.code||'EDITORIAL_REVIEW_UNAVAILABLE'});
   }});
-}
-async function requireEditorialReview(payload){
-  const report=isExecutor()?await remote('/api/brain/editorial-review/check',{method:'POST',body:payload}):await editorialReviewer.check(payload);
-  if(!report.ready)throw Object.assign(new Error('Revisa esta versión con el agente de Mi voz antes de autorizar su publicación. '+(report.error||'')),{status:409,code:'EDITORIAL_REVIEW_REQUIRED'});
-  return report;
 }
 mountKnowledge(app,{requireAuth,service:knowledge});
 app.use((req, res, next) => {
@@ -3497,7 +3490,7 @@ function targetIcon(name) {
   return (words[0]?.[0] || "P").toUpperCase() + (words[1]?.[0] || words[0]?.[1] || "").toUpperCase();
 }
 
-function cleanPublicationTarget(value) {
+function cleanPublicationTarget(value, { includeLifecycle = true } = {}) {
   const name = String(value?.name || "").trim().slice(0, 48);
   const id = String(value?.id || name.toLowerCase().replace(/[^a-z0-9]+/gi, "-") || crypto.randomUUID())
     .replace(/^-+|-+$/g, "")
@@ -3511,8 +3504,10 @@ function cleanPublicationTarget(value) {
     webhookPath: cleanWebhookPath(value?.webhookPath),
     icon: String(value?.icon || targetIcon(name)).trim().slice(0, 3),
     builtIn: Boolean(value?.builtIn),
-    createdAt: value?.createdAt || new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
+    ...(includeLifecycle ? {
+      createdAt: value?.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    } : {}),
   };
 }
 
@@ -3593,7 +3588,7 @@ function cleanPublicationPayload(value) {
     webhookPath: value?.target?.webhookPath || "",
     icon: value?.target?.icon || "",
     builtIn: value?.target?.builtIn,
-  });
+  }, { includeLifecycle: false });
   const caption = String(value?.caption || "").trim();
   const captionHtml = cleanPublicationHtml(value?.captionHtml);
   const linkedinMode = value?.options?.linkedinMode === "article" || value?.linkedinMode === "article" ? "article" : "post";
@@ -5944,7 +5939,6 @@ async function approvedPublicationEnvelope({payload,req}) {
   marcarEnlaces(cleaned);
   const newsletter=validatePublicationNewsletter(cleaned.caption,cleaned.captionHtml,{...target,options:cleaned.options});
   if(!newsletter.ok)throw Object.assign(new Error(newsletter.checks.find(check=>check.level==='block').detail),{status:400,code:'PUBLICATION_NEWSLETTER_INVALID',checks:newsletter.checks});
-  await requireEditorialReview(cleaned);
   if(!cleaned.originalCaption?.trim())cleaned.originalCaption=cleaned.caption;
   const media=await frozenOutboundMedia([cleaned.imageUrl,cleaned.videoUrl,...outboundHtmlMedia(cleaned.captionHtml)],req);
   const ancestors=[];
@@ -5963,7 +5957,6 @@ outbound.register('blog.update',async({resourceId,payload,req})=>{
   const html=String(payload.body||payload.content||payload.html||payload.captionHtml||payload.htmlContent||'');
   const newsletter=validatePublicationNewsletter(publicationTextFromHtml(html),html,{id:'blog'});
   if(!newsletter.ok)throw Object.assign(new Error(newsletter.checks.find(check=>check.level==='block').detail),{status:400,code:'PUBLICATION_NEWSLETTER_INVALID',checks:newsletter.checks});
-  await requireEditorialReview(cleanPublicationPayload({action:'publish',targetId:'blog',caption:publicationTextFromHtml(html),captionHtml:html,imageUrl:payload.image_url||'',options:{blogArticleDraft:payload}}));
   return{operation:'blog.update',resourceId,target:resourceId,payload,media:await frozenOutboundMedia([payload.image_url,payload.media_url,payload.imageUrl,payload.videoUrl,...outboundHtmlMedia([payload.body,payload.content,payload.html,payload.captionHtml,payload.htmlContent].filter(Boolean).join('\n'))],req)};
 });
 app.get('/api/outbound/session',requireAuth,(req,res)=>{try{res.json(outbound.session(req));}catch(error){res.status(error.status||403).json({error:error.message});}});

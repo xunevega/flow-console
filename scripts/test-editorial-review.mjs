@@ -1,6 +1,7 @@
 // Isolated service contracts. All model calls are stubs; no network, database,
 // browser, email, social actuator or authorization issuer is available here.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import {createEditorialReviewer,postgresEditorialReviewStore} from '../brain/editorial-review.mjs';
 import {DEFAULT_EDITORIAL_CONTROL} from '../brain/editorial-agent.mjs';
 import {ensureNewsletterContent,NEWSLETTER_BODY_INVITATION,NEWSLETTER_FOOTER} from '../publication-content.mjs';
@@ -9,6 +10,7 @@ const clone=value=>structuredClone(value),sentence='Un proceso útil se diseña 
 const keys=['purpose','attention','technicalReserve','programmingBridge'];
 const goodCriteria=(quote=sentence)=>Object.fromEntries(keys.map(key=>[key,{status:'pass',quote,reason:'La pieza aporta un criterio concreto y comprensible.',suggestion:''}]));
 const response=criteria=>({text:JSON.stringify({criteria}),generationId:'local-generation'});
+const adviceOnly=report=>{for(const key of ['approvalId','approvalToken','scopeHash','canPublish','authorized'])assert.equal(Object.hasOwn(report,key),false,'An editorial result is advice, never permission to publish');};
 function memoryStore(){
  const records=new Map(),claimedKeys=new Set();let failClaim=false,failFinish=false;
  return{records,claimedKeys,setFailClaim:value=>{failClaim=value;},setFailFinish:value=>{failFinish=value;},
@@ -30,7 +32,12 @@ try{
  const f=setup(),p=payload(),unchanged=clone(p);const missing=await f.reviewer.check(p);assert.equal(missing.ready,false);assert.equal(missing.status,'not_reviewed');assert.equal(missing.coverage.captionReviewed,false);assert.equal(f.calls(),0);
  const [first,concurrent]=await Promise.all([f.reviewer.review(p),f.reviewer.review(p)]);assert.equal(first.ready,true);assert.equal(concurrent.ready,true);assert.equal(f.calls(),1);assert.equal(concurrent.cached,true);assert.equal(first.contract.maxModelCalls,1);assert(first.contract.maxOutputTokens<=2000);assert.equal(first.contract.mediaReviewed,false);assert.equal(first.contract.truthVerified,false);assert.equal(first.coverage.captionReviewed,true);assert.equal(first.coverage.titleReviewed,true);assert.equal(first.coverage.htmlReviewed,false);assert.deepEqual(p,unchanged,'Review must not rewrite the publication');
  assert.equal((await f.reviewer.review(p)).cached,true);assert.equal((await f.reviewer.check(p)).ready,true);assert.equal(f.calls(),1);
+ const legacyControl={...DEFAULT_EDITORIAL_CONTROL};delete legacyControl.reviewRequired;
+ const canonical=value=>value&&typeof value==='object'&&!Array.isArray(value)?Object.fromEntries(Object.keys(value).sort().map(key=>[key,canonical(value[key])])):value;
+ const legacyPolicyHash=crypto.createHash('sha256').update(JSON.stringify(canonical({control:legacyControl,rules:f.settings.value.rules}))).digest('hex');
+ assert.equal(first.contract.policyHash,legacyPolicyHash,'Making advice optional preserves existing observations without another model call');
  assert(!JSON.stringify(first).includes('OWNER_RULE_ONLY'));assert(!JSON.stringify(first).includes('OWNER_VOICE_ONLY'));assert(!JSON.stringify(first).includes('approvalToken'));assert(!JSON.stringify(first).includes('settingsSnapshot'));
+ adviceOnly(first);adviceOnly(missing);
  const request=f.requests[0];assert.equal(request.editorialScope,'review');assert.equal(request.editorialTarget,'instagram');assert.equal(request.editorialReviewSources.voiceSnapshot.version,7);assert.equal(request.json,true);assert(request.messages[1].content.startsWith('BORRADOR EXACTO'));assert(request.messages[0].content.includes('No inventes beneficios medidos.'));assert(request.messages[0].content.includes('Ejemplo íntegro 3'));assert(!request.messages[0].content.includes('Ejemplo íntegro 4'));assert(!request.messages[0].content.includes('DO_NOT_SEND_CORRECTION_BEFORE'));
  for(const change of [value=>{value.caption+=' Otra frase.';},value=>{value.imageUrl+='-different';},value=>{value.captionHtml='<p>Versión HTML diferente</p>';},value=>{value.options.title+=' diferente';}]){const changed=clone(p);change(changed);assert.equal((await f.reviewer.check(changed)).ready,false);assert.equal(f.calls(),1,'Check must never invoke the model');}
  f.settings.version++;assert.equal((await f.reviewer.check(p)).ready,false);await f.reviewer.review(p);assert.equal(f.calls(),2);f.voice.version++;assert.equal((await f.reviewer.check(p)).ready,false);await f.reviewer.review(p);assert.equal(f.calls(),3);f.voice.value.reglas+=' Cambio sin versión';assert.equal((await f.reviewer.check(p)).ready,false,'Voice content hash also binds the snapshot');
@@ -44,8 +51,9 @@ try{
  }
  const titleQuote='Una idea antes de automatizar',titleReview=setup({model:async()=>response(goodCriteria(titleQuote))});assert.equal((await titleReview.reviewer.review(payload())).ready,true,'A real publication title can carry the hook');
  const notTechnical=setup({model:async()=>response({...goodCriteria(),technicalReserve:{status:'not_applicable',quote:'',reason:'Es una reflexión personal, sin un desarrollo técnico que reservar.',suggestion:''},programmingBridge:{status:'not_applicable',quote:'',reason:'El tema personal no ofrece una conexión pertinente con programación.',suggestion:''}})});assert.equal((await notTechnical.reviewer.review(payload())).ready,true);
- const revise=setup({model:async()=>response({...goodCriteria(),attention:{status:'revise',quote:'',reason:'Falta un inicio con interés reconocible.',suggestion:'Abre con la pregunta concreta que resuelve el texto.'}})});const revised=await revise.reviewer.review(payload());assert.equal(revised.ready,false);assert.equal(revised.status,'revise');assert.equal(revised.coverage.captionReviewed,true);
- const offline=setup({model:async()=>{throw Error('Local unavailable model fixture');}});assert.equal((await offline.reviewer.review(payload())).status,'failed');await offline.reviewer.review(payload());assert.equal(offline.calls(),1);
+ const revise=setup({model:async()=>response({...goodCriteria(),attention:{status:'revise',quote:'',reason:'Falta un inicio con interés reconocible.',suggestion:'Abre con la pregunta concreta que resuelve el texto.'}})});const revised=await revise.reviewer.review(payload());assert.equal(revised.ready,false);assert.equal(revised.status,'revise');assert.equal(revised.coverage.captionReviewed,true);adviceOnly(revised);
+ const offline=setup({model:async()=>{throw Error('Local unavailable model fixture');}});const failedAdvice=await offline.reviewer.review(payload());assert.equal(failedAdvice.status,'failed');adviceOnly(failedAdvice);await offline.reviewer.review(payload());assert.equal(offline.calls(),1);
+ const noSource=setup();const unavailable=createEditorialReviewer({...noSource.dependencies,readSettings:async()=>{throw Error('No settings available in isolated fixture');}});const unavailableAdvice=await unavailable.review(payload());assert.equal(unavailableAdvice.status,'unavailable');assert.equal(unavailableAdvice.ready,false);adviceOnly(unavailableAdvice);assert.equal(noSource.calls(),0);
 
  let enteredStale,releaseStale;const staleStarted=new Promise(resolve=>{enteredStale=resolve;}),stale=setup({model:async()=>{enteredStale();await new Promise(resolve=>{releaseStale=resolve;});return response(goodCriteria());}});
  const late=stale.reviewer.review(payload());await staleStarted;stale.advance(120001);assert.equal((await stale.reviewer.check(payload())).status,'failed');releaseStale();assert.equal((await late).ready,false,'A late model result cannot revive an expired reservation');assert.equal(stale.calls(),1);

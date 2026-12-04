@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
 import {NEWSLETTER_SIGNUP_URL} from '../publication-content.mjs';
 
-export const DEFAULT_EDITORIAL_CONTROL=Object.freeze({enabled:true,objective:'reputation_or_commercial',attention:'moderate',technicalDepth:'teaser',programmingBridge:'when_relevant',newsletterRequired:true,inBodyInvite:true,subscriptionSection:true,notes:''});
+export const DEFAULT_EDITORIAL_CONTROL=Object.freeze({enabled:true,reviewRequired:false,objective:'reputation_or_commercial',attention:'moderate',technicalDepth:'teaser',programmingBridge:'when_relevant',newsletterRequired:true,inBodyInvite:true,subscriptionSection:true,notes:''});
 const invalid=message=>Object.assign(new Error(message),{status:400});
 export function normalizeEditorialControl(value){
   if(value!==undefined&&(!value||typeof value!=='object'||Array.isArray(value)))throw invalid('Los criterios editoriales deben ser un objeto.');
-  const control={...DEFAULT_EDITORIAL_CONTROL,...value};
+  const control={...DEFAULT_EDITORIAL_CONTROL,...value,reviewRequired:false};
   if(!['reputation_or_commercial','reputation','commercial'].includes(control.objective)||!['moderate','strong'].includes(control.attention))throw invalid('Revisa el objetivo y la intensidad editorial.');
-  for(const key of ['enabled','newsletterRequired','inBodyInvite','subscriptionSection'])if(control[key]!==true)throw invalid('El contrato exige control editorial y suscripción en las publicaciones.');
+  for(const key of ['enabled','newsletterRequired','inBodyInvite','subscriptionSection'])if(control[key]!==true)throw invalid('Se mantienen los criterios de redacción y la suscripción solicitados por el autor.');
   if(control.technicalDepth!=='teaser'||control.programmingBridge!=='when_relevant')throw invalid('El contrato exige reservar el desarrollo técnico y conectar con programación cuando proceda.');
   if(typeof control.notes!=='string'||control.notes.length>3000)throw invalid('Los matices editoriales admiten hasta 3.000 caracteres.');
   return Object.fromEntries(Object.keys(DEFAULT_EDITORIAL_CONTROL).map(key=>[key,key==='notes'?control[key].trim():control[key]]));
@@ -15,7 +15,7 @@ export function normalizeEditorialControl(value){
 export function editorialPolicyInstruction(value,{targetId='',newsletter=false}={}){
   const control=normalizeEditorialControl(value);
   return [
-    'Contrato editorial explícito de Roberto (Mi voz). No autoriza ninguna salida ni sustituye su revisión final.',
+    'Criterios editoriales explícitos de Roberto (Mi voz) para preparar los textos. La revisión adicional del agente es opcional; Roberto decide qué propuestas acepta. Pulsar Publicar es su autorización expresa para enviar la versión que ha leído.',
     'Conserva el esquema de respuesta solicitado. En respuestas mixtas, avance y suscripción se aplican solo al texto publicable de redes/blog/comunidades; el desarrollo de newsletter puede ser completo. No añadas un cierre a etiquetas aisladas, análisis, fichas, evidencias ni instrucciones internas.',
     `Objetivo: ${control.objective==='reputation'?'reforzar reputación y criterio propio':control.objective==='commercial'?'despertar interés comercial por una oferta real':'reforzar reputación o despertar interés comercial por una oferta real, según la pieza'}. Cada pieza debe aportar un motivo reconocible para prestar atención.`,
     `Inicio ${control.attention==='strong'?'llamativo':'con curiosidad moderada'}: se permiten preguntas, contraste, tensión y clickbait moderado si el contenido cumple lo prometido. Nunca inventar resultados, autoridad, urgencia, recursos o beneficios. Nada de engaño ni promesas de felicidad o éxito.`,
