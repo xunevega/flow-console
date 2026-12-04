@@ -32,7 +32,7 @@ import { createLinkedIn, LINKEDIN_POST_MAX, linkedinVaAMano } from "./linkedin.m
 import { montarRobotLinkedin, ROBOT_QUEUED, tituloYCuerpo, htmlSinTitulo } from "./robot-linkedin.mjs";
 import { OPCIONES_EDITORIALES } from "./distribucion.mjs";
 import { montarVisibilidad } from "./visibilidad.mjs";
-import { montarMiVoz, instruccionVoz, aprenderDeCorreccion, registrarCorreccion } from "./mivoz.mjs";
+import { montarMiVoz, instruccionVoz, aprenderDeCorreccion, registrarCorreccion, initializeVoiceCorrectionRegistry } from "./mivoz.mjs";
 import { montarAvisosFlow,registrarAtasco } from "./avisos-flow.mjs";
 import {noticeStableId,noticeConversationUrl,noticeCacheView,mergeNoticeCache,resolveCachedNotice,noticeDraftText,noticeTextHash} from "./notices-cache.mjs";
 import { montarNewsletter, escribirNumero } from "./newsletter.mjs";
@@ -8642,6 +8642,10 @@ if (production) {
 }
 
 await finishCutover(dataDirectory);
+if(isBrain())await initializeVoiceCorrectionRegistry({dataDirectory}).catch(async error=>{
+  console.error('Registro de correcciones pendiente:',error.message);
+  await registrarAtasco({key:'voice-correction-registry-init',operation:'preparar registro de correcciones',code:'CORRECTION_REGISTRY_PENDING',source:'Cerebro',reason:'No se pudo completar el esquema del registro de correcciones. Los datos anteriores se conservan.',actionRequired:'Revisa el almacenamiento y el esquema de Mi voz. No se reconstruye un historial ni se ejecuta el modelo para completar el registro.'}).catch(()=>{});
+});
 if(isBrain())await initializeGenerationEvidence().catch(error=>console.error('Instrumentación de generaciones pendiente:',error.message));
 const server = app.listen(port, () => {
   console.log(`Flow Console listening on http://localhost:${port}`);

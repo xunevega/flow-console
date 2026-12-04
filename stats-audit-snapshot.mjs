@@ -21,7 +21,7 @@ export function createStatisticsSnapshotStore({dataDirectory, clock = Date.now, 
   const folder = path.join(dataDirectory, 'audit-statistics');
   const latest = path.join(folder, 'latest.json');
   let serial = Promise.resolve();
-  const capture = statistics => {
+  const capture = (statistics, {backgroundRefresh = false} = {}) => {
     let envelope, serialized;
     try {
       // The exact JSON representation is also what the existing endpoint sends.
@@ -29,7 +29,7 @@ export function createStatisticsSnapshotStore({dataDirectory, clock = Date.now, 
       if (!Number.isInteger(observed.periodo?.year) || !Number.isInteger(observed.periodo?.month)
           || observed.periodo.month < 1 || observed.periodo.month > 12) throw new Error('invalid_period');
       const body = {schemaVersion:1, observedAt:new Date(clock()).toISOString(), period:observed.periodo, statistics:observed,
-        provenance:{kind:'existing_statistics_read', route:'/api/estadisticas', computedAt:observed.generado || null, providerReadsTriggeredBySnapshot:false}};
+        provenance:{kind:backgroundRefresh ? 'existing_background_statistics_refresh' : 'existing_statistics_read', route:backgroundRefresh ? null : '/api/estadisticas', computedAt:observed.generado || null, providerReadsTriggeredBySnapshot:false}};
       const checksum = statisticsSnapshotHash(body);
       envelope = {...body, snapshotId:'statistics:' + checksum, checksum};
       serialized = JSON.stringify(envelope);

@@ -8,9 +8,10 @@
 // y versiones para redes). Se guarda en DATA_DIRECTORY/mi-voz.json.
 
 import crypto from "node:crypto";
-import {isExecutor,remote,brainScope} from "./brain/runtime.mjs";
+import {isBrain,isExecutor,remote,brainScope,readVersionedDocument,writeDocument} from "./brain/runtime.mjs";
 import {createCorrectionService} from "./brain/corrections.mjs";
 import fs from "./brain/storage.mjs";
+import nativeFs from 'node:fs/promises';
 import path from "node:path";
 
 let d = null;
@@ -23,7 +24,42 @@ const MAX_LECCIONES = 40;
 const texto = (v, max) => String(v ?? "").trim().slice(0, max);
 
 const VACIA = { ejemplos: [], reglas: "", lecciones: [], correcciones: [] };
-export const normalizeVoice=value=>({ejemplos:Array.isArray(value?.ejemplos)?value.ejemplos:[],reglas:String(value?.reglas||''),lecciones:Array.isArray(value?.lecciones)?value.lecciones:[],correcciones:Array.isArray(value?.correcciones)?value.correcciones:[]});
+export const normalizeVoice=value=>({...value,ejemplos:Array.isArray(value?.ejemplos)?value.ejemplos:[],reglas:String(value?.reglas||''),lecciones:Array.isArray(value?.lecciones)?value.lecciones:[],correcciones:Array.isArray(value?.correcciones)?value.correcciones:[]});
+
+// Metadata-only initialization: never extracts lessons or fabricates old edits.
+// A native private backup is completed before each optimistic PostgreSQL write.
+export async function initializeVoiceCorrectionRegistry({dataDirectory,read=readVersionedDocument,write=writeDocument,clock=()=>new Date().toISOString()}={}) {
+  if(!isBrain())return {changed:false,skipped:'not-brain-owner'};
+  if(!dataDirectory)throw new Error('Falta el directorio para respaldar Mi voz antes de inicializar su registro.');
+  for(let attempt=0;attempt<3;attempt++){
+    let current,missing=false;
+    try {current=await read('mi-voz.json');}
+    catch(error){if(error.code!=='ENOENT')throw error;missing=true;current={value:structuredClone(VACIA),version:null};}
+    const value=current.value;
+    if(!value||typeof value!=='object'||Array.isArray(value)||!Array.isArray(value.ejemplos)||!Array.isArray(value.lecciones)||typeof value.reglas!=='string')throw new Error('Mi voz no tiene un perfil legado válido. No se sustituye ningún dato.');
+    if(value.correcciones!==undefined&&!Array.isArray(value.correcciones))throw new Error('El registro de correcciones existe con un tipo no válido. No se borra ni se reemplaza.');
+    if(value.correctionCoverage!==undefined){
+      const coverage=value.correctionCoverage;
+      if(!coverage||typeof coverage!=='object'||Array.isArray(coverage)||coverage.version!==1||!Number.isFinite(Date.parse(coverage.initializedAt))||coverage.historyBefore!=='unknown'||!(coverage.sourceVersion===null||Number.isInteger(coverage.sourceVersion))||!Array.isArray(value.correcciones))throw new Error('La procedencia del registro de correcciones no es válida. Requiere revisión; no se reemplaza.');
+      return {changed:false,version:current.version,correctionCoverage:structuredClone(coverage)};
+    }
+    const initializedAt=clock();if(!Number.isFinite(Date.parse(initializedAt)))throw new Error('No se pudo fechar la inicialización de Mi voz.');
+    const next=structuredClone(value);
+    if(next.correcciones===undefined)next.correcciones=[];
+    next.correctionCoverage={version:1,initializedAt,historyBefore:'unknown',source:missing?'new-profile-initialization':value.correcciones===undefined?'legacy-profile-initialization':'registry-coverage-initialization',sourceVersion:current.version,legacyExampleCount:value.ejemplos.length,legacyLessonCount:value.lecciones.length,retainedCorrectionsAtInitialization:next.correcciones.length};
+    const directory=path.join(dataDirectory,'schema-backups');await nativeFs.mkdir(directory,{recursive:true,mode:0o700});
+    const backupPath=path.join(directory,`mi-voz-v${current.version??'missing'}-${crypto.randomUUID()}.json`);
+    const backup=await nativeFs.open(backupPath,'wx',0o600);
+    try {await backup.writeFile(JSON.stringify({document:'mi-voz.json',sourceVersion:current.version,backedUpAt:initializedAt,missing,original:missing?null:value},null,2));await backup.sync();}
+    finally {await backup.close();}
+    for(const folder of [directory,dataDirectory]){const handle=await nativeFs.open(folder,'r');try{await handle.sync();}finally{await handle.close();}}
+    try {
+      const version=await write('mi-voz.json',next,missing?{onlyMissing:true}:{expectedVersion:current.version});
+      if(version===null)throw Object.assign(new Error('El perfil se creó mientras se inicializaba.'),{status:409});
+      return {changed:true,version,sourceVersion:current.version,correctionCoverage:next.correctionCoverage,backupPath};
+    }catch(error){if(error.status!==409||attempt===2)throw error;}
+  }
+}
 
 export async function leerVoz() {
   if (!archivo) return { ...VACIA };

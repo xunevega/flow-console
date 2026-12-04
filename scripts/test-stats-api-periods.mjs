@@ -9,6 +9,7 @@ const RealDate=Date, originalFetch=globalThis.fetch;
 let fixed=RealDate.parse('2026-03-15T10:00:00Z');
 globalThis.Date=class extends RealDate { constructor(...args){super(...(args.length?args:[fixed]));} static now(){return fixed;} };
 const directory=await fs.mkdtemp(path.join(os.tmpdir(),'flow-stats-periods-'));
+await fs.writeFile(path.join(directory,'estadisticas-meses.json'),JSON.stringify({meses:{'2026-01':{umami:{visitas:0},pinterest:{impresiones:0}}}}));
 await fs.writeFile(path.join(directory,'estadisticas-manual.json'),JSON.stringify({entradas:[
  {id:'manual-a',canal:'Instagram',tipo:'publicacion',fecha:'2026-03-10',titulo:'La primera pieza',url:'https://www.instagram.com/p/exact-a/',metricas:{impresiones:20},actualizado:'2026-03-14T11:00:00Z'},
  {id:'manual-b',canal:'Instagram',tipo:'publicacion',fecha:'2026-03-10',titulo:'La segunda pieza',url:'',metricas:{impresiones:30}},
@@ -83,6 +84,9 @@ const server=await new Promise(resolve=>{const s=app.listen(0,'127.0.0.1',()=>re
 async function report(year,month){plan=periodosComparables(year,month);calls.length=0;gaCalls.length=0;const r=await originalFetch(`http://127.0.0.1:${server.address().port}/api/estadisticas?year=${year}&month=${month}&fresco=1`);assert.equal(r.status,200);return r.json();}
 try {
  const current=await report(2026,3);
+ assert.deepEqual(current.anio.find(row=>row.mes===1),{mes:1,visitas:0,pinterest:0},'Preserve observed zero in saved monthly sources');
+ assert.deepEqual(current.anio.find(row=>row.mes===4),{mes:4,visitas:null,pinterest:null},'A missing month is unknown, never an invented zero');
+ assert.equal(current.anio.find(row=>row.mes===3).visitas,40,'Preserve the live annual measurement');assert.equal(current.anio.find(row=>row.mes===3).pinterest,null,'No connected Pinterest measurement stays unknown');
  assert.equal(current.periodo.hasta,'2026-03-15');assert.equal(current.comparacion.anterior.hasta,'2026-02-15');
  assert.equal(gaCalls.find(b=>b.dateRanges.length===2).dateRanges[1].endDate,'2026-02-15');
  const scCalls=calls.filter(c=>c.url.pathname.includes('/searchAnalytics/query'));

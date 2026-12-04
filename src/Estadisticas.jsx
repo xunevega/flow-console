@@ -70,13 +70,14 @@ function Barras({ filas, clave = "visitas", etiqueta = "canal" }) {
 }
 
 function GraficoAnio({ anio, mesActual }) {
+  const medido = (valor) => typeof valor === "number" && Number.isFinite(valor);
   const max = Math.max(1, ...anio.map((m) => m.visitas || 0));
   return (
     <div className="est-anio">
       {anio.map((m) => (
-        <div key={m.mes} className={m.mes === mesActual ? "actual" : ""} title={`${MESES[m.mes - 1]}: ${n(m.visitas)} visitas`}>
-          <b>{m.visitas ? n(m.visitas) : ""}</b>
-          <i style={{ height: `${Math.max(3, ((m.visitas || 0) / max) * 100)}%` }} />
+        <div key={m.mes} className={m.mes === mesActual ? "actual" : ""} title={`${MESES[m.mes - 1]}: ${medido(m.visitas) ? `${n(m.visitas)} visitas` : "Sin datos"}`}>
+          <b>{medido(m.visitas) ? n(m.visitas) : "—"}</b>
+          <i aria-hidden="true" style={{ height: `${medido(m.visitas) ? (m.visitas / max) * 100 : 0}%`, minHeight: 0, visibility: medido(m.visitas) ? "visible" : "hidden" }} />
           <span>{MESES_CORTOS[m.mes - 1]}</span>
         </div>
       ))}

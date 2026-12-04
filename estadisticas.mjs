@@ -954,11 +954,11 @@ async function resumen(year, month) {
     const m = i + 1;
     const vivo = anioFuente.find((x) => x.mes === m);
     const g2 = todos.meses?.[`${year}-${pad(m)}`] || {};
-    const pinMes = g2.pinterest?.impresiones || 0;
+    const pinMes = g2.pinterest?.impresiones ?? null;
     return {
       mes: m,
-      visitas: vivo ? vivo.visitas : (g2.umami?.visitas ?? g2.ga4?.visitas ?? 0),
-      pinterest: m === month && pin.estado === "ok" ? pin.impresiones : pinMes,
+      visitas: vivo ? (vivo.visitas ?? null) : (g2.umami?.visitas ?? g2.ga4?.visitas ?? null),
+      pinterest: m === month && pin.estado === "ok" ? (pin.impresiones ?? null) : pinMes,
     };
   });
 
@@ -1269,8 +1269,11 @@ export function montarEstadisticas(app, dependencias) {
     const m = Number(hoy.slice(5, 7));
     const a = mesAnterior(y, m);
     cache.clear();
-    await resumen(y, m).catch(() => {});
+    const actual = await resumen(y, m).catch(() => null);
     await resumen(a.year, a.month).catch(() => {});
+    // Keep the current result already obtained above; recording evidence must
+    // never add a provider read or replace it with the previous month's result.
+    if (actual) await auditSnapshot.capture(actual, {backgroundRefresh:true}).catch(() => {});
   };
   setTimeout(() => foto(), 60 * 1000).unref?.();
   setInterval(() => foto(), 12 * 3600 * 1000).unref?.();
