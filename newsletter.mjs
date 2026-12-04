@@ -212,6 +212,7 @@ export async function escribirNumero({ notas = "", persistir = true, opportunity
   const dias = ultimo ? Math.max(7, Math.ceil((Date.now() - Date.parse(ultimo.enviado)) / 86400000)) : 45;
   const [voz, articulos] = await Promise.all([instruccionVoz(), articulosRecientes(dias)]);
   const r = await d.openaiChat({
+    editorialScope: 'newsletter', editorialTarget: 'newsletter',
     model: d.openaiTextModel,
     json: true,
     temperature: 0.5,

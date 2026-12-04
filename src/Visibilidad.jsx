@@ -4,11 +4,9 @@ import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChang
 import "./workspace-usability.css";
 import Distribucion from "./Distribucion.jsx";
 import Radar from "./Radar.jsx";
-import {confirmOutboundIntent,withOutboundApproval} from './outbound-approval.js';
 
-// Pantalla de Visibilidad: Flow propone qué escribir, escribe el borrador, y al aprobarlo
-// lo publica en el blog, avisa a los buscadores y deja preparada una versión para cada red.
-// El trabajo lo hace el servidor (visibilidad.mjs); aquí solo se enseña y se aprueba.
+// Visibilidad prepara artículos y versiones. La revisión editorial y la
+// autorización de una publicación se hacen en el editor de Publicación.
 
 const fecha = (iso) => (iso ? new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short" }) : "");
 
@@ -192,7 +190,9 @@ function Borrador({ b, fichas, redes, api, recargar, avisar, onOpenPublication }
   };
   const [ocupado, setOcupado] = useState("");
   const cambiado = titulo !== b.titulo || descripcion !== b.descripcion || cuerpo !== b.cuerpo || imagen !== (b.imagen || "");
-  useUnsavedChanges(cambiado,"el artículo «"+titulo+"»");
+  const clearArticlePending=useUnsavedChanges(cambiado,"el artículo «"+titulo+"»");
+  const editSnapshot=JSON.stringify({titulo,descripcion,cuerpo,imagen}),latestEdit=useRef(editSnapshot);
+  useEffect(()=>{latestEdit.current=editSnapshot;},[editSnapshot]);
   useEffect(()=>{try{if(cambiado)localStorage.setItem('flow-article-draft:'+b.id,JSON.stringify({revision:b.actualizado,titulo,descripcion,cuerpo,imagen}));else localStorage.removeItem('flow-article-draft:'+b.id);}catch{ /* El borrador local no sustituye al guardado en Flow. */ }},[cambiado,b.id,b.actualizado,titulo,descripcion,cuerpo,imagen]);
   const ficha = fichas.find((f) => f.id === b.producto);
 
@@ -208,15 +208,17 @@ function Borrador({ b, fichas, redes, api, recargar, avisar, onOpenPublication }
       setOcupado("");
     }
   };
-  const publicar = async (event) => {
-    const intent=confirmOutboundIntent(event,{operation:'blog.visibility.publish',resourceId:b.id,message:`Autorizo expresamente publicar «${titulo}», con su texto y portada revisados, en el blog de aeternal-flow.es.`});
-    if (!intent) return;
+  const publicar = async () => {
+    if(!onOpenPublication){avisar('El editor de Publicación no está disponible. Conserva el borrador y vuelve a abrir este apartado.',true);return;}
+    const submitted={titulo,descripcion,cuerpo,imagen},snapshot=editSnapshot;
     setOcupado("publicar");
     try {
-      if (cambiado) await api(`/visibilidad/borradores/${b.id}`, { method: "PATCH", body: JSON.stringify({ titulo, descripcion, cuerpo, imagen }) });
-      const r = await withOutboundApproval(api,{operation:'blog.visibility.publish',resourceId:b.id,payload:{},path:`/visibilidad/borradores/${b.id}/publicar`},intent);
+      if (cambiado) await api(`/visibilidad/borradores/${b.id}`, { method: "PATCH", body: JSON.stringify(submitted) });
       await recargar();
-      avisar(`Publicado: ${r.url}`);
+      if(latestEdit.current!==snapshot){avisar('Se guardó la versión anterior. Has seguido editando; guarda los cambios actuales antes de abrir Publicación.');return;}
+      clearArticlePending();
+      try{localStorage.removeItem('flow-article-draft:'+b.id);}catch{ /* La copia local no impide revisar el borrador guardado. */ }
+      onOpenPublication({source:'publication',targetId:'blog',caption:submitted.titulo+'\n\n'+submitted.cuerpo,originalCaption:submitted.titulo+'\n\n'+(b.original||b.cuerpo),imageUrl:submitted.imagen?'/media/publications/'+encodeURIComponent(submitted.imagen):'',blogArticleDraft:{title:submitted.titulo,excerpt:submitted.descripcion,lede:submitted.descripcion},visibilityDraftId:b.id});
     } catch (error) {
       avisar(error.message, true);
     } finally {
@@ -268,7 +270,7 @@ function Borrador({ b, fichas, redes, api, recargar, avisar, onOpenPublication }
               </div>
             </div>
           <div className="vis-acciones">
-            <button type="button" className="button" onClick={publicar} disabled={Boolean(ocupado)}>{ocupado === "publicar" ? "Publicando…" : "Publicar en el blog"}</button>
+            <button type="button" className="button" onClick={publicar} disabled={Boolean(ocupado)||!onOpenPublication}>{ocupado === "publicar" ? "Guardando para revisar…" : "Revisar en Publicación →"}</button>
             <button type="button" className="button ghost" onClick={guardar} disabled={!cambiado || Boolean(ocupado)}>Guardar cambios</button>
             <button type="button" className="button ghost" onClick={borrar} disabled={Boolean(ocupado)}>Borrar borrador</button>
           </div>

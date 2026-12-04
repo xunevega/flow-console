@@ -160,6 +160,7 @@ export default function MiVoz({ api }) {
 
         {voz && (
           <>
+            <section className="mv-advanced" aria-label="Control editorial y configuración de Cerebro"><BrainSettings api={api}/></section>
             <section className="panel est-panel mv-learning">
               <div className="est-panel-cab"><div><h3>Registro de correcciones</h3><p className="est-pie">Guardar o recuperar un texto no confirma aprendizaje. Los análisis se muestran cuando consta su resultado.</p></div><small>{Array.isArray(voz.correcciones) ? voz.correcciones.length : 0} registradas</small></div>
               <div className="mv-filters"><label>Buscar corrección<input type="search" value={buscarCorreccion} onChange={event => { setBuscarCorreccion(event.target.value); setPaginaCorrecciones(0); }} placeholder="Canal o texto corregido…"/></label><label>Resultado<select value={estadoCorreccion} onChange={event => { setEstadoCorreccion(event.target.value); setPaginaCorrecciones(0); }}><option value="todos">Todos</option>{Object.entries(estados).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div>
@@ -241,7 +242,6 @@ export default function MiVoz({ api }) {
             </section>
               </div>
             </details>
-            <section className="mv-advanced" aria-label="Configuración avanzada de Cerebro"><BrainSettings api={api}/></section>
           </>
         )}
       </section>

@@ -16,7 +16,7 @@ fixtures[227]={...fixtures[227],action:'publish',status:'published_by_user_confi
 fixtures[228]={...fixtures[228],action:'schedule',status:'scheduled',scheduledAt:'2099-12-05T10:00:00Z'};
 const due={id:'due-without-connector',targetId:'retired',target:{id:'retired',name:'Canal sin conector',webhookPath:''},action:'schedule',status:'scheduled',caption:'Programación que no debe enviar nada',scheduledAt:'2000-01-01T10:00:00Z',createdAt:'2026-01-01T10:00:00Z'};
 await fs.writeFile(postsFile,JSON.stringify({posts:[...fixtures,due]}));
-await fs.writeFile(preloadFile,`import fs from 'node:fs/promises';globalThis.fetch=async(input)=>{const url=String(typeof input==='string'||input instanceof URL?input:input.url);await fs.appendFile(${JSON.stringify(blockedFile)},JSON.stringify({url})+'\\n');throw Error('All server outbound transport is disabled in this regression test');};`);
+await fs.writeFile(preloadFile,`import fs from 'node:fs/promises';globalThis.fetch=async(input,options={})=>{const url=String(typeof input==='string'||input instanceof URL?input:input.url),method=String(options.method||input?.method||'GET').toUpperCase();await fs.appendFile(${JSON.stringify(blockedFile)},JSON.stringify({url,method})+'\\n');throw Error('All server outbound transport is disabled in this regression test');};`);
 const listener=net.createServer();await new Promise(resolve=>listener.listen(0,'127.0.0.1',resolve));const port=listener.address().port;await new Promise(resolve=>listener.close(resolve));
 const child=spawn(process.execPath,['--import',preloadFile,'server.mjs'],{cwd:repo,env:{...process.env,PORT:String(port),NODE_ENV:'production',DATA_DIRECTORY:directory,CONSOLE_PASSWORD:'history-test',SESSION_SECRET:'history-test-secret',FLOW_ROLE:'test',FLOW_EXECUTOR_ONLY:'true',FLOW_BRAIN_URL:'http://127.0.0.1:1',FLOW_BRAIN_TOKEN:'history-test-token',FLOW_BRAIN_MIGRATE_FROM_LOCAL:'false',FLOW_SIN_TEMPORIZADORES:'1',N8N_URL:'',N8N_API_KEY:'',OPENAI_API_KEY:'',DATABASE_URL:'',EDITORIAL_BRAIN_URL:'',EDITORIAL_BRAIN_API_TOKEN:'',BREVO_API_KEY:'',PUBLICATION_EXTERNAL_WORKER_URL:''},stdio:['ignore','pipe','pipe']});
 let logs='';child.stdout.on('data',chunk=>{logs+=chunk;});child.stderr.on('data',chunk=>{logs+=chunk;});
@@ -32,7 +32,7 @@ try{
   const login=await fetch(base+'/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'history-test'})});assert.equal(login.status,200);
   const headers={cookie:login.headers.getSetCookie().map(value=>value.split(';')[0]).join('; '),'content-type':'application/json'};
   async function call(route,method='GET',body){const response=await fetch(base+route,{method,headers,...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:response.status,data:await response.json()};}
-  for(let attempt=0;(await stored()).find(post=>post.id===due.id)?.status!=='error';attempt++){if(attempt===50)throw Error('Local scheduler did not finish its missing-connector path');await new Promise(resolve=>setTimeout(resolve,50));}
+  assert.deepEqual((await stored()).find(post=>post.id===due.id),due,'A due date does not authorize or change a scheduled publication');
   assert.equal((await assertPreserved()).length,231);
   const history=await call('/api/publications/posts');assert.equal(history.status,200);assert.equal(history.data.posts.length,231);assert.ok(history.data.posts.some(post=>post.id===fixtures[229].id));
   const enriched=enriquecerContenido([{canal:'Blog',url:fixtures[227].publicUrl,metricas:{lecturas:7}}],history.data.posts)[0];assert.equal(enriched.flowPostId,fixtures[227].id);assert.equal(enriched.texto,fixtures[227].caption);
@@ -64,7 +64,10 @@ try{
   assert.equal(blogDiagnostic.data.preview.title,'Título elegido');assert.equal(blogDiagnostic.data.preview.excerpt,'Resumen elegido');assert.equal(blogDiagnostic.data.preview.lede,'Entradilla elegida');assert(blogDiagnostic.data.preview.bodyHtml.includes('Cuerpo que sí pertenece al artículo.'));
   const articleDiagnostic=await call('/api/publications/preflight','POST',{targetId:'linkedin',caption:'Título del artículo\n\nDesarrollo del artículo.',captionHtml:'<h2>Título del artículo</h2><p>Desarrollo del artículo.</p>',options:{linkedinMode:'article'}});
   assert.equal(articleDiagnostic.data.preview.title,'Título del artículo');assert.equal(articleDiagnostic.data.preview.text,'Desarrollo del artículo.');assert.equal(articleDiagnostic.data.preview.bodyHtml,'<p>Desarrollo del artículo.</p>');
-  const blocked=await fs.readFile(blockedFile,'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;});assert.equal(blocked,'','An unknown target or a fixture attempted outbound transport');
+  assert.deepEqual((await stored()).find(post=>post.id===due.id),due,'The due publication remains identical after all API reads and draft operations; no scheduler mutation or execution is permitted');
+  const blocked=await fs.readFile(blockedFile,'utf8').catch(error=>{if(error.code==='ENOENT')return '';throw error;});
+  const attempted=blocked.trim()?blocked.trim().split('\n').map(line=>JSON.parse(line)):[];
+  assert(attempted.every(call=>call.method==='GET'&&call.url==='http://127.0.0.1:1/api/brain/documents/avisos-flow.json'),'An unexpected provider, model or actuator request was attempted; only blocked stalled-notice storage reads are permitted in this fixture');
   console.log('PASS: real isolated executor preserves full history/schedules and analytics identity; unknown targets and footer-only sends reject without writes/transport; blog and LinkedIn article previews use actual delivery metadata; legacy default and arbitrary manual destinations still work. No model or external actions.');
 }finally{
   if(child.exitCode===null){child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));}

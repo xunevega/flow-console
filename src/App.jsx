@@ -16,7 +16,8 @@ import Estadisticas from "./Estadisticas.jsx";
 import Visibilidad from "./Visibilidad.jsx";
 import MiVoz from "./MiVoz.jsx";
 import Newsletter from "./Newsletter.jsx";
-import { NEWSLETTER_SIGNUP_URL, LINKEDIN_NEWSLETTER_FOOTER, publicationBodyText } from "../publication-content.mjs";
+import { NEWSLETTER_SIGNUP_URL, ensureNewsletterContent, validatePublicationNewsletter, publicationBodyText, publicationTextFromHtml } from "../publication-content.mjs";
+import EditorialReview from "./EditorialReview.jsx";
 import { Aviso } from "./AvisosFlow.jsx";
 import { ETIQUETA } from "./notice-types.mjs";
 import {confirmOutboundIntent,withOutboundApproval} from "./outbound-approval.js";
@@ -113,12 +114,6 @@ function escapeHtml(value) {
 
 function plainTextToCaptionHtml(value) {
   return escapeHtml(value).replace(/\n/g, "<br>");
-}
-
-function stripCaptionHtml(value) {
-  const template = document.createElement("template");
-  template.innerHTML = String(value || "");
-  return String(template.content.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 function compactText(value) {
@@ -5208,15 +5203,6 @@ function LearningPreview({ title = "Qué aprende", signals = [], empty = "Sin se
 }
 
 
-function withNewsletterFooter(text, html = "") {
-  const body = String(text || "");
-  if (body.includes(NEWSLETTER_SIGNUP_URL)) return { text: body, html };
-  return {
-    text: `${body}${body.trim() ? "\n\n—\n\n" : "\n\n"}${LINKEDIN_NEWSLETTER_FOOTER}`,
-    html: html ? `${sanitizeCaptionHtml(html)}<p>—</p>${generatedTextToCaptionHtml(LINKEDIN_NEWSLETTER_FOOTER)}` : "",
-  };
-}
-
 function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSaved, initialForumWorkflowId = "", initialForumNoticeId = "", initialForumPublicationMode = false }) {
   const [composeStep,setComposeStep]=useState("content");
   const [composeRevision, setComposeRevision] = useState(0);
@@ -5233,7 +5219,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [manualDestination,setManualDestination]=useState(null);
   const [publicationContext,setPublicationContext]=useState({});
   const [manualPublicUrl,setManualPublicUrl]=useState("");
-  const traceOf=value=>Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId","sourceUrl","contextUrl"].map(key=>[key,value?.[key]||""]));
+  const traceOf=value=>Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId","visibilityDraftId","sourceUrl","contextUrl"].map(key=>[key,value?.[key]||""]));
   const manualOf=value=>(value?.manual||value?.options?.manual)?{id:value.targetId||value.target?.id||"manual",name:value.targetName||value.target?.name||"Comunidad",communityUrl:value.communityUrl||value.options?.communityUrl||value.contextUrl||value.sourceUrl||"",rulesUrl:value.rulesUrl||value.options?.rulesUrl||"",participationType:value.participationType||"post",manual:true,webhookPath:""}:null;
   const [imageUrl, setImageUrlState] = useState("");
   function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); }
@@ -5289,6 +5275,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const [mediaPosition, setMediaPosition] = useState({ x: 0, y: 0 });
   const [preflight, setPreflight] = useState(null);
   const [preflightRevision, setPreflightRevision] = useState(0);
+  const [editorialReviewState, setEditorialReviewState] = useState(null);
   const [visualAnalysis, setVisualAnalysis] = useState(null);
   const [visualBusy, setVisualBusy] = useState(false);
   const [imageBusy, setImageBusy] = useState(false);
@@ -5308,6 +5295,15 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       },
     [targets, selectedTargetId, manualDestination],
   );
+  const editorialReviewPayload = useMemo(() => selectedTarget.id === 'blog' && blogArticleDraft.slug ? {
+    targetId:'blog',caption:publicationTextFromHtml(sanitizeCaptionHtml(captionHtml||generatedTextToCaptionHtml(caption))),captionHtml:sanitizeCaptionHtml(captionHtml||generatedTextToCaptionHtml(caption)),imageUrl,
+    options:{blogArticleDraft:{...blogArticleDraft,minutes:Number(blogArticleDraft.minutes||5),published:Number(blogArticleDraft.published?1:0)}},
+  } : {
+    action:'publish',targetId:selectedTarget.id,target:selectedTarget,caption,captionHtml,imageUrl,videoUrl:['youtube','tiktok'].includes(selectedTarget.id)?imageUrl:'',manual:Boolean(manualDestination),
+    communityUrl:manualDestination?.communityUrl,rulesUrl:manualDestination?.rulesUrl,participationType:manualDestination?.participationType,...publicationContext,
+    options:{title:publicationTitle,linkUrl:publicationLinkUrl,blogArticleDraft:selectedTarget.id==='blog'?blogArticleDraft:undefined,linkedinMode:selectedTarget.id==='linkedin'?linkedinMode:undefined,tiktokMode:selectedTarget.id==='tiktok'?tiktokMode:undefined},
+  }, [selectedTarget,blogArticleDraft,caption,captionHtml,imageUrl,manualDestination,publicationContext,publicationTitle,publicationLinkUrl,linkedinMode,tiktokMode]);
+  const editorialReviewReady = editorialReviewState?.ready === true && editorialReviewState.payloadKey === JSON.stringify(editorialReviewPayload);
 
   const clearPublicationPending = useUnsavedChanges(publisherScreen === 'editor' && publicationDirty, 'la publicación');
   const recoveryJson = JSON.stringify({postId:editingPostId,targetId:selectedTarget.id,targetName:selectedTarget.name,caption,captionHtml,feedbackOriginal,feedbackNote,manualDestination,publicationContext,manualPublicUrl,imageUrl,publicationTitle,publicationLinkUrl,publicationScheduledAt,linkedinMode,tiktokMode,mediaAspect,mediaFit,mediaPosition,blogArticleDraft});
@@ -5331,9 +5327,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setEditingPostId(!draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status) ? (draftCaption.id || draftCaption.postId || '') : '');
     setManualDestination(manualOf(draftCaption)); setPublicationContext(traceOf(draftCaption)); setManualPublicUrl("");
     setPublicationTitle(draftCaption.options?.title || draftCaption.publicationTitle || '');
-    setCaption(String(draftCaption.caption || draftCaption.text || ""));
+    const incomingText=String(draftCaption.caption || draftCaption.text || '');
+    const incomingHtml=draftCaption.captionHtml||((draftCaption.targetId||draftCaption.target?.id)==='blog'?sanitizeCaptionHtml(generatedTextToCaptionHtml(incomingText)):'');
+    const prepared=ensureNewsletterContent(incomingText,String(incomingHtml));
+    setCaption(prepared.text);
     setFeedbackOriginal(String(draftCaption.originalCaption ?? draftCaption.caption ?? draftCaption.text ?? "")); setBrainHashtags([]); setFeedbackNote(String(draftCaption.feedbackNote || "")); setFeedbackReceipt(draftCaption.feedback || null);
-    setCaptionHtml(String(draftCaption.captionHtml || ""));
+    setCaptionHtml(prepared.html);
     const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
     setImageUrl(nextMediaUrl);
     setPublicationLinkUrl(draftCaption.linkUrl || draftCaption.options?.linkUrl || "");
@@ -5657,13 +5656,15 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
         minutes: Number(next.minutes || 5),
         published: Number(next.published ?? 1),
       });
-      setCaption(stripCaptionHtml(next.body || ""));
-      setCaptionHtml(sanitizeCaptionHtml(next.body || ""));
-      setFeedbackOriginal(stripCaptionHtml(next.body || '')); setFeedbackNote(''); setFeedbackReceipt(null);
+      const articleText=publicationTextFromHtml(sanitizeCaptionHtml(next.body||''));
+      const prepared=ensureNewsletterContent(articleText,sanitizeCaptionHtml(next.body || ""));
+      setCaption(prepared.text);
+      setCaptionHtml(prepared.html);
+      setFeedbackOriginal(articleText); setFeedbackNote(''); setFeedbackReceipt(null);
       setImageUrl(next.image_url || "");
       setMediaSource(null);
       setMediaAspect("original");
-      setPublicationDirty(false); clearPublicationPending();
+      setPublicationDirty(prepared.text!==articleText||prepared.html!==sanitizeCaptionHtml(next.body||'')); clearPublicationPending();
       setMessage(`Editando artículo: ${next.title || slug}`);
     } catch (editError) {
       setError(editError.message);
@@ -5675,6 +5676,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   async function saveBlogArticleEdit(event) {
     if (!blogArticleDraft.slug) return;
     if (!publicationBodyText(caption)) { setError("Añade el contenido del artículo antes de guardarlo."); return; }
+    const newsletter=validatePublicationNewsletter(caption,captionHtml,{id:'blog'});
+    if(!newsletter.ok||!editorialReviewReady){setError(!newsletter.ok?newsletter.checks.find(check=>check.level==='block').detail:'Revisa esta versión con el agente de Mi voz antes de actualizar el artículo.');setComposeStep('review');return;}
     const intent=confirmOutboundIntent(event,{operation:'blog.update',resourceId:blogArticleDraft.slug,message:`¿Autorizas expresamente actualizar «${blogArticleDraft.title||blogArticleDraft.slug}» en el blog con el texto y la imagen revisados?`});
     if(!intent)return;
     const submittedSnapshot = latestPublicationSnapshot.current;
@@ -5716,6 +5719,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
 
   async function changeComposeStep(step) {
     if (busy || mediaBusy || imageBusy) return;
+    if(step==='review'){
+      const prepared=ensureNewsletterContent(caption,captionHtml||(supportsRichCaption?generatedTextToCaptionHtml(caption):''));
+      if(prepared.text!==caption||prepared.html!==captionHtml){setCaption(prepared.text);setCaptionHtml(prepared.html);}
+    }
     if (step === "review" && selectedTarget.id === "instagram" && imageUrl && imageUrl !== preparedInstagramUrl) {
       setMediaBusy(true); setError("");
       try {
@@ -5737,6 +5744,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   async function submit(action, options = {}) {
     if (selectedTarget.unavailable) { setError("El destino de este borrador ya no está configurado. Vuelve a Destinos y elige expresamente dónde publicarlo."); return; }
     if (action !== "draft" && !publicationBodyText(caption)) { setError("Añade el contenido de la publicación: el cierre de newsletter es solo la plantilla."); setComposeStep("content"); return; }
+    if(action!=='draft'){
+      const newsletter=validatePublicationNewsletter(caption,captionHtml,{...selectedTarget,options:{linkedinMode,title:publicationTitle}});
+      if(!newsletter.ok){setError(newsletter.checks.find(check=>check.level==='block').detail);setComposeStep('content');return;}
+      if(action==='publish'&&!editorialReviewReady){setError('Revisa esta versión con el agente de Mi voz antes de publicar.');setComposeStep('review');return;}
+    }
     if (action !== "draft" && selectedTarget.id === "instagram" && caption.length > 2200) {
       setError("El pie de foto supera los 2200 caracteres de Instagram. Acórtalo antes de enviar; no se recortará automáticamente.");
       setComposeStep("content"); return;
@@ -5919,14 +5931,15 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       setManualDestination(manualOf(draft)); setPublicationContext(traceOf(draft)); setManualPublicUrl("");
       setSelectedTargetId(draft.target?.id || draft.targetId || selectedTarget.id);
       setFeedbackOriginal(String(draft.originalCaption ?? draft.caption ?? "")); setBrainHashtags([]); setFeedbackNote(String(draft.feedbackNote || "")); setFeedbackReceipt(null);
-      setCaption(String(draft.caption || "")); setCaptionHtml(String(draft.captionHtml || ""));
+      const prepared=ensureNewsletterContent(String(draft.caption || ""),String(draft.captionHtml || ""));
+      setCaption(prepared.text); setCaptionHtml(prepared.html);
       setImageUrl(String(draft.videoUrl || draft.imageUrl || draft.media?.url || "")); setMediaSource(null); setImageEditorOpen(false);
       setPublicationScheduledAt(toDatetimeLocalValue(draft.scheduledAt || draft.options?.draftScheduledAt || ''));
       setPublicationLinkUrl(draft.options?.linkUrl || ""); setLinkedinMode(draft.options?.linkedinMode || "post"); setTiktokMode(draft.options?.tiktokMode || "draft");
       setMediaAspect(draft.options?.mediaAspect || "original"); setMediaFit(draft.options?.mediaFit || "contain"); setMediaPosition(draft.options?.mediaPosition || {x:0,y:0});
       setPublicationTitle(draft.options?.title || '');
       setBlogArticleDraft({slug:"",title:"",category:"Datos",cat_class:"cat-teal",excerpt:"",lede:"",minutes:5,published:1,...(draft.options?.blogArticleDraft || {})});
-      setPublicationDirty(false); clearPublicationPending();
+      setPublicationDirty(prepared.text!==String(draft.caption||'')||prepared.html!==String(draft.captionHtml||'')); clearPublicationPending();
       setPosts(current => current.map(item => item.id === draft.id ? draft : item));
       setComposeStep("content"); setPublisherScreen("editor");
       setMessage(result.wasScheduled ? "Entrega recuperada. La programación está pausada mientras editas; podrás volver a programarla o publicarla." : "Entrega recuperada. Edita el texto y la imagen, y después guarda o publica esta misma entrada.");
@@ -6005,10 +6018,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     const targetId = deliveryResult?.targetId || deliveryResult?.target?.id || selectedTarget.id;
     const manual = manualOf(deliveryResult);
     reset(); setSelectedTargetId(targetId); setManualDestination(manual);
-    if (targetId === 'linkedin') {
-      const emptyTemplate = withNewsletterFooter('');
-      setCaptionState(emptyTemplate.text); setCaptionHtml(emptyTemplate.html);
-    }
+    const emptyTemplate = ensureNewsletterContent('');
+    setCaptionState(emptyTemplate.text); setCaptionHtml(emptyTemplate.html);
     setPublisherScreen('editor');
   }
 
@@ -6022,9 +6033,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setEditingPostId(draft.postId || "");
     setManualDestination(draft.manualDestination || null); setPublicationContext(draft.publicationContext || {}); setManualPublicUrl(draft.manualPublicUrl || "");
     setSelectedTargetId(draft.targetId || "instagram");
-    setCaption(String(draft.caption || ""));
+    const prepared=ensureNewsletterContent(String(draft.caption || ""),String(draft.captionHtml || ""));
+    setCaption(prepared.text);
     setFeedbackOriginal(String(draft.feedbackOriginal ?? draft.caption ?? "")); setBrainHashtags([]); setFeedbackNote(String(draft.feedbackNote || "")); setFeedbackReceipt(null);
-    setCaptionHtml(String(draft.captionHtml || ""));
+    setCaptionHtml(prepared.html);
     setImageUrl(String(draft.imageUrl || ""));
     setPublicationTitle(draft.publicationTitle || '');
     setPublicationLinkUrl(draft.publicationLinkUrl || "");
@@ -6068,7 +6080,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   }
 
   function addNewsletterFooter() {
-    const next = withNewsletterFooter(caption, captionHtml);
+    const next = ensureNewsletterContent(caption, captionHtml);
     setCaption(next.text);
     setCaptionHtml(next.html);
   }
@@ -6080,7 +6092,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     if (changing && !hasContent) reset();
     setManualDestination(null); setManualPublicUrl("");
     if (targetId !== selectedTarget.id) setEditingPostId("");
-    if (targetId === "linkedin") addNewsletterFooter();
+    addNewsletterFooter();
     if (!hasContent) setPublicationDirty(false);
     setSelectedTargetId(targetId);
     setPublisherScreen("editor");
@@ -6102,7 +6114,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     }
     reset(); setSelectedTargetId(post.target?.id || post.targetId || 'instagram');
     setManualDestination(manualOf(post));setPublicationContext(traceOf(post));
-    setCaption(String(post.caption || '')); setCaptionHtml(String(post.captionHtml || ''));
+    const prepared=ensureNewsletterContent(String(post.caption || ''),String(post.captionHtml || ''));
+    setCaption(prepared.text); setCaptionHtml(prepared.html);
     setFeedbackOriginal(String(post.caption || ''));
     setImageUrl(String(post.videoUrl || post.imageUrl || '')); setPublicationTitle(post.options?.title || '');
     setPublicationLinkUrl(post.options?.linkUrl || post.publicUrl || post.finalUrl || '');
@@ -6138,11 +6151,14 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   })();
   const disabled = !caption.trim() || Boolean(busy) || Boolean(selectedTarget.unavailable);
   const publishContentMissing = !publicationBodyText(caption);
+  const newsletterValidation = validatePublicationNewsletter(caption,captionHtml,{...selectedTarget,options:{linkedinMode,title:publicationTitle}});
+  const newsletterStructureReady = newsletterValidation.checks.filter(check=>['newsletter-invitation','newsletter-section','newsletter-url'].includes(check.id)).every(check=>check.level==='ok');
+  const newsletterPanel = <details className="publication-draft-panel"><summary>Newsletter · invitación y cierre obligatorios{newsletterStructureReady?' incluidos':''}</summary><p>La política actual los exige en todas las publicaciones. Se completan en el editor antes de revisar; no se añade texto al enviar.</p><p><a href={NEWSLETTER_SIGNUP_URL} target="_blank" rel="noreferrer">Dirección real de suscripción ↗</a></p>{!newsletterValidation.ok&&<p>{newsletterValidation.checks.find(check=>check.level==='block')?.detail}</p>}<button type="button" onClick={addNewsletterFooter} disabled={Boolean(busy)||newsletterStructureReady}>{newsletterStructureReady?'Invitación y cierre incluidos':'Completar invitación y cierre'}</button></details>;
   const finalPublishAction = (
                   <Button
                     type="button"
                     kind="primary"
-                    disabled={disabled || mediaBusy || imageBusy || publishContentMissing || !selectedTarget.webhookPath || targetPending || preflightBlocked}
+                    disabled={disabled || mediaBusy || imageBusy || publishContentMissing || !newsletterValidation.ok || !editorialReviewReady || !selectedTarget.webhookPath || targetPending || preflightBlocked}
                     onClick={event => (selectedTarget.id === "blog" && blogArticleDraft.slug ? saveBlogArticleEdit(event) : submit("publish",{event}))}
                   >
                     {busy === "publish" || busy === "blog-save"
@@ -6317,9 +6333,12 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
             {publicationContext.contextUrl&&<p><a href={publicationContext.contextUrl} target="_blank" rel="noreferrer">Ver conversación original ↗</a></p>}
             {manualDestination.rulesUrl&&<p><a href={manualDestination.rulesUrl} target="_blank" rel="noreferrer">Consultar normas del sitio ↗</a></p>}
             <label>Texto para revisar<textarea aria-label="Texto para la comunidad" className="publication-text-document" rows={12} value={caption} onChange={event=>setCaption(event.target.value)} /></label>
+            {newsletterPanel}
+            <p>Comprueba las normas antes de compartir. Si prohíben promoción o enlaces de suscripción, esta política es incompatible con ese destino; no se habilita un envío automático.</p>
             {imageUrl&&<p><a href={imageUrl} target="_blank" rel="noreferrer">Abrir archivo de acompañamiento</a></p>}
             {brainTools}
-            <div className="vis-acciones"><button type="button" className="button" disabled={Boolean(busy)||!caption.trim()} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" className="button" disabled={!caption.trim()} onClick={()=>copyPostCaption({caption})}>Copiar texto</button>{manualDestination.communityUrl&&<a className="button" href={manualDestination.communityUrl} target="_blank" rel="noreferrer">Abrir comunidad para publicar ↗</a>}</div>
+            <EditorialReview api={api} payload={editorialReviewPayload} disabled={Boolean(busy)||!newsletterValidation.ok} onState={setEditorialReviewState}/>
+            <div className="vis-acciones"><button type="button" className="button" disabled={Boolean(busy)||!caption.trim()} onClick={saveWorkspaceDraft}>Guardar borrador</button><button type="button" className="button" disabled={!caption.trim()||!newsletterValidation.ok||!editorialReviewReady} onClick={()=>copyPostCaption({caption})}>Copiar texto</button>{manualDestination.communityUrl&&<a className="button" href={manualDestination.communityUrl} target="_blank" rel="noreferrer">Abrir comunidad para revisar ↗</a>}</div>
             <label>Enlace de lo que ya publiqué<input type="url" value={manualPublicUrl} onChange={event=>setManualPublicUrl(event.target.value)} placeholder="https://…" /></label>
             <div className="vis-acciones"><button type="button" className="button primary" disabled={Boolean(busy)||!caption.trim()||!/^https?:\/\//i.test(manualPublicUrl)} onClick={registerManualPublication}>{busy==='manual-register'?'Registrando…':'Registrar publicación manual'}</button><button type="button" className="button" disabled={Boolean(busy)} onClick={()=>{if(!publicationDirty||window.confirm('¿Empezar una publicación nueva y descartar el contenido del editor?'))reset();}}>Nueva publicación</button></div>
           </section>
@@ -6338,12 +6357,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 onUseText={(value) => {
                   const nextText = typeof value === "object" && value !== null ? value.text : value;
                   const nextHtml = typeof value === "object" && value !== null ? value.html : "";
-                  const formatted = selectedTarget.id === "linkedin"
-                    ? withNewsletterFooter(nextText, nextHtml)
-                    : { text: String(nextText || ""), html: nextHtml };
+                  const formatted = ensureNewsletterContent(String(nextText || ""),nextHtml);
                   setCaption(formatted.text);
                   const original = typeof value === "object" && value !== null ? String(value.original ?? nextText ?? "") : String(nextText || "");
-                  setFeedbackOriginal(selectedTarget.id === "linkedin" ? withNewsletterFooter(original).text : original); setFeedbackNote(""); setFeedbackReceipt(null);
+                  setFeedbackOriginal(original); setFeedbackNote(""); setFeedbackReceipt(null);
                   setBrainHashtags(captionHashtags(formatted.text));
                   setCaptionHtml(sanitizeCaptionHtml(formatted.html || generatedTextToCaptionHtml(formatted.text)));
                   setMessage(`Texto aplicado al editor de ${selectedTarget.name}. Puedes revisarlo aquí.`);
@@ -6471,13 +6488,6 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                         Escribir artículo
                       </button>
                     </div>
-                    <div className="publication-draft-panel">
-                      <strong>Plantilla con newsletter</strong>
-                      <p>Escribe tu contenido antes del cierre. El enlace de suscripción ya está incluido y puedes editarlo o quitarlo.</p>
-                      <button type="button" onClick={addNewsletterFooter} disabled={caption.includes(NEWSLETTER_SIGNUP_URL)}>
-                        {caption.includes(NEWSLETTER_SIGNUP_URL) ? "Enlace a la newsletter incluido" : "Añadir cierre de newsletter"}
-                      </button>
-                    </div>
                   </div>
                 )}
                 {selectedTarget.id === "tiktok" && (
@@ -6562,6 +6572,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                 )}
                 {selectedTarget.id === "pinterest" && <label>Enlace de destino del pin<input type="url" value={publicationLinkUrl} onChange={e => setPublicationLinkUrl(e.target.value)} placeholder="https://…" /></label>}
                 {['pinterest','youtube'].includes(selectedTarget.id) && <label className="publication-title-field">{selectedTarget.id === 'pinterest' ? 'Título del pin' : 'Título del vídeo'}<input value={publicationTitle} maxLength={100} onChange={event => setPublicationTitle(event.target.value)} placeholder="Título que aparecerá en el destino" /></label>}
+                {publishContentMissing&&<p>Escribe tu publicación antes de la invitación. El cierre ya está preparado y no cuenta como contenido propio.</p>}
                 {!supportsRichCaption ? <div className="caption-editor"><p>{selectedTarget.name} recibe texto, saltos de línea, emojis y hashtags. Los colores y tamaños no se envían.</p><textarea aria-label={['pinterest','youtube'].includes(selectedTarget.id) ? 'Descripción de la publicación' : 'Texto de la publicación'} className="instagram-caption publication-text-document" value={caption} maxLength={selectedTarget.id === 'instagram' ? 2200 : undefined} rows={7} placeholder={`Escribe el texto para ${selectedTarget.name}…`} onChange={event => { setCaption(event.target.value); setCaptionHtml(""); }} /></div> : (
                 <FormattedTextarea
                   className="instagram-caption publication-text-document"
@@ -6575,6 +6586,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
                   onHtmlChange={setCaptionHtml}
                 />
                 )}
+                {newsletterPanel}
                 {brainTools}
                 <div className="instagram-caption-meta">
                   <button type="button" onClick={() => {
@@ -6589,12 +6601,13 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
               </section>
 
               <section className="instagram-controls" hidden={composeStep!=="review"}>
+                {composeStep==='review'&&<EditorialReview api={api} payload={editorialReviewPayload} disabled={Boolean(busy)||mediaBusy||imageBusy||!newsletterValidation.ok} onState={setEditorialReviewState}/>}
                 <section className="panel publication-final-preview"><h3>Revisión final · {selectedTarget.name}</h3>{selectedTarget.id === "instagram" && <p>Al pulsar Publicar se abre Instagram en el Mac publicador. Si te pide iniciar sesión, entra allí: el envío continúa automáticamente cuando estés dentro.</p>}
                   {preflight?.preview?.title && <h4>{preflight.preview.title}</h4>}
                   {preflight?.preview?.kind==='blog' && <><p><strong>Resumen de la tarjeta:</strong> {preflight.preview.excerpt}</p><p><strong>Entradilla:</strong> {preflight.preview.lede}</p></>}
                   {imageUrl&&preflight?.preview?.kind!=='blog'&&(isVideoTarget?<video src={imageUrl} controls/>:<img src={imageUrl} alt="Imagen final de la publicación"/>)}
-                  {publicationTitle && ['pinterest','youtube'].includes(selectedTarget.id) && <h4>{publicationTitle}</h4>}
-                  {publicationLinkUrl && selectedTarget.id === 'pinterest' && <p>Enlace de destino: <a href={publicationLinkUrl} target="_blank" rel="noreferrer">{publicationLinkUrl}</a></p>}
+                  {publicationTitle && !preflight?.preview?.title && ['pinterest','youtube'].includes(selectedTarget.id) && <h4>{publicationTitle}</h4>}
+                  {(preflight?.preview?.linkUrl||publicationLinkUrl) && selectedTarget.id === 'pinterest' && <p>Enlace de destino: <a href={preflight?.preview?.linkUrl||publicationLinkUrl} target="_blank" rel="noreferrer">{preflight?.preview?.linkUrl||publicationLinkUrl}</a></p>}
                   {preflight?.preview ? <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{__html:sanitizeCaptionHtml(preflight.preview.bodyHtml || generatedTextToCaptionHtml(preflight.preview.text || 'Falta el texto de la publicación.'))}}/> : !supportsRichCaption ? <div className="publication-final-caption publication-text-document" style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}}>{caption || "Falta el texto de la publicación."}</div> : <div className="publication-final-caption publication-text-document" dangerouslySetInnerHTML={{ __html: sanitizeCaptionHtml(captionHtml || generatedTextToCaptionHtml(caption || 'Falta el texto de la publicación.')) }} />}
                   {publishContentMissing && <p role="alert">Falta contenido: el cierre de newsletter es solo la plantilla.</p>}
                   <button type="button" onClick={()=>setComposeStep('content')}>Editar texto</button><button type="button" onClick={()=>setComposeStep('media')}>{isVideoTarget?'Cambiar vídeo':'Editar imagen'}</button></section>

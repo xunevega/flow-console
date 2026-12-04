@@ -27,7 +27,7 @@ montarDistribucion(app, {
   dataDirectory: dir, requireAuth: (_req, _res, next) => next(),
   readPublicationPosts: async () => [], readPublicationTargets: async () => [{ id: 'pinterest', name: 'Pinterest' }, { id: 'blog', name: 'Blog' },{id:'foro-vecinal',name:'Foro vecinal',manual:true,url:'https://vecinos.example/nuevo',reglas:'Solo asuntos del barrio.'}],
   requestAeternalBlogArticles: async () => ({ articles: [] }), leerVisibilidad: async () => ({}),
-  openaiChat: async () => {modelCalls++;return { text: JSON.stringify(response) };},
+  openaiChat: async body => {modelCalls++;assert.equal(body.editorialScope,'publication');const targets=JSON.parse(body.messages[1].content).destinos;assert.equal(body.editorialTarget,targets.length===1?targets[0].id:'varios destinos');return { text: JSON.stringify(response) };},
   adaptar: async () => ({ blog: 'Un texto completo que ya funcionaba.' }),
   registerManualDelivery:async body=>{
     deliveryCalls.push(body);if(deliveryFailure)throw Error('Flow no disponible');

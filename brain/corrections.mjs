@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {editorialFeedbackComparison} from './editorial-feedback.mjs';
 
 export const MAX_CORRECTIONS = 100;
 export const MAX_CORRECTION_LESSONS = 40;
@@ -20,7 +21,7 @@ const failure = (error,extra={}) => ({ok:false,stored:false,correctionId:null,st
 function receipt(record,voice,{duplicate=false}={}) {
  const lessons=(record.lessonIds||[]).map(id=>(voice.lecciones||[]).find(l=>l.id===id)||(record.lessons||[]).find(l=>l.id===id)).filter(Boolean);
  const status=record.status;
- return {ok:status!=='failed'&&status!=='processing',stored:true,correctionId:record.id,status:status==='processing'?'failed':status,lessons,lessonCount:lessons.length,...(duplicate?{duplicate:true}:{}),...(record.error?{error:record.error}:{}),...(record.reason?{reason:record.reason}:{}),retryable:status==='failed'||status==='processing',message:status==='recovered'?'Edición histórica recuperada y guardada. No acredita análisis ni aprendizaje de Cerebro en la fecha original.':status==='learned'?`${lessons.length} ${lessons.length===1?'lección guardada':'lecciones guardadas'} con su corrección de origen.`:status==='no_lessons'?'Corrección guardada; no se ha añadido una regla de estilo.':status==='unchanged'?'Los textos son iguales; no hay una corrección de la que aprender.':'La corrección se guardó, pero el análisis falló. Puedes reintentarlo.'};
+ return {ok:status!=='failed'&&status!=='processing',stored:true,correctionId:record.id,status:status==='processing'?'failed':status,lessons,lessonCount:lessons.length,...(duplicate?{duplicate:true}:{}),...(record.error?{error:record.error}:{}),...(record.reason?{reason:record.reason}:{}),...(record.comparisonMetadata?{comparisonMetadata:record.comparisonMetadata}:{}),retryable:status==='failed'||status==='processing',message:status==='recovered'?'Edición histórica recuperada y guardada. No acredita análisis ni aprendizaje de Cerebro en la fecha original.':status==='learned'?`${lessons.length} ${lessons.length===1?'lección guardada':'lecciones guardadas'} con su corrección de origen.`:status==='no_lessons'?'Corrección guardada; no se ha añadido una regla de estilo.':status==='unchanged'?'Los textos son iguales; no hay una corrección de la que aprender.':'La corrección se guardó, pero el análisis falló. Puedes reintentarlo.'};
 }
 function changeSize(a,b) {
  let start=0,endA=a.length,endB=b.length;
@@ -35,6 +36,7 @@ export function createCorrectionService({read,update,extract,clock=()=>new Date(
  const inFlight=new Map();
  async function process(input,fingerprint) {
   const before=input.antes,after=input.despues,where=String(input.donde||'').trim().slice(0,200),context=cleanContext(input.context);
+  const comparison=editorialFeedbackComparison({before,after,context});
   let record,voice,stored=false,wasDuplicate=false;
   try {
    voice=await update(v=>{
@@ -42,17 +44,20 @@ export function createCorrectionService({read,update,extract,clock=()=>new Date(
     const existing=v.correcciones.find(c=>c.fingerprint===fingerprint);
     if(existing&&!['failed','processing'].includes(existing.status)){record=existing;wasDuplicate=true;return v;}
     if(input.id&&v.correcciones.some(c=>c.id===String(input.id)&&c.fingerprint!==fingerprint))throw Error('Ese identificador pertenece a otra corrección.');
-    const now=clock();record={...(existing||{}),id:existing?.id||String(input.id||'correction:'+fingerprint).slice(0,200),fingerprint,before,after,where,context,status:'processing',lessonIds:[],lessons:[],attempts:(existing?.attempts||0)+1,createdAt:existing?.createdAt||now,updatedAt:now,retryable:true};
+    const now=clock();record={...(existing||{}),id:existing?.id||String(input.id||'correction:'+fingerprint).slice(0,200),fingerprint,before,after,where,context,...(comparison.metadata?{comparisonMetadata:comparison.metadata}:{}),status:'processing',lessonIds:[],lessons:[],attempts:(existing?.attempts||0)+1,createdAt:existing?.createdAt||now,updatedAt:now,retryable:true};
     delete record.error;delete record.reason;
+    if(!comparison.metadata)delete record.comparisonMetadata;
     v.correcciones=[record,...v.correcciones.filter(c=>c.id!==record.id)].slice(0,MAX_CORRECTIONS);return v;
    });
    stored=true;
    if(wasDuplicate)return receipt(record,voice,{duplicate:true});
    let nextStatus,reason='',newLessons=[];
    if(before.trim()===after.trim()){nextStatus='unchanged';reason='El texto no ha cambiado.';}
-   else if(changeSize(before,after)<40){nextStatus='no_lessons';reason='Cambio menor de 40 caracteres; se conserva como evidencia, sin inferir una preferencia general.';}
+   else if(comparison.metadata&&comparison.before===comparison.after){nextStatus='no_lessons';reason='El cambio solo añade o retira frases de la plantilla automática de newsletter. Se conserva íntegro, sin atribuir aprendizaje al autor.';}
+   else if(comparison.metadata&&(!comparison.before.trim()||!comparison.after.trim())){nextStatus='no_lessons';reason='Tras excluir las frases automáticas falta una versión de contenido propio para comparar. Se conserva el cambio íntegro sin inferir una preferencia.';}
+   else if(changeSize(comparison.before,comparison.after)<40){nextStatus='no_lessons';reason=comparison.metadata?'Tras excluir las frases automáticas de newsletter, el cambio restante es menor de 40 caracteres; se conserva íntegro sin inferir una preferencia general.':'Cambio menor de 40 caracteres; se conserva como evidencia, sin inferir una preferencia general.';}
    else {
-    const proposed=await extract({antes:before,despues:after,donde:where,context,lecciones:voice.lecciones||[],correctionId:record.id});
+    const proposed=await extract({antes:comparison.before,despues:comparison.after,donde:where,context:comparison.metadata?{...context,analysisCoverage:comparison.metadata}:context,lecciones:voice.lecciones||[],correctionId:record.id});
     if(!Array.isArray(proposed)||proposed.some(t=>typeof t!=='string'))throw Error('El analizador devolvió un formato de lecciones no válido.');
     newLessons=[...new Set(proposed.map(t=>t.trim().slice(0,240)).filter(Boolean))].slice(0,3);
     nextStatus=newLessons.length?'learned':'no_lessons';reason=newLessons.length?'':'Los cambios no aportan una regla de estilo general reutilizable.';

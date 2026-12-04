@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {noticeDraftText} from '../notices-cache.mjs';
+import {ensureNewsletterContent} from '../publication-content.mjs';
 const repo = fileURLToPath(new URL('../', import.meta.url));
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'flow-publisher-fields-'));
 const seen = [];
@@ -36,7 +37,7 @@ const base = 'http://127.0.0.1:14417';
 try {
   for (let i = 0; i < 60; i++) { try { if ((await fetch(base + '/health')).ok) break; } catch {} await new Promise(r => setTimeout(r, 100)); if (i === 59) throw Error(logs); }
   const login = await fetch(base + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ password: 'fields-test' }) });
-  const headers = { cookie: login.headers.getSetCookie().map(s => s.split(';')[0]).join('; '), 'content-type': 'application/json' };
+  const headers = { cookie: login.headers.getSetCookie().map(s => s.split(';')[0]).join('; '), 'content-type': 'application/json', origin:base };
   const call = async (url, method, body) => { const r = await fetch(base + url, { method, headers, ...(body ? { body: JSON.stringify(body) } : {}) }); return { http: r.status, ...await r.json() }; };
   const videoDraft = await call('/api/publications/post', 'POST', { action: 'draft', targetId: 'youtube', caption: '', videoUrl: stubBase + '/video.mp4', options: { title: 'Título independiente', draftScheduledAt: '2026-12-20T13:00:00Z' } }); assert.equal(videoDraft.http, 200); assert.equal(videoDraft.post.options.title, 'Título independiente'); assert.equal(videoDraft.post.options.draftScheduledAt, '2026-12-20T13:00:00.000Z'); assert.equal(videoDraft.post.scheduledAt, null);
   const savedAgain = await call('/api/publications/post', 'POST', { action: 'draft', postId: videoDraft.post.id, targetId: 'youtube', caption: 'Descripción', videoUrl: stubBase + '/video.mp4', options: { title: 'Título corregido' } }); assert.equal(savedAgain.post.id, videoDraft.post.id);
@@ -44,13 +45,18 @@ try {
   const metadata = { title: 'Título del blog', slug: 'articulo-propio', excerpt: 'Extracto propio', lede: 'Entrada propia', category: 'Trabajo', cat_class: 'cat-blue', minutes: 7, published: 1 };
   const blogDraft = await call('/api/publications/post', 'POST', { action: 'draft', targetId: 'blog', caption: 'Cuerpo del artículo.', captionHtml: '<p>Cuerpo del artículo.</p>', imageUrl: 'https://example.test/imagen.jpg', options: { blogArticleDraft: metadata } }); assert.equal(blogDraft.http, 200); assert.deepEqual(blogDraft.post.options.blogArticleDraft, metadata);
   const history = await call('/api/publications/posts', 'GET'); assert.deepEqual(history.posts.find(p => p.id === blogDraft.post.id).options.blogArticleDraft, metadata);
-  const blogPublished = await call('/api/publications/post', 'POST', { action: 'publish', postId: blogDraft.post.id, targetId: 'blog', caption: 'Cuerpo del artículo.', options: { blogArticleDraft: metadata } }); assert.equal(blogPublished.http, 200); assert.equal(seen.find(p => p.channel === 'blog').body.title, metadata.title); assert.equal(seen.find(p => p.channel === 'blog').body.slug, metadata.slug);
-  const caption = 'Primera línea de la descripción\n\nPárrafo siguiente.';
+  const blogContent=ensureNewsletterContent('Cuerpo del artículo.','<p>Cuerpo del artículo.</p>');
+  const blogPayload={targetId:'blog',caption:blogContent.text,captionHtml:blogContent.html,imageUrl:'https://example.test/imagen.jpg',options:{blogArticleDraft:metadata}};
+  const blogPreview=await call('/api/publications/preflight','POST',blogPayload);assert.equal(blogPreview.http,200);assert.equal(blogPreview.preview.title,metadata.title);assert.equal(blogPreview.preview.excerpt,metadata.excerpt);assert.equal(blogPreview.preview.lede,metadata.lede);assert(blogPreview.preview.bodyHtml.includes(blogContent.html));assert.equal(blogDraft.post.options.blogArticleDraft.slug,metadata.slug);
+  const blogRejected=await call('/api/publications/post','POST',{...blogPayload,action:'publish',postId:blogDraft.post.id});assert.equal(blogRejected.http,403);assert.equal(blogRejected.code,'OUTBOUND_APPROVAL_REQUIRED');assert.equal(seen.length,0,'A preview and saved metadata never authorize a blog delivery');
+  const caption = ensureNewsletterContent('Primera línea de la descripción\n\nPárrafo siguiente.').text;
   for (const [channel, explicit] of [['pinterest', 'Título del pin'], ['youtube', 'Título del vídeo']]) {
-    const response = await call('/api/publications/post', 'POST', { action: 'publish', targetId: channel, caption, imageUrl: 'https://example.test/imagen.jpg', videoUrl: stubBase + '/video.mp4', options: { title: explicit } }); assert.equal(response.http, 200, response.error);
-    const body = seen.filter(p => p.channel === channel).at(-1).body; assert.equal(channel === 'youtube' ? body.snippet.title : body.title, explicit); assert.equal(channel === 'youtube' ? body.snippet.description : body.description, caption);
+    const payload={targetId:channel,caption,imageUrl:'https://example.test/imagen.jpg',videoUrl:stubBase+'/video.mp4',options:{title:explicit}};
+    const response=await call('/api/publications/preflight','POST',payload);assert.equal(response.http,200,response.error);assert.equal(response.preview.title,explicit);assert.equal(response.preview.description,caption);assert.equal(response.preview.text,caption);
+    const rejected=await call('/api/publications/post','POST',{...payload,action:'publish'});assert.equal(rejected.http,403);assert.equal(rejected.code,'OUTBOUND_APPROVAL_REQUIRED');assert.equal(seen.length,0,'A title and complete CTA cannot substitute review and an owner permission');
   }
-  const fallback = await call('/api/publications/post', 'POST', { action: 'publish', targetId: 'pinterest', caption: 'Título clásico\n\nOtra descripción', imageUrl: 'https://example.test/otra.jpg' }); assert.equal(fallback.http, 200); assert.equal(seen.filter(p => p.channel === 'pinterest').at(-1).body.title, 'Título clásico');
+  const fallbackCaption=ensureNewsletterContent('Título clásico\n\nOtra descripción').text;
+  const fallback = await call('/api/publications/preflight', 'POST', {targetId:'pinterest',caption:fallbackCaption,imageUrl:'https://example.test/otra.jpg'});assert.equal(fallback.http,200);assert.equal(fallback.preview.title,'Título clásico');assert.equal(fallback.preview.description,fallbackCaption);assert.equal(seen.length,0);
   const edited = 'Corrección guardada.\n\nOtro párrafo.';
   const incoming=await call('/api/notices','GET');assert.equal(incoming.http,200);const selected=incoming.notices.find(item=>item.executionId==='fixture-execution');assert(selected);assert(selected.id.includes(':s:'));
   const noticePath='/api/notices/'+encodeURIComponent(selected.id);
@@ -62,5 +68,6 @@ try {
   assert.equal((await call(noticePath, 'PATCH', { publicationDraft: 'x'.repeat(50001),originalDraft:edited })).http, 400);
   assert.equal((await call(noticePath, 'PATCH', { publicationDraft: 'No debe pisar',originalDraft })).http,409);
   assert.equal((await call(noticePath, 'PATCH', { publicationDraft: '',originalDraft:edited })).publicationDraft, '');
-  console.log('PASS: borradores persistentes con vídeo/metadata, títulos independientes reales en payloads de Pinterest/YouTube, descripción intacta, fallback clásico y correcciones de avisos guardadas sin reemplazar original. APIs externas simuladas y bloqueadas.');
+  assert.equal(seen.length,0,'No simulated blog, Pinterest or YouTube delivery was invoked');
+  console.log('PASS: borradores/vídeo y slug/metadata conservados; previews efectivos de blog/Pinterest/YouTube con descripción íntegra; publish sin permiso rechaza aun con CTA válida; avisos conservan original. Cero entregas, modelos o actores reales.');
 } finally { child.kill('SIGTERM'); await new Promise(r => child.once('exit', r)); await new Promise(r => stub.close(r)); await fs.rm(dir, { recursive: true, force: true }); }

@@ -267,7 +267,12 @@ globalThis.fetch = async (input, options = {}) => {
   // Newsletter corrections are checked on draft save. A dynamic mailing list
   // remains blocked, even in this isolated test. Article completion uses a real
   // local approval policy and an intercepted transport, never a real publisher.
-  for (const kind of ['newsletter', 'article']) {
+  // The retired direct blog route cannot bypass the common publication editor.
+  const legacyArticleRequests=(await modelRequests()).length;
+  const legacyArticle=await call('/api/outbound/check','POST',{operation:'blog.visibility.publish',resourceId:'retired-direct-route',payload:{}});
+  assert.equal(legacyArticle.status,409);assert.match(legacyArticle.value.error,/Publicación/);
+  assert.equal((await modelRequests()).length,legacyArticleRequests);
+  for (const kind of ['newsletter']) {
     for (const scenario of ['learned', 'failed', 'unchanged', 'missing']) {
       const id = `${kind}-${scenario}`;
       const before = scenario === 'missing' ? '' : original + id;
@@ -448,7 +453,7 @@ globalThis.fetch = async (input, options = {}) => {
 
   const blocked = await fs.readFile(blockedFile, 'utf8').catch(() => '');
   assert.equal(blocked, '', 'The test attempted an unexpected external request');
-  console.log('PASS: real local HTTP /generator/feedback → receipt → Mi voz/file → next generation payload; unchanged, zero, duplicate/replay, malformed/model/write failure and retry; newsletter draft corrections preserve evidence while mass sends stay blocked; locally approved mocked article/test-email receipts survive feedback failure without resend; executor durably queues correction; bridge preserves receipts. All providers and deliveries mocked; no production, browser, live model or external actions.');
+  console.log('PASS: real local HTTP /generator/feedback → receipt → Mi voz/file → next generation payload; unchanged, zero, duplicate/replay, malformed/model/write failure and retry; newsletter draft corrections preserve evidence while mass sends stay blocked; retired direct article route cannot bypass review; locally approved mocked test-email receipts survive feedback failure without resend; executor durably queues correction; bridge preserves receipts. All providers and deliveries mocked; no production, browser, live model or external actions.');
 } finally {
   for (const listener of listeners) await new Promise(resolve => listener.close(resolve));
   for (const [key, value] of Object.entries(previousEnvironment)) {

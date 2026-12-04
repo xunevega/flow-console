@@ -134,34 +134,32 @@ try {
  assert.match(n.autoWeekly.sourceLedger.huge.pendingReason,/20000/);
  const saved=JSON.parse(await fs.readFile(file,'utf8'));saved.numeros.push(...Array.from({length:65},(_,i)=>({id:'old-'+i,asunto:'Histórico '+i,cuerpo:'Enviado',estado:'enviado'})));await fs.writeFile(file,JSON.stringify(saved));
  await request('/api/newsletter/borrador','POST',{});data=await get();assert.equal(data.numeros.length,67);assert.equal(JSON.parse(await fs.readFile(file,'utf8')).extraMetadata.retained,true);
- // Real-send and test receipts have exact provenance. A test never consumes
- // the edition, and a queue failure after actual send cannot invite a resend.
+ // Neither a test nor a real send is authorized by mounting the module. A
+ // blocked request must preserve the draft, receipts and pending edition.
  const imageBlock=n.bloques.find(b=>b.tipo==='imagen');r=await request('/api/newsletter/numeros/'+id,'PATCH',{...guard(n),bloques:n.bloques.filter(b=>b.id!==imageBlock.id)});assert.equal(r.status,200);n=r.value;assert.equal(n.autoWeekly.insertedSourceIds.includes('a'),true);n=await current(id);assert.equal(n.bloques.some(b=>b.id===imageBlock.id),false);
  process.env.BREVO_API_KEY='fixture-only';
  statsMode='missing';data=await get();assert.equal(data.suscriptores,null);assert.deepEqual([data.envios[0].entregados,data.envios[0].abiertos,data.envios[0].clics,data.envios[0].bajas],[null,null,null,null]);assert.deepEqual([data.envios[1].entregados,data.envios[1].abiertos,data.envios[1].clics,data.envios[1].bajas],[0,0,0,0]);
  statsMode='zero';assert.equal((await get()).suscriptores,0);statsMode='default';
- r=await request('/api/newsletter/numeros/'+id+'/prueba','POST',guard(n));assert.equal(r.status,200);assert.equal(r.value.estado,'borrador');
- assert.equal(events.at(-1).number.test,true);assert.equal(events.at(-1).number.editionId,'edition-a');assert.equal(events.at(-1).number.sentAt,null);
- n=await current(id);let releaseSend;sendGate=new Promise(resolve=>{releaseSend=resolve;});
- const send=request('/api/newsletter/numeros/'+id+'/enviar','POST',guard(n));
- while(!transport.some(t=>t.url.endsWith('/sendNow')))await new Promise(resolve=>setTimeout(resolve,5));
- const during=await request('/api/newsletter/numeros/'+id,'PATCH',{...guard(n),asunto:'No editar durante envío'});assert.equal(during.status,409);
- const second=await request('/api/newsletter/numeros/'+id+'/enviar','POST',guard(n));assert.equal(second.status,409);
- failFeedback=true;releaseSend();sendGate=null;r=await send;assert.equal(r.status,200);assert.equal(r.value.estado,'enviado');assert.equal(r.value.feedbackResultado.status,'failed');
- assert.equal(events.at(-1).number.test,false);assert.deepEqual(events.at(-1).number.sourceIds,['a','b','c']);
- assert.equal(JSON.parse(await fs.readFile(file,'utf8')).numeros.find(x=>x.id===id).estado,'enviado');
- const sends=transport.filter(t=>t.url.endsWith('/sendNow')).length;r=await request('/api/newsletter/numeros/'+id+'/enviar','POST',{});assert.equal(r.status,400);assert.equal(transport.filter(t=>t.url.endsWith('/sendNow')).length,sends);
- // Unknown acknowledgement is durable and blocks an accidental duplicate.
+ const draftBeforeBlocked=JSON.parse(await fs.readFile(file,'utf8')),eventsBeforeBlocked=structuredClone(events),transportBeforeBlocked=transport.length;
+ for(const action of ['prueba','enviar','enviar']){r=await request('/api/newsletter/numeros/'+id+'/'+action,'POST',guard(n));assert.equal(r.status,403);assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),draftBeforeBlocked);assert.deepEqual(events,eventsBeforeBlocked);assert.equal(transport.length,transportBeforeBlocked);}
+ n=await current(id);assert.equal(n.estado,'borrador');assert.equal(n.envioEnCurso,undefined);assert.equal(n.autoWeekly.editionId,'edition-a');
+ assert.equal(transport.filter(t=>t.url.endsWith('/sendNow')).length,0);
+ // Review an explicitly seeded legacy uncertain attempt. This fixture does
+ // not create that state by attempting an unauthorized transport operation.
  failFeedback=false;r=await request('/api/newsletter/borrador','POST',{});let manual=r.value;
  r=await request('/api/newsletter/numeros/'+manual.id,'PATCH',{asunto:'Entrega incierta',cuerpo:'Contenido verificable'});manual=r.value;providerError=true;
- r=await request('/api/newsletter/numeros/'+manual.id+'/enviar','POST',{});assert.equal(r.status,400);
- manual=(await get()).numeros.find(x=>x.id===manual.id);assert.equal(manual.envioEnCurso.status,'uncertain');
- providerError=false;r=await request('/api/newsletter/numeros/'+manual.id+'/enviar','POST',{});assert.equal(r.status,409);
+ const manualBeforeBlocked=JSON.parse(await fs.readFile(file,'utf8'));
+ r=await request('/api/newsletter/numeros/'+manual.id+'/enviar','POST',{});assert.equal(r.status,403);assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),manualBeforeBlocked);providerError=false;
+ const uncertainFixture=JSON.parse(await fs.readFile(file,'utf8'));uncertainFixture.numeros.find(x=>x.id===manual.id).envioEnCurso={status:'uncertain',token:'legacy-uncertain-fixture',prueba:false,startedAt:'2026-12-03T12:00:00Z',baseHash:manual.contentHash};await fs.writeFile(file,JSON.stringify(uncertainFixture));
+ manual=await current(manual.id);assert.equal(manual.envioEnCurso.status,'uncertain');
+ const during=await request('/api/newsletter/numeros/'+manual.id,'PATCH',{baseHash:manual.contentHash,asunto:'No editar durante intento incierto'});assert.equal(during.status,409);
+ r=await request('/api/newsletter/numeros/'+manual.id+'/enviar','POST',{});assert.equal(r.status,403);assert.equal((await current(manual.id)).envioEnCurso.token,'legacy-uncertain-fixture');
  const beforeUnlock=transport.length,unlock={confirmadoNoEnviado:true,attemptToken:manual.envioEnCurso.token,baseHash:manual.contentHash};
  r=await request('/api/newsletter/numeros/'+manual.id+'/desbloquear-envio','POST',{...unlock,confirmadoNoEnviado:false});assert.equal(r.status,400);
  r=await request('/api/newsletter/numeros/'+manual.id+'/desbloquear-envio','POST',{...unlock,attemptToken:'old-attempt'});assert.equal(r.status,409);
  r=await request('/api/newsletter/numeros/'+manual.id+'/desbloquear-envio','POST',unlock);assert.equal(r.status,200);assert.equal(r.value.envioEnCurso,undefined);assert.equal(r.value.revisionEnvio.result,'not_sent');assert.equal(transport.length,beforeUnlock,'Unlock must never send a message');
- r=await request('/api/newsletter/numeros/'+manual.id+'/enviar','POST',{});assert.equal(r.status,200);assert.equal(r.value.estado,'enviado');
+ const unlockedBeforeBlocked=JSON.parse(await fs.readFile(file,'utf8')),eventsBeforeRetry=structuredClone(events);
+ r=await request('/api/newsletter/numeros/'+manual.id+'/enviar','POST',{});assert.equal(r.status,403);assert.deepEqual(JSON.parse(await fs.readFile(file,'utf8')),unlockedBeforeBlocked);assert.deepEqual(events,eventsBeforeRetry);assert.equal(transport.length,beforeUnlock);assert.equal((await current(manual.id)).estado,'borrador');assert.equal(transport.filter(t=>t.url.endsWith('/sendNow')).length,0);
  // Exercise the real weekly consumption service as well as the HTTP ledger:
  // rejecting an update retains the inserted source and consumes it exactly
  // once, so none of its old material is carried into the next edition.
@@ -175,7 +173,7 @@ try {
  evidence=await consumption.sent({number:{id:assembled.id,status:'enviado',sentAt:new Date().toISOString(),editionId:assembled.autoWeekly.editionId,sourceIds:assembled.autoWeekly.insertedSourceIds}});assert.equal(evidence.receipt.consumed,1);assert.equal(evidence.edition,null);assert.equal(evidence.coverage.counts.sources,0);
  const consumedReplay=await consumption.ingestPublication(post);assert.equal(consumedReplay.receipt.reason,'already_in_sent_newsletter');assert.equal(consumedReplay.edition,null);
  assert.equal(blocked.length,0);assert.equal(modelCalls,4);
- console.log('PASS: isolated real HTTP weekly draft accumulation, source ledger/exclusions/limits, stale guards, separate proposals, concurrent edits, suppression/recreate, full history, test/send provenance, durable send before failed feedback and duplicate prevention. Weekly/model/Brevo mocked; no external delivery or paid calls.');
+ console.log('PASS: isolated real HTTP weekly draft accumulation, source ledger/exclusions/limits, stale guards, separate proposals, concurrent edits, suppression/recreate and full history; unapproved tests/sends return403 with draft/receipts unchanged and zero sendNow; seeded uncertain-attempt review never sends; source consumption starts another edition. Weekly/model/Brevo mocked; no external delivery or paid calls.');
 } finally {
  globalThis.fetch=originalFetch;if(previousKey===undefined)delete process.env.BREVO_API_KEY;else process.env.BREVO_API_KEY=previousKey;
  await new Promise(resolve=>server.close(resolve));await fs.rm(directory,{recursive:true,force:true});

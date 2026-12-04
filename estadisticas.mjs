@@ -1043,6 +1043,12 @@ export function marcarEnlaces(payload) {
   if (typeof payload.caption === "string") {
     payload.caption = payload.caption.replace(/https?:\/\/(?:www\.)?aeternal-flow\.es[^\s)"'<>]*/gi, (u) => conMarca(u, canal, marca));
   }
+  if(typeof payload.captionHtml==='string'){
+    payload.captionHtml=payload.captionHtml.replace(/https?:\/\/(?:www\.)?aeternal-flow\.es[^\s)"'<>]*/gi,url=>{
+      const marked=conMarca(url.replace(/&amp;/g,'&'),canal,marca);
+      return url.includes('&amp;')?marked.replace(/&/g,'&amp;'):marked;
+    });
+  }
   return payload;
 }
 

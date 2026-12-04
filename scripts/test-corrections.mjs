@@ -5,6 +5,8 @@ import os from 'node:os';
 import express from 'express';
 import {createCorrectionService,correctionIdentity,MAX_CORRECTIONS} from '../brain/corrections.mjs';
 import {montarMiVoz,registrarCorreccion,aprenderDeCorreccion,instruccionVoz,leerVoz} from '../mivoz.mjs';
+import {editorialFeedbackComparison} from '../brain/editorial-feedback.mjs';
+import {NEWSLETTER_BODY_INVITATION,NEWSLETTER_FOOTER,LINKEDIN_NEWSLETTER_FOOTER,NEWSLETTER_SIGNUP_URL} from '../publication-content.mjs';
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-corrections-'));
 const savedRole=process.env.FLOW_ROLE,savedExecutor=process.env.FLOW_EXECUTOR_ONLY;process.env.FLOW_ROLE='legacy';process.env.FLOW_EXECUTOR_ONLY='false';
 const file=path.join(dir,'service.json');
@@ -33,6 +35,26 @@ try{
  // The record collection is bounded; older evidence is never used to invent new records.
  await update(v=>{v.correcciones=Array.from({length:MAX_CORRECTIONS},(_,i)=>({id:'old-'+i,fingerprint:'old-'+i,status:'unchanged'}));return v;});
  await service({antes:'igual',despues:'igual',donde:'bounded'});assert.equal((await read()).correcciones.length,MAX_CORRECTIONS);
+ // Automatic closing text is retained as evidence, but is not a human edit
+ // from which the publication editor may infer a preference.
+ let templateVoice={reglas:'',ejemplos:[],lecciones:[],correcciones:[]};const extracted=[];
+ const templateService=createCorrectionService({read:async()=>structuredClone(templateVoice),update:async fn=>{templateVoice=await fn(structuredClone(templateVoice));return structuredClone(templateVoice);},extract:async value=>{extracted.push(value);return ['Explicar los hechos comprobados sin prometer resultados medidos.'];}});
+ const context={origen:'editor-publicacion',targetId:'linkedin'},withTemplate=body=>body+'\n\n'+NEWSLETTER_BODY_INVITATION+'\n\n'+NEWSLETTER_FOOTER;
+ const onlyTemplate=await templateService({antes:change.antes,despues:withTemplate(change.antes),donde:'Plantilla automática',context});
+ assert.equal(onlyTemplate.status,'no_lessons');assert.equal(extracted.length,0);assert.match(onlyTemplate.reason,/plantilla automática/);
+ const templateRecord=templateVoice.correcciones.find(c=>c.id===onlyTemplate.correctionId);assert.equal(templateRecord.before,change.antes);assert.equal(templateRecord.after,withTemplate(change.antes));assert.deepEqual(templateRecord.context,context);assert.equal(templateRecord.comparisonMetadata.after.newsletterBodyInvitation,1);assert.equal(templateRecord.comparisonMetadata.after.newsletterFooter,1);assert.deepEqual(onlyTemplate.comparisonMetadata,templateRecord.comparisonMetadata);
+ const sameTemplate=await templateService({antes:withTemplate(change.antes),despues:withTemplate(change.antes),donde:'Sin cambios con plantilla',context});assert.equal(sameTemplate.status,'unchanged');assert.equal(extracted.length,0);
+ const flexible=NEWSLETTER_BODY_INVITATION.replace(/ /g,'\t')+'\r\n\r\n'+NEWSLETTER_FOOTER.replace(/\s+/g,'  ');
+ const onlyWhitespace=await templateService({antes:change.antes,despues:change.antes+'\n\n'+flexible,donde:'Plantilla con espacios variables',context});assert.equal(onlyWhitespace.status,'no_lessons');assert.equal(extracted.length,0);
+ const legacyTemplate=await templateService({antes:change.antes+'\n\n—\n\n'+LINKEDIN_NEWSLETTER_FOOTER,despues:withTemplate(change.antes),donde:'Sustituir cierre legado',context});assert.equal(legacyTemplate.status,'no_lessons');assert.match(legacyTemplate.reason,/automátic/);assert.equal(extracted.length,0);
+ const noBaseline=await templateService({antes:NEWSLETTER_FOOTER,despues:withTemplate(change.despues),donde:'Sin cuerpo anterior',context});assert.equal(noBaseline.status,'no_lessons');assert.match(noBaseline.reason,/falta una versión de contenido propio/);assert.equal(extracted.length,0);
+ const realWithTemplate=await templateService({antes:change.antes,despues:withTemplate(change.despues),donde:'Corrección y cierre',context});assert.equal(realWithTemplate.status,'learned');assert.equal(extracted.length,1);assert.equal(extracted[0].antes,change.antes);assert.equal(extracted[0].despues,change.despues);assert.equal(extracted[0].context.analysisCoverage.mode,'exact-newsletter-phrases-excluded');assert.match(extracted[0].context.analysisCoverage.detail,/No atribuyas estas frases automáticas/);
+ const realRecord=templateVoice.correcciones.find(c=>c.id===realWithTemplate.correctionId);assert.equal(realRecord.after,withTemplate(change.despues));assert.equal(realWithTemplate.lessons[0].after,withTemplate(change.despues));assert.deepEqual(realRecord.context,context);
+ const customized=change.despues+'\n\nSuscríbete a la newsletter\nAquí comparo mis decisiones concretas, con dudas y con ejemplos que todavía estoy comprobando.\n'+NEWSLETTER_SIGNUP_URL;
+ assert.deepEqual(editorialFeedbackComparison({before:change.antes,after:customized,context}),{before:change.antes,after:customized,metadata:null});
+ await templateService({antes:change.antes,despues:customized,donde:'Llamada personalizada',context});assert.equal(extracted.length,2);assert.equal(extracted[1].despues,customized);
+ const alteredUrl=NEWSLETTER_FOOTER+'?source=personal';assert.equal(editorialFeedbackComparison({before:change.antes,after:alteredUrl,context}).metadata,null,'A changed CTA/URL must not be erased by matching just a prefix');
+ await templateService({antes:change.antes,despues:withTemplate(change.despues),donde:'Edición dentro de Newsletter',context:{origen:'newsletter'}});assert.equal(extracted.length,3);assert.equal(extracted[2].despues,withTemplate(change.despues));assert.equal(extracted[2].context.analysisCoverage,undefined);
  // Exercise the real Mi voz prompt builder and extractor, including changes after character 6000.
  const actualDir=path.join(dir,'actual');await fs.mkdir(actualDir);let actualMode='learn',modelPrompt='';
  montarMiVoz(express(),{dataDirectory:actualDir,requireAuth:(_req,_res,next)=>next(),openaiTextModel:'fixture',openaiChat:async body=>{
@@ -44,6 +66,7 @@ try{
  const actual=await registrarCorreccion({antes:original,despues:corrected,donde:'Verificación larga',context:{channel:'linkedin'}});
  assert.equal(actual.status,'learned');assert(modelPrompt.includes('No inventes resultados medidos'));assert(JSON.parse(modelPrompt).inicioCambio>6000);assert(JSON.parse(modelPrompt).limitacion);
  const instruction=await instruccionVoz({maxEjemplos:0});assert(instruction.includes(actual.lessons[0].texto));assert(instruction.includes(actual.lessons[0].id));assert(instruction.includes(actual.correctionId));assert(instruction.includes('No inventes resultados medidos'));
+ const actualFiltered=await registrarCorreccion({antes:change.antes,despues:withTemplate(change.despues),donde:'Editor con plantilla automática',context});assert.equal(actualFiltered.ok,true);const filteredPrompt=JSON.parse(modelPrompt);assert(!filteredPrompt.version_anterior.includes(NEWSLETTER_FOOTER));assert(!filteredPrompt.corregido_por_roberto.includes(NEWSLETTER_BODY_INVITATION));assert.equal(filteredPrompt.context.analysisCoverage.mode,'exact-newsletter-phrases-excluded');assert.equal((await leerVoz()).correcciones.find(c=>c.id===actualFiltered.correctionId).after,withTemplate(change.despues));
  actualMode='malformed';const bad=await registrarCorreccion({...change,donde:'Malformed actual'});assert.equal(bad.status,'failed');assert.equal(bad.ok,false);assert((await leerVoz()).correcciones.some(c=>c.id===bad.correctionId&&c.status==='failed'));
  actualMode='fail';await assert.rejects(aprenderDeCorreccion({...change,donde:'Legacy failure'}),error=>error.receipt?.status==='failed'&&error.receipt?.stored===true);
  console.log('PASS: correction evidence precedes extraction, truthful statuses/retries/idempotency, bounded history, and learned provenance reaches the real subsequent voice-instruction builder.');
