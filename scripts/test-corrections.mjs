@@ -3,7 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import express from 'express';
-import {createCorrectionService,MAX_CORRECTIONS} from '../brain/corrections.mjs';
+import {createCorrectionService,correctionIdentity,MAX_CORRECTIONS} from '../brain/corrections.mjs';
 import {montarMiVoz,registrarCorreccion,aprenderDeCorreccion,instruccionVoz,leerVoz} from '../mivoz.mjs';
 const dir=await fs.mkdtemp(path.join(os.tmpdir(),'flow-corrections-'));
 const savedRole=process.env.FLOW_ROLE,savedExecutor=process.env.FLOW_EXECUTOR_ONLY;process.env.FLOW_ROLE='legacy';process.env.FLOW_EXECUTOR_ONLY='false';
@@ -26,6 +26,10 @@ try{
  mode='empty';const empty=await service({...change,donde:'content-only'});assert.equal(empty.status,'no_lessons');assert.match(empty.reason,/regla de estilo/);
  mode='malformed';const malformed=await service({...change,donde:'malformed'});assert.equal(malformed.status,'failed');assert.equal(malformed.ok,false);assert.equal(malformed.lessonCount,0);
  mode='learn';const concurrent=await Promise.all([service({...change,donde:'simultaneous'}),service({...change,donde:'simultaneous'})]);assert.equal(concurrent.filter(r=>r.duplicate).length,1);assert.equal((await read()).lecciones.length,1);
+ const recoveredInput={...change,donde:'Edición histórica observada'};
+ await update(v=>{v.correcciones.unshift({id:'recovered-fixture',fingerprint:correctionIdentity(recoveredInput),before:recoveredInput.antes,after:recoveredInput.despues,where:recoveredInput.donde,context:recoveredInput.context,status:'recovered',lessonIds:[],lessons:[],attempts:0,sourceEditedAt:'2026-12-03T14:16:00Z',importedAt:'2026-12-04T10:00:00Z',reason:'Edición observada, sin recibo histórico de análisis.'});return v;});
+ const beforeRecovered=await read(),callsBeforeRecovered=calls,recovered=await service(recoveredInput);
+ assert.equal(recovered.status,'recovered');assert.equal(recovered.ok,true);assert.equal(recovered.stored,true);assert.equal(recovered.retryable,false);assert.equal(recovered.duplicate,true);assert.equal(recovered.lessonCount,0);assert.match(recovered.message,/histórica recuperada/);assert.match(recovered.message,/No acredita análisis ni aprendizaje/);assert.doesNotMatch(recovered.message,/falló|reintentarlo/);assert.equal(calls,callsBeforeRecovered,'Recovered historical evidence never triggers new analysis on duplicate lookup');assert.deepEqual(await read(),beforeRecovered,'Recovered provenance and existing lessons remain unchanged');
  // The record collection is bounded; older evidence is never used to invent new records.
  await update(v=>{v.correcciones=Array.from({length:MAX_CORRECTIONS},(_,i)=>({id:'old-'+i,fingerprint:'old-'+i,status:'unchanged'}));return v;});
  await service({antes:'igual',despues:'igual',donde:'bounded'});assert.equal((await read()).correcciones.length,MAX_CORRECTIONS);

@@ -37,12 +37,15 @@ export function findingPresentation(finding={},index=0){
     for(const[key,label]of Object.entries(OBSERVED))if(Object.hasOwn(observed,key))values.push({label,value:reportValue(observed[key])});
     for(const[key,label]of Object.entries(EXTRA_OBSERVED))if(Object.hasOwn(observed,key))values.push({label,value:reportValue(observed[key])});
     for(const[key,label]of Object.entries(GENERATION_OBSERVED))if(Object.hasOwn(observed,key))values.push({label,value:reportValue(observed[key])});
+    if(Object.hasOwn(observed,'recoveredEditsVerified'))values.push({label:'Ediciones recuperadas con traza contrastada',value:reportValue(observed.recoveredEditsVerified)});
+    for(const[key,label]of [['recoveredEditsUnknown','Ediciones recuperadas sin evidencia suficiente'],['recoveredEditsFailures','Contradicciones en trazas recuperadas']])if(Array.isArray(observed[key]))values.push({label,value:reportValue(observed[key].length)});
     for(const[key,label]of Object.entries(ARRAYS))if(Array.isArray(observed[key]))values.push({label,value:reportValue(observed[key].length)});
     if(Object.hasOwn(observed,'sourceMode'))values.push({label:'Tipo de observación',value:({live:'Consulta directa',cache:'Copia conservada',unavailable:'No disponible','saved-observation':'Informe conservado','postgres-document':'Documento guardado'})[observed.sourceMode]||'No indicado (véase el original)'});
     for(const[key,label]of [['sourceObservedAt','Fecha de la observación'],['oldestAt','Fecha del evento pendiente más antiguo'],['lastStartedAt','Último inicio registrado'],['lastCompletedAt','Última finalización registrada']])if(Object.hasOwn(observed,key))values.push({label,value:reportDate(observed[key])});
     if(Object.hasOwn(observed,'installedAt'))values.push({label:'Fecha declarada de instalación del registro',value:reportDate(observed.installedAt)});
     if(Object.hasOwn(observed,'coverageStartedAt'))values.push({label:'Inicio del registro comprobable de correcciones',value:reportDate(observed.coverageStartedAt)});
     if(Object.hasOwn(observed,'historicalCoverage'))values.push({label:'Historial anterior al inicio del registro',value:REPORT_STATES[observed.historicalCoverage]||'No acreditado'});
+    for(const[key,label]of [['personIdentity','Identidad personal firmada'],['wholeSourceFileIntegrity','Archivo fuente completo contrastado por Auditoría'],['historicalRegistration','Registro en la fecha original'],['historicalLearning','Aprendizaje en la fecha original']])if(Object.hasOwn(observed,key))values.push({label,value:REPORT_STATES[observed[key]]||'No acreditado'});
     if(Object.hasOwn(observed,'semanticCompliance'))values.push({label:'Cumplimiento de estilo y contenido',value:REPORT_STATES[observed.semanticCompliance]||'No indicado'});
     if(Object.hasOwn(observed,'oldestAgeMs'))values.push({label:'Antigüedad observada del evento más antiguo',value:observed.oldestAgeMs===null?'No disponible':contractLimit(observed.oldestAgeMs,'ms')});
   }

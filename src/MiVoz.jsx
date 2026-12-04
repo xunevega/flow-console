@@ -6,7 +6,7 @@ import "./mi-voz.css";
 // Preferencias editoriales independientes.
 
 const fecha = (iso) => (iso && Number.isFinite(Date.parse(iso)) ? new Date(iso).toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "Sin fecha disponible");
-const estados = { processing: "Procesando", learned: "Lecciones extraídas", no_lessons: "Sin lecciones nuevas", failed: "No se pudo analizar", unchanged: "Sin cambios de texto" };
+const estados = { processing: "Procesando", learned: "Lecciones extraídas", no_lessons: "Sin lecciones nuevas", failed: "No se pudo analizar", unchanged: "Sin cambios de texto", recovered: "Edición histórica recuperada" };
 function contexto(correction) {
   const c = correction.context;
   const fields = c && typeof c === "object" ? [c.channel || c.canal, c.title || c.titulo] : [c];
@@ -20,24 +20,28 @@ function Leccion({ value, onToggle, onDelete, busy }) {
   </article>;
 }
 function Correccion({ value, lessons, onToggle, onDelete, onRetry, receipt, busy }) {
+  const recovered = value.status === "recovered";
+  const evidence = recovered && value.recoveryEvidence && typeof value.recoveryEvidence === "object" ? value.recoveryEvidence : null;
   const ids = [...new Set(Array.isArray(value.lessonIds) ? value.lessonIds : [])];
   const linked = ids.map(id => lessons.find(lesson => lesson.id === id)).filter(Boolean);
   const missing = ids.filter(id => !lessons.some(lesson => lesson.id === id));
   const snapshots = (Array.isArray(value.lessons) ? value.lessons : []).filter(lesson => missing.includes(lesson.id));
   return <details className="mv-correction">
-    <summary><span><strong>{contexto(value)}</strong><small>{fecha(value.createdAt || value.updatedAt)}</small></span><span className={`mv-state mv-state-${value.status || "unknown"}`}>{estados[value.status] || "Estado no disponible"}</span></summary>
+    <summary><span><strong>{contexto(value)}</strong><small>{recovered ? `Edición observada: ${fecha(value.sourceEditedAt)}` : fecha(value.createdAt || value.updatedAt)}</small></span><span className={`mv-state mv-state-${value.status || "unknown"}`}>{estados[value.status] || "Estado no disponible"}</span></summary>
     <div className="mv-correction-body">
+      {recovered && <section className="mv-receipt" aria-label="Procedencia de la edición recuperada"><p>Entrada observada en esta sesión; identidad del autor no firmada.</p><dl><div><dt>Edición original observada</dt><dd>{fecha(value.sourceEditedAt)}</dd></div><div><dt>Recuperada en Mi voz</dt><dd>{fecha(value.importedAt)}</dd></div></dl><p>«Antes» conserva la versión visible anterior; no se atribuye al texto generado por Cerebro. Este registro no acredita un análisis ni aprendizaje en la fecha original.</p></section>}
+      {evidence && <details className="mv-receipt"><summary>Ver trazas de recuperación</summary><p className="mv-explanation">Segmento de la sesión: {typeof evidence.sourceSegment === "string" ? evidence.sourceSegment : "No indicado"}. {Array.isArray(evidence.events) ? `${evidence.events.length} eventos conservados.` : "Número de eventos no indicado."}</p>{typeof evidence.sourceFile === "string" && <p className="mv-explanation">Archivo de procedencia: {evidence.sourceFile}</p>}{typeof evidence.beforeEventId === "string" && <p className="mv-explanation">Evento de la versión anterior: {evidence.beforeEventId}</p>}{typeof evidence.afterEventId === "string" && <p className="mv-explanation">Evento de la versión posterior: {evidence.afterEventId}</p>}{typeof evidence.sourceFileHash === "string" && <p className="mv-explanation">Huella del archivo: {evidence.sourceFileHash}</p>}{typeof evidence.evidenceHash === "string" && <p className="mv-explanation">Huella de las trazas: {evidence.evidenceHash}</p>}</details>}
       {value.reason && <p className="mv-explanation">{value.reason}</p>}
       {value.error && <p className="mv-error">{value.error}</p>}
       {value.status === "failed" && value.before?.trim() && value.after?.trim() && <button type="button" className="button" disabled={busy} onClick={() => onRetry(value)}>{busy ? "Analizando…" : "Reintentar análisis"}</button>}
       {receipt && <section className="mv-receipt" aria-label="Recibo del análisis"><h4>Respuesta de Cerebro</h4>{receipt.message && <p>{receipt.message}</p>}<dl><div><dt>Corrección guardada</dt><dd>{receipt.stored === true ? "Sí" : receipt.stored === false ? "No" : "Sin confirmación"}</dd></div><div><dt>Resultado</dt><dd>{estados[receipt.status] || receipt.status || "No disponible"}</dd></div><div><dt>Lecciones devueltas</dt><dd>{typeof receipt.lessonCount === "number" ? receipt.lessonCount : "No disponible"}</dd></div></dl>{receipt.error && <p className="mv-error">{receipt.error}</p>}{receipt.reason && <p>{receipt.reason}</p>}</section>}
-      <div className="mv-comparison"><section><h4>Antes</h4><p>{value.before || "No se conservó el texto original."}</p></section><section><h4>Después de tu corrección</h4><p>{value.after || "No se conservó la versión corregida."}</p></section></div>
+      <div className="mv-comparison"><section><h4>Antes</h4><p>{value.before || "No se conservó el texto original."}</p></section><section><h4>{recovered ? "Después observado" : "Después de tu corrección"}</h4><p>{value.after || "No se conservó la versión corregida."}</p></section></div>
       <h4>Lecciones vinculadas · {ids.length}</h4>
       {linked.map(lesson => <Leccion key={lesson.id} value={lesson} onToggle={onToggle} onDelete={onDelete} busy={busy}/>)}
       {snapshots.map(lesson => <article key={lesson.id} className="mv-lesson mv-inactive"><div><p>{lesson.texto}</p><small>Evidencia conservada · ya no figura en el perfil disponible</small></div></article>)}
       {missing.length > snapshots.length && <p className="mv-explanation">{missing.length - snapshots.length} {missing.length - snapshots.length === 1 ? "lección vinculada ya no figura" : "lecciones vinculadas ya no figuran"} en el perfil disponible. La corrección sigue en este registro.</p>}
-      {!ids.length && <p className="mv-explanation">{value.status === "processing" ? "El análisis todavía no tiene un resultado. Actualiza el registro para consultarlo." : value.status === "failed" ? "El fallo no confirma que se haya aprendido esta corrección." : "No se añadieron lecciones a partir de esta corrección."}</p>}
-      {value.updatedAt && value.updatedAt !== value.createdAt && <small>Último resultado: {fecha(value.updatedAt)}.</small>}
+      {!ids.length && <p className="mv-explanation">{recovered ? "No hay un recibo de análisis ni lecciones vinculadas de aquel momento que acrediten aprendizaje." : value.status === "processing" ? "El análisis todavía no tiene un resultado. Actualiza el registro para consultarlo." : value.status === "failed" ? "El fallo no confirma que se haya aprendido esta corrección." : "No se añadieron lecciones a partir de esta corrección."}</p>}
+      {value.updatedAt && value.updatedAt !== value.createdAt && <small>{recovered ? "Registro actualizado" : "Último resultado"}: {fecha(value.updatedAt)}.</small>}
     </div>
   </details>;
 }
@@ -148,7 +152,7 @@ export default function MiVoz({ api }) {
         </header>
         <p className="est-frase">
           Guarda tus reglas y ejemplos como punto de partida. Cerebro puede consultar este perfil al preparar textos.
-          Aquí ves qué correcciones recibió, qué resultado tuvo cada análisis y qué lecciones siguen activas.
+          Aquí ves las ediciones conservadas, los análisis acreditados y qué lecciones siguen activas.
         </p>
         {mensaje.texto && <div role={mensaje.error ? "alert" : "status"} className={`publication-feedback ${mensaje.error ? "error" : "success"}`}>{mensaje.texto}</div>}
         <section className="panel mv-connection" aria-label="Consulta del perfil"><div><strong>{cargando ? "Consultando perfil…" : cargaError ? "No se pudo consultar el perfil" : voz ? "Perfil consultado" : "Perfil pendiente de consulta"}</strong><p>{cargaError || (consultado ? `Última consulta en Flow: ${fecha(consultado)}. El registro no se actualiza continuamente.` : "Se consulta el perfil guardado al abrir este apartado.")}</p></div><button type="button" className="button" disabled={cargando || ocupado || guardandoReglas} onClick={recargar}>{cargaError ? "Reintentar consulta" : "Actualizar registro"}</button></section>
@@ -157,7 +161,7 @@ export default function MiVoz({ api }) {
         {voz && (
           <>
             <section className="panel est-panel mv-learning">
-              <div className="est-panel-cab"><div><h3>Registro de correcciones</h3><p className="est-pie">Guardar un texto no confirma aprendizaje. El estado de cada análisis aparece junto a su evidencia.</p></div><small>{Array.isArray(voz.correcciones) ? voz.correcciones.length : 0} registradas</small></div>
+              <div className="est-panel-cab"><div><h3>Registro de correcciones</h3><p className="est-pie">Guardar o recuperar un texto no confirma aprendizaje. Los análisis se muestran cuando consta su resultado.</p></div><small>{Array.isArray(voz.correcciones) ? voz.correcciones.length : 0} registradas</small></div>
               <div className="mv-filters"><label>Buscar corrección<input type="search" value={buscarCorreccion} onChange={event => { setBuscarCorreccion(event.target.value); setPaginaCorrecciones(0); }} placeholder="Canal o texto corregido…"/></label><label>Resultado<select value={estadoCorreccion} onChange={event => { setEstadoCorreccion(event.target.value); setPaginaCorrecciones(0); }}><option value="todos">Todos</option>{Object.entries(estados).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div>
               {!correcciones.length && <p className="est-vacio">{buscarCorreccion || estadoCorreccion !== "todos" ? "No hay correcciones para esta selección." : "Todavía no hay correcciones registradas. Las lecciones anteriores se conservan debajo; no se reconstruye un historial que no exista."}</p>}
               <div className="mv-corrections">{correcciones.slice(pagina * 10, pagina * 10 + 10).map(correction => <Correccion key={correction.id} value={correction} lessons={lecciones} onToggle={cambiarLeccion} onDelete={borrarLeccion} onRetry={reintentarAnalisis} receipt={reciboAnalisis?.id === correction.id ? reciboAnalisis.receipt : null} busy={ocupado || cargando || guardandoReglas}/>)}</div>
