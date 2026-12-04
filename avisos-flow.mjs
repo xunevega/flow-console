@@ -1,5 +1,6 @@
 import {brainScope,isExecutor} from "./brain/runtime.mjs";
 import {noticeTextHash} from './notices-cache.mjs';
+import {hnConversation,conversationIdentity} from './conversation-identity.mjs';
 // Avisos de Flow: lo que Flow ve por su cuenta y Roberto tiene que saber. Sustituye a los flujos
 // de n8n (que llegaban por Telegram) y vive en la pestaña AVISOS, encima de los de n8n.
 //
@@ -71,6 +72,11 @@ const view=a=>{const respuestaHash=noticeTextHash(a.respuesta||'');return {...a,
 // Un aviso por «clave»: si ya existe no se repite; si está nuevo y es de los que cambian, se actualiza.
 function poner(v, aviso, { actualizar = false } = {}) {
   if ((v.estado.borrados || []).includes(aviso.clave)) return false;
+  if(aviso.tipo==='conversacion'){
+    const identity=conversationIdentity(aviso);
+    if(identity&&(v.estado.borrados||[]).includes(`conversacion-hilo:${identity}`))return false;
+    if(identity&&v.avisos.some(a=>a.tipo==='conversacion'&&conversationIdentity(a)===identity))return false;
+  }
   const i = v.avisos.findIndex((a) => a.clave === aviso.clave);
   if (i >= 0) {
     if (actualizar && v.avisos[i].estado === "nuevo") v.avisos[i] = { ...v.avisos[i], ...aviso, fecha: v.avisos[i].fecha, actualizado: new Date().toISOString() };
@@ -96,13 +102,14 @@ async function buscarHn(consulta, desde) {
   const j = await r.json().catch(() => ({}));
   return (j.hits || []).map((h) => ({
     id: `hn-${h.objectID}`,
+    ...hnConversation(h),
     sitio: "Hacker News",
     titulo: sinHtml(h.title || h.story_title || ""),
     texto: sinHtml(h.story_text || h.comment_text || "").slice(0, 1500),
     url: `https://news.ycombinator.com/item?id=${h.objectID}`,
     fecha: h.created_at,
     idioma: "en",
-  })).filter((x) => x.titulo || x.texto.length > 60);
+  })).filter((x) => x.sourceItemId && (x.titulo || x.texto.length > 60));
 }
 
 let tokenReddit = { valor: "", hasta: 0 };
@@ -149,16 +156,22 @@ export async function buscarConversaciones(v) {
   const lista = await fichas();
   const desde = Math.floor(Date.now() / 1000) - 48 * 3600;
   const vistos = new Set(v.estado.vistosConversaciones || []);
+  const represented=new Set((v.avisos||[]).filter(a=>a.tipo==='conversacion').map(conversationIdentity).filter(Boolean));
   const candidatos = new Map();
+  const candidateThreads=new Set();
   for (const f of lista) {
     const consultas = f.buscar ? String(f.buscar).split(",").map((x) => x.trim()).filter(Boolean) : (BUSQUEDAS[f.id] || []);
     for (const q of consultas.slice(0, 6)) {
       const hallados = [...await buscarHn(q, desde).catch(() => []), ...await buscarReddit(q).catch(() => [])];
-      for (const h of hallados) if (!vistos.has(h.id) && !candidatos.has(h.id)) candidatos.set(h.id, { ...h, ficha: f.id });
+      for (const h of hallados) {
+        const identity=conversationIdentity(h);
+        if(vistos.has(h.id)||(identity&&(vistos.has(identity)||represented.has(identity)||candidateThreads.has(identity)||(v.estado.borrados||[]).includes(`conversacion-hilo:${identity}`)))||candidatos.has(h.id)||(v.estado.borrados||[]).includes(`conversacion:${h.id}`))continue;
+        candidatos.set(h.id,{...h,ficha:f.id});if(identity)candidateThreads.add(identity);
+      }
     }
   }
   const todos = [...candidatos.values()].slice(0, 30);
-  v.estado.vistosConversaciones = [...vistos, ...todos.map((c) => c.id)].slice(-3000);
+  v.estado.vistosConversaciones = [...new Set([...vistos,...todos.flatMap(c=>[c.id,conversationIdentity(c)].filter(Boolean))])].slice(-3000);
   if (!todos.length || !d.openaiChat) return 0;
   const porFicha = Object.fromEntries(lista.map((f) => [f.id, { nombre: f.nombre, para: f.para, hechos: f.hechos }]));
   const puntuado = await d.openaiChat({
@@ -182,6 +195,7 @@ export async function buscarConversaciones(v) {
   }
   const buenas = valoraciones
     .filter((x) => Number(x.puntuacion) >= 7 && candidatos.has(x.id))
+    .filter((x,index,rows)=>rows.findIndex(y=>y.id===x.id)===index)
     .sort((a, b) => b.puntuacion - a.puntuacion)
     .slice(0, MAX_RESPUESTAS_POR_VUELTA);
   const voz = await instruccionVoz({ maxEjemplos: 2 });
@@ -224,6 +238,7 @@ export async function buscarConversaciones(v) {
     if (poner(v, {
       clave: `conversacion:${c.id}`,
       tipo: "conversacion",
+      ...Object.fromEntries(['conversationId','conversationUrl','sourceItemId'].filter(key=>c[key]).map(key=>[key,c[key]])),
       titulo: texto(b.titulo_es, 300) || c.titulo || "Conversación sin título",
       titulo_original: c.titulo,
       texto: `${c.sitio} · ${b.porque || ""}`.trim(),
@@ -366,11 +381,12 @@ export async function revisarTodo({ web = false } = {}) {
     if (tocaWeb) resumen.web = await revisarWeb(v).catch((e) => `error: ${e.message}`);
     v.estado.ultimaVuelta = new Date().toISOString();
     await mutate(latest=>{
+      let addedConversations=0;
       const beforeByKey=new Map(baseline.avisos.map(a=>[a.clave,a]));
       for(const proposal of v.avisos){
         if((latest.estado.borrados||[]).includes(proposal.clave))continue;
         const index=latest.avisos.findIndex(a=>a.clave===proposal.clave),before=beforeByKey.get(proposal.clave);
-        if(index<0){if(!before)latest.avisos.unshift(proposal);continue;}
+        if(index<0){if(!before&&poner(latest,proposal)&&proposal.tipo==='conversacion')addedConversations++;continue;}
         const current=latest.avisos[index],next={...current};
         for(const [key,value]of Object.entries(proposal)){
           if(['id','respuesta','originalRespuesta','originalRespuestaSource','feedback','read','archived','estado'].includes(key))continue;
@@ -383,6 +399,7 @@ export async function revisarTodo({ web = false } = {}) {
         if(key==='vistosConversaciones')latest.estado[key]=[...new Set([...(latest.estado[key]||[]),...value])].slice(-3000);
         else if(JSON.stringify(value)!==JSON.stringify(baseline.estado[key]))latest.estado[key]=value;
       }
+      if(Number.isInteger(resumen.conversaciones))resumen.conversaciones=addedConversations;
       return resumen;
     });
     return resumen;
@@ -447,6 +464,10 @@ export function montarAvisosFlow(app, dependencias) {
     try {
       await mutate(v=>{
         const aviso=v.avisos.find(a=>a.id===req.params.id);if(!aviso)throw Object.assign(new Error('Aviso no encontrado'),{status:404});
+        if(aviso.tipo==='conversacion'){
+          const identity=conversationIdentity(aviso);
+          if(identity)v.estado.borrados=[...new Set([...(v.estado.borrados||[]),`conversacion-hilo:${identity}`])];
+        }
         if(aviso.clave)v.estado.borrados=[...new Set([...(v.estado.borrados||[]),aviso.clave])];v.avisos=v.avisos.filter(a=>a.id!==req.params.id);return true;
       });
       res.json({ ok: true });

@@ -1,5 +1,6 @@
 import ContentLibrary from "./ContentLibrary.jsx";
 import {groupNoticeList,noticeMatchesId,noticeSearchMatches,selectedNoticeFromGroups} from "./notice-list.mjs";
+import {reportOverview} from "./contract-report.mjs";
 import useNoticeDraft from "./useNoticeDraft.js";
 import useUnsavedChanges, { confirmWorkspaceNavigation } from "./useUnsavedChanges.js";
 import "./workspace-ux.css";
@@ -1539,7 +1540,7 @@ function forumPromoOpportunity(forum, karma, realKarma = null) {
 
 function NoticeHistory({notice,onSelect,busy}) {
   if(!(notice?.relatedNotices?.length>1))return null;
-  return <details className="notice-related"><summary>Historial de esta conversación ({notice.relatedNotices.length})</summary><p>Cada acción afecta únicamente al aviso abierto.</p><ul>{notice.relatedNotices.map(item=><li key={item.id}><button type="button" className="button" disabled={busy} aria-pressed={item.id===notice.id} onClick={()=>onSelect(item)}>{item.startedAt?new Date(item.startedAt).toLocaleString('es-ES'):'Sin fecha original'} · {item.subject}</button></li>)}</ul></details>;
+  return <details className="notice-related"><summary>Historial de esta conversación ({notice.relatedNotices.length})</summary><p>Avisos conservados en esta carpeta. Cada acción afecta únicamente al aviso abierto.</p><ul>{notice.relatedNotices.map((item,index)=><li key={item.id}><button type="button" className="button" disabled={busy} aria-pressed={item.id===notice.id} onClick={()=>onSelect(item)}>Aviso {index+1} · {item.startedAt?new Date(item.startedAt).toLocaleString('es-ES'):'Sin fecha original'} · {item.subject}</button></li>)}</ul></details>;
 }
 
 function ForumNoticeManager({ forum, notices, initialNoticeId = "", initialPublicationMode = false, onBack, onReload, onSaveForum, sourceStatus="live", sourceError="" }) {
@@ -2115,12 +2116,15 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     else await loadSource('flow');
   };
 
-  const allNotices = useMemo(() => [...notices, ...flowNotices.map((a) => ({
+  const allNotices = useMemo(() => [...notices, ...flowNotices.map((a) => {
+    const report=a.evidence?.contract&&a.evidence?.report?reportOverview(a.evidence):null;
+    return {
     id: `flow:${a.id}`, workflowId: `flow:${a.tipo}`, workflowName: `Flow · ${ETIQUETA[a.tipo] || a.tipo}`,
-    subject: a.titulo, preview: a.texto || "", body: a.texto || "", startedAt: a.fecha,
+    subject: report?.title || a.titulo, preview: report?.shortSummary || a.texto || "", body: a.texto || "", startedAt: a.fecha,
     channel: "Flow", status: a.estado === "hecho" ? "managed" : "success",
     trashed: a.estado === "descartado", archived: Boolean(a.archived), read: Boolean(a.read), flow: a,
-  }))], [notices, flowNotices]);
+    ...(a.tipo === 'conversacion' ? {conversationId:a.conversationId || '',conversationUrl:a.conversationUrl || a.threadUrl || a.url || '',urls:a.url?[a.url]:[]} : {}),
+  };})], [notices, flowNotices]);
 
   const folderNotices = useMemo(() => {
     const matching = allNotices.filter(notice => noticeInFolder(notice, folder));
@@ -2129,12 +2133,8 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 
   const visibleNotices = useMemo(() => {
     const query = search.trim();
-    const filtered = folderNotices.filter((notice) => {
-      if (workflowId !== "all" && notice.workflowId !== workflowId) return false;
-      if (!query) return true;
-      return noticeSearchMatches(notice,query);
-    });
-    return [...groupNoticeList(filtered.filter((notice) => !notice.flow)), ...filtered.filter((notice) => notice.flow)]
+    const filtered = folderNotices.filter(notice => workflowId === "all" || notice.workflowId === workflowId);
+    return groupNoticeList(filtered).filter(notice => noticeSearchMatches(notice,query))
       .sort((a, b) => new Date(b.startedAt || 0) - new Date(a.startedAt || 0));
   }, [folderNotices, search, workflowId]);
 
@@ -2270,6 +2270,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
     trash: allNotices.filter(notice => noticeInFolder(notice,"trash")).length,
   };
   const matchingNoticeCount=folderNotices.filter(notice=>(workflowId==='all'||notice.workflowId===workflowId)&&noticeSearchMatches(notice,search)).length;
+  const retainedNoticeCount=visibleNotices.reduce((total,notice)=>total+(notice.groupCount || 1),0);
   const selectedIsHnMonitor = selected?.workflowId === "hnDataImporterMonitor";
   const selectedPrimaryUrl = selected?.urls?.[0] || "";
   const selectedDestinationIssue = selected ? noticeDestinationIssue(selected) : null;
@@ -2340,7 +2341,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
           {folder==='stalled'&&<StalledFolderFilter value={stalledState} notices={allNotices} onChange={value=>{if(confirmWorkspaceNavigation())setStalledState(value);}}/>}
           <div>
             <strong>{workflowId === "all" ? (folder==='stalled'?'Atascos':"Todos los avisos") : workflowId.startsWith("flow:") ? `Flow · ${ETIQUETA[workflowId.slice(5)] || workflowId.slice(5)}` : workflows.find((item) => item.id === workflowId)?.name}</strong>
-            <span>{matchingNoticeCount} avisos{matchingNoticeCount!==visibleNotices.length?` · ${visibleNotices.length} entradas`:""}</span>
+            <span>{visibleNotices.length} entradas · {retainedNoticeCount} avisos conservados{search.trim() && matchingNoticeCount!==retainedNoticeCount?` · ${matchingNoticeCount} coinciden`:''}</span>
           </div>
           <input
             type="search"
@@ -2403,7 +2404,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
         {!selected ? (
           <div className="reader-empty">{missingRequestedNotice?"No se puede identificar el aviso solicitado. Elige un aviso de la lista; no se ha abierto otra conversación en su lugar.":"Selecciona un aviso para leerlo."}</div>
         ) : selected.flow ? (
-          <Aviso key={selected.id} a={selected.flow} api={api} recargar={refreshFlowNotice} ir={ir} reader />
+          <><NoticeHistory notice={selected} onSelect={selectNotice} busy={Boolean(busy)} /><Aviso key={selected.id} a={selected.flow} api={api} recargar={refreshFlowNotice} ir={ir} reader /></>
         ) : (
           <>
             <header className="reader-header">

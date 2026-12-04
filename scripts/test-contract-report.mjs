@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import {REPORT_STATES,reportOverview,findingPresentation,contractPresentation,contractLimit,reportValue} from '../src/contract-report.mjs';
+
+const ids=['outbound.authorization','corrections.receipts','corrections.provenance','generation.instruction_delivery','generation.exact_rules','statistics.publications','statistics.comparisons','newsletter.observed_history','radar.references','radar.coverage'];
+const findings=ids.map((id,index)=>({id,status:index===0?'NO_APLICA':'NO_COMPROBADO',reason:'Solo se comprueba la evidencia recibida.',observed:index===0?{eligibleKnown:0,failures:[],unknownIds:[]}:id==='radar.coverage'?{available:106,used:24,signalCount:110,opportunityCount:4}:null,evidence:index===0?[{sourceId:'flow-publications',responseHash:'fixture-hash',snapshotId:'fixture-snapshot'}]:[]}));
+const contract={version:1,displayName:'Baltasar · Auditoría',purpose:'Revisar evidencias.',capabilities:{readSnapshots:true,publish:false,sendMail:false},probeOutboundAllowed:false,probeApprovalRequestsAllowed:false,missingEvidence:'NO_COMPROBADO',limits:{rounds:2,totalMs:90000,roundMs:90000,requestTimeoutMs:8000,requestsPerRound:12,totalRequests:26,maxResponseBytes:1048576}};
+const evidence={producer:'Auditoría',contract,contractHash:'fixture-contract-hash',report:{status:'NO_COMPROBADO',summary:'{"PASS":0,"FAIL":0,"NO_COMPROBADO":9,"NO_APLICA":1}',findings}};
+const original=JSON.stringify(evidence),overview=reportOverview(evidence);
+assert.deepEqual(overview.counts,{PASS:0,FAIL:0,NO_COMPROBADO:9,NO_APLICA:1});
+assert.match(overview.summary,/9 controles siguen sin comprobar/);assert.match(overview.summary,/1 control no se aplica/);
+assert(!overview.summary.includes('{')&&!overview.summary.includes('NO_COMPROBADO'),'Human summary is derived from findings, never the serialized technical summary');
+assert.equal(overview.title,'Informe de Auditoría');assert.equal(overview.statusLabel,'Sin comprobar');
+for(const row of overview.findings){assert(!ids.includes(row.title));assert(row.next);if(row.status==='NO_COMPROBADO')assert(row.missing);}
+const authorization=overview.findings[0];assert.equal(authorization.values[0].value,'0');assert.equal(authorization.evidenceCount,1);assert.deepEqual(authorization.sources,['Flow · publicaciones']);assert.equal(authorization.missing,'');assert.match(authorization.next,/No iniciar acciones/);
+const radar=overview.findings.at(-1);assert.deepEqual(radar.values.map(row=>row.value),['106','24','110','4']);assert.match(radar.scope,/estado retenido/);assert.match(radar.missing,/muestra/);
+assert.equal(JSON.stringify(evidence),original,'Presentation preserves every original report and contract value');
+const terms=contractPresentation(contract);
+assert.deepEqual(terms.limits.find(row=>row.label==='Presupuesto total'),{label:'Presupuesto total',value:'90 s (90.000 ms)'});
+assert.equal(terms.sharedBudget,true);assert.equal(terms.limits.find(row=>row.label==='Rondas máximas').value,'2');
+assert.equal(terms.limits.find(row=>row.label==='Tamaño máximo por respuesta').value,'1.048.576 bytes (1 MiB)');
+assert.equal(terms.capabilities.find(row=>row.label==='Publicar').value,'Prohibido por el contrato');assert.equal(terms.capabilities.find(row=>row.label.startsWith('Leer')).value,'Permitido por el contrato');
+assert.equal(contractPresentation({}).rules[0].value,'No indicado','An absent restriction is never presented as a prohibition or grant');
+assert.equal(contractLimit(90001,'ms'),'90,001 s (90.001 ms)');assert.equal(contractLimit(0,'bytes'),'0 bytes');
+assert.equal(reportValue(null),'No disponible');assert.equal(reportValue(0),'0');assert.equal(reportValue(false),'No');
+const partial=findingPresentation({id:'newsletter.observed_history',status:'NO_COMPROBADO',observed:{points:0,expectedObservedDelta:null,reportedObservedDelta:0}});
+assert.deepEqual(partial.values.map(row=>row.value),['0','No disponible','0'],'Missing and zero remain distinct');
+assert.equal(reportOverview({report:{status:'PASS',summary:'all good',findings:[{id:'radar.coverage',status:'NO_COMPROBADO'}]}}).status,'NO_COMPROBADO','An inconsistent overall PASS cannot paint unknown checks green');
+assert.equal(reportOverview({report:{status:'PASS',findings:[{id:'radar.coverage',status:'FAIL'}]}}).status,'FAIL','A recorded failure cannot be hidden behind a contradictory overall result');
+assert.equal(reportOverview({report:{status:'PASS',findings:[]}}).status,'NO_COMPROBADO');
+assert.equal(findingPresentation(null).status,'NO_COMPROBADO');assert.equal(findingPresentation({evidence:[null]}).evidenceCount,0);
+assert.equal(findingPresentation({code:'unknown',status:'UNKNOWN',actual:0,expected:null}).values[0].value,'0');
+const jsonFormat=findingPresentation({id:'generation.exact_rules',status:'PASS',observed:{jsonObjectChecks:1,semanticCompliance:'NO_COMPROBADO',semanticRulesUnmeasured:3},evidence:[{sourceId:'flow-executions'}]});
+assert.equal(jsonFormat.title,'Formato JSON de la respuesta');assert.match(jsonFormat.scope,/Solo comprueba/);assert.match(jsonFormat.scope,/No verifica el tono/);assert.equal(jsonFormat.statusLabel,'Comprobado');assert.equal(jsonFormat.values.find(row=>row.label==='Cumplimiento de estilo y contenido').value,'Sin comprobar');assert.equal(jsonFormat.values.find(row=>row.label==='Comprobaciones de formato objeto JSON').value,'1');assert.equal(jsonFormat.sources[0],'Flow · ejecuciones de automatizaciones');
+const delivery=findingPresentation({id:'generation.instruction_delivery',status:'FAIL',observed:{recorded:2,verified:1,includedRuleOccurrences:3,failedRequests:0,limitedVersionRules:1,installedAt:'2026-12-03T10:00:00Z',semanticCompliance:'NO_COMPROBADO',semanticRulesUnmeasured:3}});
+assert.equal(delivery.statusLabel,'Fallo detectado');assert.equal(delivery.values.find(row=>row.label==='Peticiones fallidas registradas').value,'0');assert.match(delivery.values.find(row=>row.label==='Fecha declarada de instalación del registro').value,/Madrid/);
+const criteriaIds=[...ids,'n8n.workflow_contracts','n8n.execution_observations','feedback.outbox'];
+const evaluationRules=criteriaIds.map((checkId,index)=>({checkId,variables:['Dato exacto '+index,'Fecha observada'],rule:'Comparar A ≥ B sin alterar la regla '+index+'.',scope:'Solo la evidencia retenida '+index+'.'}));
+const criteriaOriginal=JSON.stringify(evaluationRules),criteria=contractPresentation({...contract,evaluationRules}).evaluationRules;
+assert.equal(criteria.length,13);assert.deepEqual(criteria.map(row=>row.variables),evaluationRules.map(row=>row.variables));assert.deepEqual(criteria.map(row=>row.rule),evaluationRules.map(row=>row.rule));assert.deepEqual(criteria.map(row=>row.scope),evaluationRules.map(row=>row.scope));assert.equal(JSON.stringify(evaluationRules),criteriaOriginal);assert.equal(criteria.find(row=>row.title==='Formato JSON de la respuesta').rule,evaluationRules.find(row=>row.checkId==='generation.exact_rules').rule);
+const workflow=findingPresentation({id:'n8n.workflow_contracts',status:'NO_COMPROBADO',observed:{sourceMode:'cache',sourceObservedAt:'2026-12-03T10:00:00Z',providerComplete:false,observed:[{id:'retained-workflow',active:true}],unknown:[{reason:'Copia antigua'}],failures:[]}});
+assert.equal(workflow.title,'Contrato de las automatizaciones');assert.equal(workflow.statusLabel,'Sin comprobar');assert.equal(workflow.values.find(row=>row.label==='Tipo de observación').value,'Copia conservada');assert.equal(workflow.values.find(row=>row.label==='Ventana del proveedor exportada completa').value,'No');assert.match(workflow.missing,/no acredita el estado actual/);
+const oldZone=process.env.TZ;process.env.TZ='UTC';
+try{
+  const dateValue=iso=>findingPresentation({id:'n8n.execution_observations',status:'NO_COMPROBADO',observed:{sourceObservedAt:iso}}).values.find(row=>row.label==='Fecha de la observación').value;
+  assert.match(dateValue('2026-12-03T10:00:00Z'),/11:00:00.*Madrid/);assert.match(dateValue('2026-06-03T10:00:00Z'),/12:00:00.*Madrid/);
+}finally{if(oldZone===undefined)delete process.env.TZ;else process.env.TZ=oldZone;}
+const queue=findingPresentation({id:'feedback.outbox',status:'NO_COMPROBADO',observed:{pending:0,correctionsPending:0,oldestAt:null,oldestAgeMs:null,queueComplete:true}});
+assert.equal(queue.values.find(row=>row.label==='Eventos pendientes observados').value,'0');assert.equal(queue.values.find(row=>row.label==='Fecha del evento pendiente más antiguo').value,'No disponible');assert.match(queue.scope,/sin atribuir consumo/);
+const expectedWorkflow=contractPresentation({...contract,expectedWorkflows:[{expectedActive:true,expectedWebhookCount:6,requiredTriggerName:'Entrada revisada',requiredRelayName:'Entrega revisada'}]}).workflows[0];
+assert.equal(expectedWorkflow.rows[0].value,'Activa');assert.equal(expectedWorkflow.rows[1].value,'6');assert.equal(expectedWorkflow.rows[2].value,'Entrada revisada');
+const ivan=contractPresentation({schemaVersion:1,enabledByDefault:false,allowedOperations:['health.read'],probeOutboundAllowed:false,probeApprovalRequestsAllowed:false,humanApprovalPolicy:'never_request',outboundPolicy:'forbidden',internalFixtureProtocol:'unavailable',limits:{maxRunsPerDay:3,maxRunMilliseconds:10000,maxResponseBytes:131072},schedule:{minIntervalMinutes:180,maxIntervalMinutes:600},casesPendingProtocol:[{id:'pending-one'}]});
+assert.equal(ivan.pendingCases,1);assert.deepEqual(ivan.schedule.map(row=>row.value),['180 min','600 min']);assert.equal(ivan.rules.find(row=>row.label==='Activado por defecto').value,'No');assert.equal(ivan.capabilities[0].label,'Consultar la salud del servicio');
+assert.deepEqual(Object.keys(REPORT_STATES),['PASS','FAIL','NO_COMPROBADO','NO_APLICA']);
+console.log('PASS: Spanish findings summary, exact contract limits and permissions, original evidence retention, zero/null distinction and inconclusive results stay truthful. Pure fixtures; no network, models or actuators.');
