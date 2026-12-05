@@ -1,5 +1,6 @@
 import {brainScope,isExecutor} from "./brain/runtime.mjs";
 import {noticeTextHash} from './notices-cache.mjs';
+import {publicationNoticeContext} from './publication-list.mjs';
 import {hnConversation,conversationIdentity} from './conversation-identity.mjs';
 // Avisos de Flow: lo que Flow ve por su cuenta y Roberto tiene que saber. Sustituye a los flujos
 // de n8n (que llegaban por Telegram) y vive en la pestaña AVISOS, encima de los de n8n.
@@ -68,6 +69,19 @@ function mutate(fn){
   });escrituraAvisos=operation;return operation;
 }
 const view=a=>{const respuestaHash=noticeTextHash(a.respuesta||'');return {...a,read:Boolean(a.read),archived:Boolean(a.archived),respuestaHash,feedback:a.feedbackRespuestaHash===respuestaHash?a.feedback||null:null};};
+
+async function noticeViews(avisos){
+  let posts=[],lookupFailed=false;
+  const publicationNotice=a=>a.tipo==='atasco'&&String(a.operation||'').startsWith('publication.');
+  if(avisos.some(a=>publicationNotice(a)&&(a.publication?.postId||a.resourceId))&&typeof d.readPublicationPosts==='function'){
+    try{posts=await d.readPublicationPosts();}catch{lookupFailed=true;}
+  }
+  return avisos.map(a=>{
+    const result=view(a);if(!publicationNotice(a))return result;
+    const id=a.publication?.postId||a.resourceId,post=id?posts.find(p=>p.id===id):null;
+    return{...result,publication:post?{...publicationNoticeContext(post),available:true}:a.publication?{...publicationNoticeContext(a.publication),available:false}:null,...(lookupFailed?{publicationLookupFailed:true}:{})};
+  });
+}
 
 // Un aviso por «clave»: si ya existe no se repite; si está nuevo y es de los que cambian, se actualiza.
 function poner(v, aviso, { actualizar = false } = {}) {
@@ -493,6 +507,7 @@ export async function registrarAtasco(incident = {}) {
     aviso.source = texto(incident.source || 'Flow', 80);
     aviso.reason = texto(incident.reason || 'El proceso está bloqueado.', 3000);
     aviso.actionRequired = texto(incident.actionRequired || 'Revisa la causa. Resolver el aviso no ejecuta ni autoriza la acción.', 2000);
+    if(operation==='publication.publish'&&incident.publication)aviso.publication=publicationNoticeContext(incident.publication);
     aviso.titulo = `Bloqueado · ${operation}`;
     aviso.texto = [`Proceso: ${operation}${resourceId ? ' · ' + resourceId : ''}`, `Desde: ${aviso.firstSeenAt}`, `Motivo: ${aviso.reason}`, `Intentos observados: ${aviso.attempts}`, `Qué falta: ${aviso.actionRequired}`].join('\n');
     if (incident.evidence && JSON.stringify(incident.evidence).length <= 500000) aviso.evidence = incident.evidence;
@@ -509,7 +524,7 @@ export function montarAvisosFlow(app, dependencias) {
 
   app.get("/api/avisos-flow", requireAuth, async (_, res) => {
     const v = await leer();
-    res.json({ avisos: v.avisos.map(view), ultimaVuelta: v.estado.ultimaVuelta || "", ultimaWeb: v.estado.ultimaWeb || "", reddit: Boolean(process.env.REDDIT_CLIENT_ID) });
+    res.json({ avisos: await noticeViews(v.avisos), ultimaVuelta: v.estado.ultimaVuelta || "", ultimaWeb: v.estado.ultimaWeb || "", reddit: Boolean(process.env.REDDIT_CLIENT_ID) });
   });
 
   app.delete("/api/avisos-flow/:id", requireAuth, async (req, res) => {
@@ -556,7 +571,7 @@ export function montarAvisosFlow(app, dependencias) {
       }
       const current=(await leer()).avisos.find(a=>a.id===saved.id);
       if(!current)return res.json({id:saved.id,deleted:true});
-      const response=view(current);
+      const response=(await noticeViews([current]))[0];
       if(saved.feedback&&response.respuestaHash===saved.respuestaHash){response.feedback=saved.feedback;if(saved.feedbackPersistenceError)response.feedbackPersistenceError=saved.feedbackPersistenceError;}
       res.json(response);
     }catch(error){res.status(error.status||500).json({error:error.message,...(error.aviso?{aviso:error.aviso}:{})});}

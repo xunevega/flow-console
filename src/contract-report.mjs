@@ -71,6 +71,16 @@ export function reportOverview(evidence={}){
   return {title:`Informe de ${producer}`,status:effectiveStatus,statusLabel:REPORT_STATES[effectiveStatus],counts,findings,summary:parts.length?parts.join('; ')+'.':'No se han aportado controles detallados. Este informe no acredita una comprobación completa.',shortSummary:parts.length?parts.map(value=>value.replace(' dentro del alcance indicado','').replace(' a los datos recibidos','')).join(' · '):'Sin controles detallados',inconsistent};
 }
 
+export function reportActionSummary(evidence={}){
+  const overview=reportOverview(evidence),failed=overview.findings.filter(f=>f.status==='FAIL'),pending=overview.findings.filter(f=>f.status==='NO_COMPROBADO');
+  const held=evidence.report?.containment?.held===true,incomplete=overview.status==='NO_COMPROBADO'||evidence.report?.partial===true,technicalOnly=pending.length>0&&pending.every(f=>typeof f.id==='string'&&f.id.startsWith('generation.')&&(f.original.observed?.verified>0||f.original.observed?.jsonObjectChecks>0||f.original.observed?.collectionComplete===false));
+  const done=overview.findings.length?`Se han revisado ${overview.findings.length} controles: ${overview.counts.PASS} comprobados, ${overview.counts.FAIL} con fallos, ${overview.counts.NO_COMPROBADO} pendientes y ${overview.counts.NO_APLICA} no aplicables.`:'Este informe no aporta controles detallados.';
+  const titles=[...failed,...pending].map(f=>f.title);
+  const remaining=titles.length?titles.join(' · '):incomplete?'Acreditar que la revisión está completa.':'No quedan comprobaciones pendientes dentro del alcance de este informe.';
+  const todo=held?'Hay salidas retenidas. Revisa el fallo y el contrato antes de decidir cómo resolverlo.':failed.length?`Revisa ${failed.length===1?'el problema señalado':'los problemas señalados'} en el detalle del informe.`:technicalOnly?'Nada por ahora. Queda pendiente completar una comprobación técnica de Auditoría.':pending.length||incomplete||!overview.findings.length?'Queda una revisión técnica pendiente. Consulta qué evidencia falta en los controles señalados.':'Nada. Este informe no requiere ninguna acción por tu parte.';
+  return{done,pending:remaining,todo,needsOwner:held||failed.length>0};
+}
+
 const CAPABILITIES={readSnapshots:'Leer las instantáneas de evidencia configuradas',postInternalReport:'Registrar un informe interno',imposeInternalQuarantine:'Imponer un bloqueo de salida',releaseQuarantine:'Levantar un bloqueo de salida',publish:'Publicar',sendMail:'Enviar correo',requestApproval:'Solicitar una autorización',runModels:'Ejecutar modelos',schedule:'Programar acciones generales',scheduleInternalAudit:'Programar solo revisiones internas de Auditoría'};
 const LIMITS={rounds:['Rondas máximas','count'],totalMs:['Presupuesto total','ms'],roundMs:['Tiempo máximo de una ronda','ms'],requestTimeoutMs:['Tiempo máximo por petición','ms'],requestsPerRound:['Peticiones máximas por ronda','count'],maxResponseBytes:['Tamaño máximo por respuesta','bytes'],totalRequests:['Peticiones máximas en total','count'],maxRunsPerDay:['Revisiones máximas al día','count'],maxCasesPerRun:['Casos máximos por revisión','count'],maxRequestsPerRun:['Peticiones máximas por revisión','count'],maxRunMilliseconds:['Tiempo máximo por revisión','ms']};
 export function contractLimit(value,unit){

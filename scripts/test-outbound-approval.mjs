@@ -28,6 +28,10 @@ try{
  const checked=await policy.check(changed.request,descriptor),alertsBefore=alerts.length;
  await assert.rejects(()=>policy.authorize(changed.request,{...descriptor,payload:{...descriptor.payload,mediaHash:'changed-at-same-url'},expectedScopeHash:checked.scopeHash}),error=>error.status===409&&error.code==='SCOPE_CHANGED');
  assert.equal(alerts.length,alertsBefore+1,'A changed exact scope must reach Atascos rather than disappear');assert.equal(alerts.at(-1).code,'SCOPE_CHANGED');
+ policy.register('publication.publish',({payload})=>({target:payload.targetId,payload}));
+ const publicationRequest=req();publicationRequest.headers['x-flow-csrf']=policy.session(publicationRequest).csrfToken;
+ await deny(()=>policy.authorize(publicationRequest,{operation:'publication.publish',resourceId:'',expectedScopeHash:'stale',payload:{targetId:'linkedin',caption:'Texto nuevo no guardado',options:{title:'Título reconocible',privateToken:'must-not-leak'}}}));
+ const publicationAlert=alerts.at(-1);assert.equal(publicationAlert.publication.title,'Título reconocible');assert.equal(publicationAlert.publication.targetName,'LinkedIn');assert.equal(publicationAlert.publication.excerpt,'Texto nuevo no guardado');assert.equal(publicationAlert.publication.postId,'');assert(!JSON.stringify(publicationAlert).includes('must-not-leak'));
  const other={...changed.request,cookie:'another-session'};await deny(()=>policy.consume(other,descriptor));
  const raced=await grant();const attempts=await Promise.allSettled([policy.consume(raced.request,descriptor),policy.consume(raced.request,descriptor)]);assert.equal(attempts.filter(v=>v.status==='fulfilled').length,1);
  const pending=await grant();await policy.consume(pending.request,descriptor);await deny(()=>policy.consume(pending.request,descriptor));

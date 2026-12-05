@@ -8,7 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {montarAvisosFlow,avisoExterno,revisarTodo,revisarEstado} from '../avisos-flow.mjs';
+import {montarAvisosFlow,avisoExterno,registrarAtasco,revisarTodo,revisarEstado} from '../avisos-flow.mjs';
 import {noticeTextHash,noticeStableId} from '../notices-cache.mjs';
 
 const repo=fileURLToPath(new URL('../',import.meta.url)),directory=await fs.mkdtemp(path.join(os.tmpdir(),'flow-notices-test-'));
@@ -76,11 +76,22 @@ try {
  for(const notice of history.slice(0,3))Object.assign(notice,autoClosure);
  await fs.writeFile(flowFile,JSON.stringify({avisos:[{id:'a',clave:'a',tipo:'conversacion',estado:'nuevo',respuesta:'Original Flow A'},{id:'b',clave:'b',tipo:'conversacion',estado:'nuevo',respuesta:'Original Flow B'},...history],estado:{ultimaWeb:new Date().toISOString()},extra:{preserved:true}}));
  const corrections=[];let correctionGate=null,failCorrection=true,modelEntered=false,releaseModel;const modelGate=new Promise(resolve=>releaseModel=resolve);
- const app=express();app.use(express.json());montarAvisosFlow(app,{dataDirectory:flowDir,requireAuth:(_req,_res,next)=>next(),registrarCorreccion:async input=>{corrections.push(structuredClone(input));const gate=correctionGate;correctionGate=null;if(gate)await gate;return {ok:!failCorrection,stored:true,status:failCorrection?'failed':'no_lessons',correctionId:'controlled-'+noticeTextHash(input.despues),lessons:[],lessonCount:0,...(failCorrection?{retryable:true,error:'Controlled model failure'}:{})};},openaiChat:async input=>{if(input.messages[0].content.startsWith('Valoras')){modelEntered=true;await modelGate;return {text:JSON.stringify({valoraciones:[{id:'hn-500',puntuacion:8,modo:'ayuda',titulo_es:'Conversación pertinente'}]})};}return {text:JSON.stringify({respuesta:'Respuesta comprobada nueva.',respuesta_es:'Traducción comprobada.'})};}});
+ let failPostLookup=false;
+ const fixturePosts=[{id:'post-waiting',targetId:'linkedin',caption:'Una pieza concreta para revisar.',options:{title:'El Loco Iván'},status:'scheduled'},{id:'another-post',targetId:'instagram',caption:'Una pieza concreta para revisar.'}];
+ const app=express();app.use(express.json());montarAvisosFlow(app,{dataDirectory:flowDir,readPublicationPosts:async()=>{if(failPostLookup)throw Error('Controlled publication lookup failure');return fixturePosts;},requireAuth:(_req,_res,next)=>next(),registrarCorreccion:async input=>{corrections.push(structuredClone(input));const gate=correctionGate;correctionGate=null;if(gate)await gate;return {ok:!failCorrection,stored:true,status:failCorrection?'failed':'no_lessons',correctionId:'controlled-'+noticeTextHash(input.despues),lessons:[],lessonCount:0,...(failCorrection?{retryable:true,error:'Controlled model failure'}:{})};},openaiChat:async input=>{if(input.messages[0].content.startsWith('Valoras')){modelEntered=true;await modelGate;return {text:JSON.stringify({valoraciones:[{id:'hn-500',puntuacion:8,modo:'ayuda',titulo_es:'Conversación pertinente'}]})};}return {text:JSON.stringify({respuesta:'Respuesta comprobada nueva.',respuesta_es:'Traducción comprobada.'})};}});
  server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));const local='http://127.0.0.1:'+server.address().port;
  globalThis.fetch=async(input,options)=>{const value=String(input);if(value.startsWith(local))return nativeFetch(input,options);if(value.startsWith('https://hn.algolia.com/'))return Response.json({hits:[{objectID:'500',title:'Pregunta de prueba',comment_text:'Detalle de una pregunta aportada para evaluar.',created_at:'2026-12-03T12:00:00Z'}]});throw Error('Unexpected external request: '+value);};
  const flowCall=async(route='',method='GET',body)=>{const result=await fetch(local+'/api/avisos-flow'+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:result.status,value:await result.json()};};
  r=await flowCall();assert.equal(r.value.avisos.length,352);const originalA=r.value.avisos.find(n=>n.id==='a');
+ await avisoExterno({clave:'waiting-fixture',tipo:'atasco',operation:'publication.waiting-for-owner',resourceId:'post-waiting',titulo:'Título técnico antiguo'});
+ await avisoExterno({clave:'unidentified-fixture',tipo:'atasco',operation:'publication.publish',resourceId:'',titulo:'Intento antiguo sin datos'});
+ const beforeLookup=await fs.readFile(flowFile,'utf8');r=await flowCall();
+ const linkedNotice=r.value.avisos.find(a=>a.clave==='waiting-fixture');assert.equal(linkedNotice.publication.postId,'post-waiting');assert.equal(linkedNotice.publication.title,'El Loco Iván');assert.equal(linkedNotice.publication.targetName,'LinkedIn');assert.equal(linkedNotice.publication.available,true);
+ assert.equal(r.value.avisos.find(a=>a.clave==='unidentified-fixture').publication,null,'Never choose another post by text, date or channel similarity');assert.equal(await fs.readFile(flowFile,'utf8'),beforeLookup,'Reading a linked notice must not change its state or the publication');
+ r=await flowCall('/'+linkedNotice.id,'PATCH',{read:true});assert.equal(r.value.publication.postId,'post-waiting','A read/status update keeps the exact publication visible');assert.equal(r.value.publication.title,'El Loco Iván');
+ failPostLookup=true;r=await flowCall();assert.equal(r.status,200);assert.equal(r.value.avisos.find(a=>a.clave==='waiting-fixture').publicationLookupFailed,true);failPostLookup=false;
+ await registrarAtasco({key:'new-unsaved-attempt',operation:'publication.publish',reason:'Conflicto de alcance',publication:{targetId:'instagram',title:'Un intento nuevo',excerpt:'Texto de referencia',postId:''}});
+ r=await flowCall();const unsaved=r.value.avisos.find(a=>a.clave==='atasco:new-unsaved-attempt');assert.equal(unsaved.publication.title,'Un intento nuevo');assert.equal(unsaved.publication.excerpt,'Texto de referencia');assert.equal(unsaved.publication.available,false);assert.equal(unsaved.publication.postId,'');
  r=await flowCall('/h-0','PATCH',{read:true});assert.equal(r.value.cerradoPor,'sistema','Reading preserves the actual automatic closure');
  for(const [index,estado] of ['nuevo','hecho','descartado'].entries()){
    r=await flowCall('/h-'+index,'PATCH',{estado});assert.equal(r.status,200);assert.equal(r.value.estado,estado);assert.equal(r.value.estadoPor,'usuario');

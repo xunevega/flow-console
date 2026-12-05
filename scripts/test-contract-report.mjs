@@ -1,5 +1,14 @@
 import assert from 'node:assert/strict';
-import {REPORT_STATES,reportOverview,findingPresentation,contractPresentation,contractLimit,reportValue} from '../src/contract-report.mjs';
+import {REPORT_STATES,reportOverview,reportActionSummary,findingPresentation,contractPresentation,contractLimit,reportValue} from '../src/contract-report.mjs';
+
+const pendingReport={producer:'Auditoría',report:{status:'NO_COMPROBADO',findings:[{id:'statistics.publications',status:'PASS'},{id:'generation.instruction_delivery',status:'NO_COMPROBADO',observed:{verified:10,unknown:[],failures:[]}},{id:'generation.exact_rules',status:'NO_COMPROBADO',observed:{jsonObjectChecks:10,failures:[]}}]}};
+const pendingSummary=reportActionSummary(pendingReport);
+assert.match(pendingSummary.done,/3 controles/);assert.match(pendingSummary.todo,/Nada por ahora/);assert.match(pendingSummary.pending,/Entrega de las lecciones/);assert.equal(pendingSummary.needsOwner,false);
+const failedSummary=reportActionSummary({report:{status:'FAIL',findings:[{id:'statistics.publications',status:'FAIL',reason:'El recuento no coincide.'}]}});
+assert.equal(failedSummary.needsOwner,true);assert.match(failedSummary.todo,/Revisa/);assert.match(failedSummary.pending,/Recuento de publicaciones/);
+assert.match(reportActionSummary({report:{status:'PASS',findings:[{id:'statistics.publications',status:'PASS'}]}}).todo,/Nada/);
+assert.doesNotMatch(reportActionSummary({report:{status:'NO_COMPROBADO',findings:[]}}).todo,/Nada/);
+assert.match(reportActionSummary({report:{status:'PASS',findings:[{id:'statistics.publications',status:'PASS'}],containment:{held:true}}}).todo,/retenidas/);
 
 const ids=['outbound.authorization','corrections.receipts','corrections.provenance','generation.instruction_delivery','generation.exact_rules','statistics.publications','statistics.comparisons','newsletter.observed_history','radar.references','radar.coverage'];
 const findings=ids.map((id,index)=>({id,status:index===0?'NO_APLICA':'NO_COMPROBADO',reason:'Solo se comprueba la evidencia recibida.',observed:index===0?{eligibleKnown:0,failures:[],unknownIds:[]}:id==='radar.coverage'?{available:106,used:24,signalCount:110,opportunityCount:4}:null,evidence:index===0?[{sourceId:'flow-publications',responseHash:'fixture-hash',snapshotId:'fixture-snapshot'}]:[]}));

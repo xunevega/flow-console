@@ -29,3 +29,11 @@ export function publicationListItem(post) {
     summary:true, detailAvailable:true, detailUrl:'/api/publications/posts/' + encodeURIComponent(post.id),
   };
 }
+
+// Referencia breve para un aviso; nunca sustituye al documento que se edita.
+export function publicationNoticeContext(post={}){
+  const item=publicationListItem({...post,caption:post.caption||post.excerpt||post.text}),channel=item.targetId||item.target.id||'';
+  const names={instagram:'Instagram',linkedin:'LinkedIn',pinterest:'Pinterest',youtube:'YouTube',tiktok:'TikTok',blog:'Blog',newsletter:'Newsletter'};
+  const postId=String(post.id||post.postId||''),publicUrl=item.publicUrl||item.finalUrl||'';
+  return{postId:postId.length<=200?postId:'',targetId:String(channel).slice(0,100),targetName:plain(item.target.name||post.targetName||(Object.hasOwn(names,channel)?names[channel]:channel)||'Destino no guardado').slice(0,100),title:plain(item.title||'Publicación sin texto').slice(0,180),excerpt:item.caption.slice(0,320),status:String(item.status||'').slice(0,100),publishedAt:item.publishedAt||null,publicUrl:publicUrl.length<=2000?publicUrl:''};
+}

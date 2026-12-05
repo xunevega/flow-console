@@ -1,7 +1,7 @@
 import { ETIQUETA } from "./notice-types.mjs";
 import { useEffect, useRef, useState } from "react";
 import useUnsavedChanges from "./useUnsavedChanges.js";
-import {isStalledNotice} from './stalled-notices.mjs';
+import {isStalledNotice,stalledPublicationPresentation,readStalledPublication} from './stalled-notices.mjs';
 import ContractReport from './ContractReport.jsx';
 import {reportOverview} from './contract-report.mjs';
 import './supervision.css';
@@ -19,7 +19,7 @@ function readRecovery(id) {
   catch { return null; }
 }
 
-export function Aviso({ a, api, recargar, ir, reader = false }) {
+export function Aviso({ a, api, recargar, ir, onOpenPublication, reader = false }) {
   const [abierto, setAbierto] = useState(a.tipo === "conversacion" && a.estado === "nuevo");
   const [edit, setEdit] = useState(() => restoreAvisoEdit(a, readRecovery(a.id)));
   const editRef = useRef(edit); editRef.current = edit;
@@ -100,15 +100,27 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
     } finally { finish(); }
   };
   const reportPresentation=a.evidence?.contract&&a.evidence?.report?reportOverview(a.evidence):null;
-  const heading = <><span className="avf-tipo">{reportPresentation?'Informe':ETIQUETA[a.tipo] || a.tipo}</span><div><b>{reportPresentation?.title||a.titulo}</b><small>{reportPresentation?.shortSummary||a.texto?.split("\n")[0]} · {fecha(a.fecha)}</small></div></>;
+  const publicationNotice=stalledPublicationPresentation(a);
+  async function openRelatedPublication(){
+    if(!start('open-publication'))return;
+    try{const post=await readStalledPublication(api,a);onOpenPublication?.(post,{reviewOnly:true});}
+    catch(e){setError(`No se pudo abrir esta publicación: ${e.message}`);}finally{finish();}
+  }
+  const heading = <><span className="avf-tipo">{reportPresentation?'Informe':ETIQUETA[a.tipo] || a.tipo}</span><div><b>{reportPresentation?.title||publicationNotice?.title||a.titulo}</b><small>{reportPresentation?.shortSummary||publicationNotice?.reason||a.texto?.split("\n")[0]} · {fecha(a.fecha)}</small></div></>;
   return (
     <article className={`avf-aviso ${a.tipo} ${a.estado}`}>
       <header>{reader ? heading : <button type="button" className="avf-toggle" aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>{heading}<span aria-hidden="true">{abierto ? "▾" : "▸"}</span></button>}</header>
       {(reader || abierto) && (
         <div className="avf-cuerpo">
           {inTrash ? <p className="avf-state">Este aviso está en la papelera{a.descartadoEn ? ` desde el ${fecha(a.descartadoEn)}` : ''}.</p> : a.archived ? <p className="avf-state">Este aviso está archivado.</p> : a.estado === 'hecho' ? <p className="avf-state">{a.cerradoPor === 'sistema' ? `Cerrado automáticamente: ${a.cerradoMotivo || 'ya no hacía falta'}.` : reportPresentation?'Informe marcado como atendido.':stalled ? 'Atasco marcado como resuelto.' : 'Marcado como atendido.'}</p> : null}
-          {stalled && !reportPresentation && <p className="avf-state">Resolver este aviso no autoriza ni reanuda la acción bloqueada.</p>}
-          {a.texto && !reportPresentation && <pre>{a.texto}</pre>}
+          {publicationNotice&&<section className="stalled-publication-card" aria-label="Publicación relacionada">
+            <h3>Publicación relacionada</h3>{publicationNotice.excerpt&&<p className="stalled-publication-excerpt">{publicationNotice.excerpt}</p>}
+            <p><strong>Qué ha pasado: </strong>{publicationNotice.reason}</p><p><strong>Qué tienes que hacer: </strong>{publicationNotice.todo}</p>
+            {publicationNotice.canOpen&&onOpenPublication?<button type="button" className="button primary" disabled={Boolean(busy)} onClick={openRelatedPublication}>{busy==='open-publication'?'Abriendo…':'Abrir publicación'}</button>:publicationNotice.published&&publicationNotice.publicUrl?<a className="button" href={publicationNotice.publicUrl} target="_blank" rel="noreferrer">Ver publicación</a>:<button type="button" className="button" onClick={()=>onOpenPublication?onOpenPublication(null,{library:true}):ir?.('instagram')}>Ver publicaciones</button>}
+            {a.texto&&<details className="contract-original-notice"><summary>Ver detalle técnico del intento</summary><pre>{a.texto}</pre></details>}
+          </section>}
+          {stalled && !reportPresentation && !publicationNotice && <p className="avf-state">Resolver este aviso no autoriza ni reanuda la acción bloqueada.</p>}
+          {a.texto && !reportPresentation && !publicationNotice && <pre>{a.texto}</pre>}
           {reportPresentation&&<ContractReport evidence={a.evidence}/>}
           {reportPresentation&&a.texto&&<details className="contract-original-notice"><summary>Ver aviso original de registro</summary><pre>{a.texto}</pre></details>}
           {a.cita && <blockquote>{a.cita}</blockquote>}

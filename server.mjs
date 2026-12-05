@@ -8060,7 +8060,7 @@ montarEstadisticas(app, {
 });
 
 montarMiVoz(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel });
-montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, registrarCorreccion:noticeCorrection });
+montarAvisosFlow(app, { requireAuth, dataDirectory, openaiChat, openaiTextModel, registrarCorreccion:noticeCorrection, readPublicationPosts });
 montarNewsletter(app, { outbound, onStalled:registrarAtasco, requireAuth, dataDirectory, openaiChat, openaiTextModel, requestAeternalBlogArticles, publicOrigin, weekly:isExecutor()?{load:()=>remote("/api/brain/newsletter/weekly"),sync:()=>remote("/api/brain/newsletter/weekly/sync",{method:"POST",body:{}})}:newsletterWeekly, ...(isExecutor()?{redactarNumero:body=>remote("/api/brain/newsletter",{method:"POST",body})}:{}), feedback:newsletterFeedback });
 montarVisibilidad(app, {
   outbound,

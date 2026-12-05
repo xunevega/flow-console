@@ -1,5 +1,5 @@
 import {useId} from 'react';
-import {REPORT_STATES,reportOverview,contractPresentation} from './contract-report.mjs';
+import {REPORT_STATES,reportOverview,reportActionSummary,contractPresentation} from './contract-report.mjs';
 
 const json=value=>JSON.stringify(value,null,2);
 function Values({rows}){
@@ -19,8 +19,13 @@ function Finding({value}){
 export default function ContractReport({evidence}) {
   const id=useId();
   if(!evidence?.contract||!evidence?.report)return null;
-  const {report,contract,contractHash,receivedAt}=evidence,overview=reportOverview(evidence),terms=contractPresentation(contract),date=receivedAt?new Date(receivedAt):null;
-  return <section className="contract-report" aria-label="Informe y contrato">
+  const {report,contract,contractHash,receivedAt}=evidence,overview=reportOverview(evidence),brief=reportActionSummary(evidence),terms=contractPresentation(contract),date=receivedAt?new Date(receivedAt):null;
+  return <section className="contract-report-shell" aria-label="Informe y contrato">
+    <div className={`contract-brief${brief.needsOwner?' needs-owner':''}`} aria-label="Resumen y próximos pasos">
+      <h3>En pocas palabras</h3>
+      <dl><div><dt>Qué se ha hecho</dt><dd>{brief.done}</dd></div><div><dt>Qué queda pendiente</dt><dd>{brief.pending}</dd></div><div className="contract-owner-action"><dt>Qué tienes que hacer</dt><dd>{brief.todo}</dd></div></dl>
+    </div>
+    <details className="contract-full"><summary>Ver informe completo y contrato</summary><div className="contract-report">
     <article aria-labelledby={id+'-results'}>
       <header className="contract-report-header"><div><span className="contract-kicker">RESULTADOS DE LA REVISIÓN</span><h3 id={id+'-results'}>{overview.title}</h3></div><span className={`contract-state state-${overview.status.toLowerCase()}`}>{overview.statusLabel}</span></header>
       <p className="contract-summary">{overview.summary}</p>
@@ -47,6 +52,6 @@ export default function ContractReport({evidence}) {
       {terms.evaluationRules.length>0&&<details className="contract-technical"><summary>Criterios de cálculo ({terms.evaluationRules.length})</summary>{terms.evaluationRules.map((criterion,index)=><section key={index}><h4>{criterion.title}</h4><strong>Variables</strong>{criterion.variables.length?<ul>{criterion.variables.map((variable,i)=><li key={i}>{variable}</li>)}</ul>:<p>No se han aportado variables.</p>}<p><strong>Regla: </strong>{criterion.rule}</p><p><strong>Alcance: </strong>{criterion.scope}</p></section>)}</details>}
       <details className="contract-technical"><summary>Contrato original y huella SHA-256</summary><p>Huella recibida: <code>{contractHash||'No aportada'}</code></p><p>La huella identifica el contrato recibido; no es una autorización del usuario ni una prueba de cumplimiento.</p><pre>{json(contract)}</pre></details>
       <p className="contract-no-action">Informe informativo: no publica, no envía y no autoriza ni reanuda acciones.</p>
-    </aside>
+    </aside></div></details>
   </section>;
 }

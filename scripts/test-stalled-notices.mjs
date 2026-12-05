@@ -1,5 +1,20 @@
 import assert from 'node:assert/strict';
-import {isStalledNotice, stalledNoticeCounts, filterStalledNotices, noticeInFolder} from '../src/stalled-notices.mjs';
+import {isStalledNotice, stalledNoticeCounts, filterStalledNotices, noticeInFolder,stalledPublicationPresentation,readStalledPublication} from '../src/stalled-notices.mjs';
+import {publicationNoticeContext} from '../publication-list.mjs';
+
+const context=publicationNoticeContext({id:'piece-exact',targetId:'linkedin',caption:'El Loco Iván\n\nAplicarlo a programación.',options:{title:'Una prueba concreta',privateToken:'never-export'},captionHtml:'<p>contenido completo</p>'});
+assert.equal(context.title,'Una prueba concreta');assert.equal(context.targetName,'LinkedIn');assert(!Object.hasOwn(context,'options'));assert(!Object.hasOwn(context,'captionHtml'));assert(!JSON.stringify(context).includes('never-export'));
+const linked={tipo:'atasco',operation:'publication.waiting-for-owner',resourceId:'piece-exact',publication:{...context,available:true},reason:'La fecha no autoriza el envío.'};
+const presentation=stalledPublicationPresentation(linked);assert.match(presentation.title,/Una prueba concreta/);assert.match(presentation.title,/LinkedIn/);assert.match(presentation.todo,/Abrir/);assert.equal(presentation.postId,'piece-exact');
+assert.match(stalledPublicationPresentation({...linked,publication:{...context,available:true,publishedAt:'2026-12-05T10:00:00Z',status:'published'}}).todo,/ya figura publicada/);
+const inFlight=stalledPublicationPresentation({...linked,publication:{...context,available:true,status:'publishing'}});assert.equal(inFlight.canOpen,false);assert.match(inFlight.todo,/en curso/);
+assert.match(stalledPublicationPresentation({...linked,code:'PUBLICATION_UNCERTAIN'}).todo,/Comprueba primero/);
+const probe=stalledPublicationPresentation({...linked,code:'PROBE_CANNOT_REQUEST_APPROVAL'});assert.equal(probe.canOpen,false);assert.match(probe.todo,/Nada/);
+assert.match(stalledPublicationPresentation({...linked,publication:null,resourceId:''}).title,/no identificada/);
+assert.equal(stalledPublicationPresentation({tipo:'atasco',operation:'newsletter.signup'}),null);
+const calls=[],loaded=await readStalledPublication(async(route,options)=>{calls.push({route,options});return{post:{id:'piece-exact',caption:'Texto íntegro'}};},linked);
+assert.equal(loaded.id,'piece-exact');assert.deepEqual(calls,[{route:'/publications/posts/piece-exact',options:undefined}]);
+await assert.rejects(readStalledPublication(async()=>({post:{id:'another'}}),linked),/no corresponde/);
 
 const pending = {id:'p', tipo:'atasco', folder:'stalled', estado:'nuevo', read:false};
 const resolved = {id:'r', flow:{tipo:'atasco', estado:'hecho', read:true}, status:'managed'};

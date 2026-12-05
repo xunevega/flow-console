@@ -22,7 +22,7 @@ import { Aviso } from "./AvisosFlow.jsx";
 import { ETIQUETA } from "./notice-types.mjs";
 import {confirmOutboundIntent,withOutboundApproval} from "./outbound-approval.js";
 import StalledFolder, {StalledFolderFilter} from "./StalledFolder.jsx";
-import {isStalledNotice,noticeInFolder,filterStalledNotices} from "./stalled-notices.mjs";
+import {isStalledNotice,noticeInFolder,filterStalledNotices,stalledPublicationPresentation} from "./stalled-notices.mjs";
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
 const GENERATOR_OPTIONS = {
   intencion: ["Crear", "Analizar", "Publicar", "Planificar", "Aprender"],
@@ -2057,7 +2057,7 @@ function ForumHub({ initialWorkflowId = "", initialNoticeId = "", initialPublica
   );
 }
 
-function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "", initialPublicationMode = false, ir }) {
+function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "", initialPublicationMode = false, ir, onOpenPublication }) {
   const readerRef=useRef(null), listRef=useRef(null), incomingNoticeRef=useRef(''), incomingWorkflowRef=useRef('');
   const loadSequence=useRef({n8n:0,flow:0}), activeNoticeRef=useRef('');
   const [savedView] = useState(() => { try { return JSON.parse(sessionStorage.getItem('flow-inbox-view') || '{}'); } catch { return {}; } });
@@ -2113,9 +2113,10 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
 
   const allNotices = useMemo(() => [...notices, ...flowNotices.map((a) => {
     const report=a.evidence?.contract&&a.evidence?.report?reportOverview(a.evidence):null;
+    const publicationNotice=stalledPublicationPresentation(a);
     return {
     id: `flow:${a.id}`, workflowId: `flow:${a.tipo}`, workflowName: `Flow · ${ETIQUETA[a.tipo] || a.tipo}`,
-    subject: report?.title || a.titulo, preview: report?.shortSummary || a.texto || "", body: a.texto || "", startedAt: a.fecha,
+    subject: report?.title || publicationNotice?.title || a.titulo, preview: report?.shortSummary || publicationNotice?.todo || a.texto || "", body: a.texto || "", startedAt: a.fecha,
     channel: "Flow", status: a.estado === "hecho" ? "managed" : "success",
     trashed: a.estado === "descartado", archived: Boolean(a.archived), read: Boolean(a.read), flow: a,
     ...(a.tipo === 'conversacion' ? {conversationId:a.conversationId || '',conversationUrl:a.conversationUrl || a.threadUrl || a.url || '',urls:a.url?[a.url]:[]} : {}),
@@ -2399,7 +2400,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
         {!selected ? (
           <div className="reader-empty">{missingRequestedNotice?"No se puede identificar el aviso solicitado. Elige un aviso de la lista; no se ha abierto otra conversación en su lugar.":"Selecciona un aviso para leerlo."}</div>
         ) : selected.flow ? (
-          <><NoticeHistory notice={selected} onSelect={selectNotice} busy={Boolean(busy)} /><Aviso key={selected.id} a={selected.flow} api={api} recargar={refreshFlowNotice} ir={ir} reader /></>
+          <><NoticeHistory notice={selected} onSelect={selectNotice} busy={Boolean(busy)} /><Aviso key={selected.id} a={selected.flow} api={api} recargar={refreshFlowNotice} ir={ir} onOpenPublication={onOpenPublication} reader /></>
         ) : (
           <>
             <header className="reader-header">
@@ -5317,9 +5318,10 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const resumeIncomingPublication = useEffectEvent(post => { void resumePublication(post); });
   useEffect(() => {
     if (draftCaption?.source !== "publication") return;
+    if(draftCaption.openLibrary){setPublisherScreen('library');onCaptionConsumed?.();return;}
     if(draftCaption.targetId==='newsletter'){setNewsletterOpportunityId(draftCaption.opportunityId||'');setNewsletterBrief(String(draftCaption.caption||draftCaption.text||''));setPublisherScreen('newsletter');onCaptionConsumed?.();return;}
     setComposeRevision(revision=>revision+1);
-    if (draftCaption.id && !draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status)) {
+    if (draftCaption.id && !draftCaption.reviewOnly && !draftCaption.publishedAt && !isConfirmedPublicationStatus(draftCaption.status)) {
       resumeIncomingPublication(draftCaption);
       onCaptionConsumed?.();
       return;
@@ -5329,11 +5331,11 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setPublicationTitle(draftCaption.options?.title || draftCaption.publicationTitle || '');
     const incomingText=String(draftCaption.caption || draftCaption.text || '');
     const incomingHtml=draftCaption.captionHtml||((draftCaption.targetId||draftCaption.target?.id)==='blog'?sanitizeCaptionHtml(generatedTextToCaptionHtml(incomingText)):'');
-    const prepared=ensureNewsletterContent(incomingText,String(incomingHtml));
+    const prepared=draftCaption.reviewOnly?{text:incomingText,html:String(incomingHtml)}:ensureNewsletterContent(incomingText,String(incomingHtml));
     setCaption(prepared.text);
     setFeedbackOriginal(String(draftCaption.originalCaption ?? draftCaption.caption ?? draftCaption.text ?? "")); setBrainHashtags([]); setFeedbackNote(String(draftCaption.feedbackNote || "")); setFeedbackReceipt(draftCaption.feedback || null);
     setCaptionHtml(prepared.html);
-    const nextMediaUrl = draftCaption.imageUrl || draftCaption.videoUrl || "";
+    const nextMediaUrl = draftCaption.reviewOnly?(draftCaption.videoUrl||draftCaption.imageUrl||draftCaption.media?.url||''):draftCaption.imageUrl || draftCaption.videoUrl || "";
     setImageUrl(nextMediaUrl);
     setPublicationLinkUrl(draftCaption.linkUrl || draftCaption.options?.linkUrl || "");
     setMediaSource(null);
@@ -5347,6 +5349,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setTiktokMode(draftCaption.tiktokMode || draftCaption.options?.tiktokMode || "draft");
     setSelectedTargetId(draftCaption.targetId || draftCaption.target?.id || "instagram");
     setPublisherScreen("editor");
+    if(draftCaption.reviewOnly)setPublicationDirty(false);
     onCaptionConsumed?.();
   }, [draftCaption, onCaptionConsumed]);
 
@@ -7904,13 +7907,14 @@ export default function App() {
     await saveGroups({ ...groupConfig, assignments });
   }
 
-  const openPublication = useCallback((post = null) => {
+  const openPublication = useCallback((post = null, options = {}) => {
     if (!navigate('instagram')) return;
     if (post) {
-      setInstagramDraft({ ...post, source: "publication", updatedAt: Date.now() });
+      setInstagramDraft({ ...post, reviewOnly:options.reviewOnly===true, source: "publication", updatedAt: Date.now() });
       const sourceDate = post.scheduledAt || post.publishedAt || post.createdAt || "";
       if (sourceDate) setCalendarFocusDateKey(dateKey(new Date(sourceDate)));
     }
+    else if(options.library)setInstagramDraft({source:'publication',openLibrary:true,updatedAt:Date.now()});
     setPublicationForumContext({ workflowId: "", noticeId: "", publicationMode: false });
   }, [navigate]);
 
@@ -8093,6 +8097,7 @@ export default function App() {
         <main className="stats-workspace avf-envoltura">
           <Inbox
             ir={navigate}
+            onOpenPublication={openPublication}
             refreshToken={inboxRefresh}
             selectedNoticeId={inboxSelectedNoticeId}
             selectedWorkflowId={inboxSelectedWorkflowId}

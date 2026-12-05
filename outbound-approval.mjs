@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {AsyncLocalStorage} from 'node:async_hooks';
+import {publicationNoticeContext} from './publication-list.mjs';
 
 const canonical=value=>Array.isArray(value)?value.map(canonical):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().filter(k=>value[k]!==undefined).map(k=>[k,canonical(value[k])])):value;
 export const outboundHash=value=>crypto.createHash('sha256').update(JSON.stringify(canonical(value))).digest('hex');
@@ -84,7 +85,7 @@ export function createOutboundApproval({directory,secret,humanSession,sessionTok
  const assert=operation=>{const current=scope.getStore();if(!current||current.operation!==operation||current.expiresAt<=clock())throw failure('No hay autorización humana vigente para esta salida.');return current;};
  const register=(operation,resolver)=>{if(resolvers.has(operation))throw new Error('Contrato de salida duplicado: '+operation);resolvers.set(operation,resolver);};
  // Los cambios reales de alcance también deben quedar visibles en Atascos.
- const blocked=fn=>async(req,descriptor)=>{try{return await fn(req,descriptor);}catch(error){if(onBlocked)await onBlocked({key:outboundHash({operation:descriptor?.operation,resourceId:descriptor?.resourceId,payload:descriptor?.payload,code:error.code||'OUTBOUND_BLOCKED'}),operation:descriptor?.operation,resourceId:descriptor?.resourceId||'',code:error.code||'OUTBOUND_BLOCKED',reason:error.message}).catch(()=>{});throw error;}};
+ const blocked=fn=>async(req,descriptor)=>{try{return await fn(req,descriptor);}catch(error){if(onBlocked)await onBlocked({key:outboundHash({operation:descriptor?.operation,resourceId:descriptor?.resourceId,payload:descriptor?.payload,code:error.code||'OUTBOUND_BLOCKED'}),operation:descriptor?.operation,resourceId:descriptor?.resourceId||'',code:error.code||'OUTBOUND_BLOCKED',reason:error.message,...(descriptor?.operation==='publication.publish'?{publication:publicationNoticeContext({...descriptor.payload,id:descriptor.resourceId||descriptor.payload?.postId||''})}:{})}).catch(()=>{});throw error;}};
  const bindJob=async(approval,post)=>withRecordLock(approval.id,async()=>{
   if(approval.operation!=='publication.publish')throw failure('Esta autorización no permite crear un trabajo de publicación.');
   const record=await read(approval.id),jobHash=outboundHash({approvalId:approval.id,scopeHash:record.scopeHash,postId:post.id});
