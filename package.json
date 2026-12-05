@@ -1,35 +1,29 @@
 {
-  "name": "flow-console",
+  "name": "flow",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
+  "description": "Flow: de la idea a la pieza publicada y medida, con la voz de Roberto.",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "concurrently \"vite\" \"node --watch server.mjs\"",
+    "dev": "concurrently \"vite\" \"node --watch server/index.mjs\"",
     "build": "vite build",
-    "start": "node server.mjs",
-    "lint": "eslint src server.mjs",
-    "activate:publications": "node scripts/activate-publications.mjs",
-    "activate:rag": "node scripts/activate-rag.mjs",
-    "setup:rag-db": "node scripts/setup-rag-db.mjs",
-    "youtube:oauth-url": "node scripts/youtube-oauth.mjs url",
-    "youtube:oauth-token": "node scripts/youtube-oauth.mjs token"
+    "start": "node server/index.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "migrar": "node server/migrar-v1.mjs"
   },
   "dependencies": {
-    "basic-ftp": "^6.0.1",
-    "express": "^5.1.0",
-    "pdf-parse": "^2.4.5",
+    "@vitejs/plugin-react": "^5.2.0",
+    "express": "^5.2.1",
+    "marked": "^15.0.0",
     "pg": "^8.21.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
+    "vite": "^7.3.5"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.1",
-    "@vitejs/plugin-react": "^5.1.1",
-    "concurrently": "^9.2.1",
-    "eslint": "^9.39.1",
-    "eslint-plugin-react-hooks": "^7.0.1",
-    "eslint-plugin-react-refresh": "^0.4.24",
-    "globals": "^16.5.0",
-    "vite": "^7.2.4"
+    "concurrently": "^9.2.1"
   }
 }

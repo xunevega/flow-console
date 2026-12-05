@@ -1,151 +1,70 @@
-# Flow Console
+# Flow
 
-Consola privada de ejecucion. Flow no es el cerebro editorial: ejecuta, publica, registra avisos, mide y envia aprendizajes al cerebro cuando corresponde.
+Consola de contenido de Æternal Flow: de una idea a una pieza publicada en cada canal y medida, con la voz de Roberto.
 
-## Acciones que ejecuta
+Un servicio Node (Express) y una base de datos Postgres. Nada más.
 
-### Sesion
+## Las cuatro secciones
 
-- Inicia sesion con password privado.
-- Cierra sesion.
-- Comprueba si la consola esta configurada y disponible.
+- **Hoy**: lo que falla, lo que toca publicar a mano, lo que sale hoy, las tareas y las oportunidades nuevas.
+- **Crear**: piezas (texto maestro + una versión por canal) y la **Libreta**, la bandeja de ideas.
+- **Publicar**: calendario (tareas y publicaciones) y la cola de envíos.
+- **Resultados**: web, buscadores, Pinterest, YouTube, newsletter y qué visitas trajo cada pieza.
+- **Ajustes**: conexiones, Mi voz, fichas de proyecto y trabajos automáticos.
 
-### Calendario
+## Cómo funciona una publicación
 
-- Muestra tareas, publicaciones programadas, avisos de n8n y consejos enviados por Editorial Brain.
-- Crea tareas puntuales.
-- Crea tareas repetitivas semanales, quincenales, cada tres semanas o mensuales.
-- Edita una tarea individual.
-- Edita una serie de tareas.
-- Marca tareas como hechas.
-- Borra tareas individuales.
-- Borra series completas.
-- Abre la pantalla correcta segun la tarea: publicaciones, blog, foro, bandeja, estadisticas o workflow tecnico.
-- Recibe senales internas desde Editorial Brain.
-- Marca senales como gestionadas.
-- Ignora o borra senales del calendario.
-- Prepara una publicacion desde una tarea de calendario.
+1. Una **pieza** tiene un texto maestro. Cada canal elegido es una **versión** con su propio texto.
+2. La IA puede escribir el texto maestro desde la idea y adaptarlo a cada canal (reglas en `server/modulos/ia.mjs`).
+3. Al **aprobar** se guarda la huella del contenido. Si se edita después, vuelve a borrador: nunca se publica algo distinto de lo aprobado.
+4. La tabla `versiones` es la cola. Cada minuto se envía lo programado. Un envío se reclama con un `UPDATE` condicional, así que no sale dos veces. Si el proceso se corta a medias, la versión queda como fallida «no se sabe si llegó» y no se reintenta sola.
+5. Canales con API: blog (API PHP del hosting + IndexNow), LinkedIn (posts), Pinterest, YouTube y newsletter (Brevo).
+   Canales a mano (Instagram, TikTok, artículo de LinkedIn): Flow prepara texto e imagen, aparecen en Hoy y se marcan como publicados.
+6. Si al aprobar el texto difiere de lo que propuso la IA, se guarda la corrección y la IA extrae lecciones para Mi voz.
 
-### Libreta
+Los enlaces que salen de Flow llevan `utm_campaign=flow&utm_content=<8 primeros caracteres de la versión>`; así Resultados atribuye visitas de GA4 a cada pieza.
 
-- Crea notas de calendario.
-- Edita notas.
-- Borra notas.
-- Sube imagenes asociadas a notas.
-- Muestra notas por dia.
+## Desarrollo
 
-### Inbox / avisos
+```bash
+npm install
+cp .env.example .env    # rellena DATABASE_URL y CONSOLE_PASSWORD como mínimo
+npm run dev             # Vite en :5173 y el servidor en :3000
+```
 
-- Lee avisos generados desde ejecuciones reales de n8n.
-- Agrupa avisos por entrada, hechos, archivados y papelera.
-- Abre un aviso.
-- Marca avisos como hechos.
-- Archiva avisos.
-- Manda avisos a papelera.
-- Relanza el workflow asociado cuando esta permitido.
-- Copia el cuerpo util de un aviso.
-- Abre enlaces externos incluidos en el aviso.
+Pruebas (necesitan un Postgres vacío; lo borran entero):
 
-### Foros
+```bash
+TEST_DATABASE_URL=postgres://postgres@localhost:5433/flow_test npm test
+```
 
-- Muestra una pantalla de foros/reputacion.
-- Lista foros configurados.
-- Muestra karma editorial y karma real cuando existe.
-- Muestra abiertos, nuevos y total de avisos por foro.
-- Abre la gestion de un foro concreto.
-- Edita la configuracion de un foro.
-- Anade nuevos foros.
-- Borra foros.
-- Relanza el workflow del foro si tiene webhook.
-- Copia borradores de respuesta.
-- Genera aviso de oportunidad promocional cuando el karma lo permite.
-- Guarda karma real manual por foro.
+## Producción (Railway)
 
-### n8n / workflows
+- Build: `npm run build`. Start: `node server/index.mjs`. Healthcheck: `/health`.
+- Las migraciones de la base de datos se aplican solas al arrancar. Las tablas van en el esquema `flow` (no tocan lo que haya en `public`).
+- El volumen `/data` guarda los archivos subidos. Las rutas antiguas `/media/publications/…`, `/media/instagram/…`, `/media/notes/…` y `/media/publication-library/…` se siguen sirviendo porque los artículos publicados las enlazan.
+- La página pública de la newsletter (`/newsletter`) hace doble confirmación real: manda un correo y, al confirmar, añade el contacto a la lista de Brevo.
 
-- Lista workflows de n8n.
-- Muestra estado activo/inactivo.
-- Activa workflows.
-- Desactiva workflows.
-- Ejecuta workflows permitidos mediante webhook privado.
-- Reintenta ejecuciones fallidas.
-- Muestra ultimas ejecuciones.
-- Muestra detalle tecnico de ejecucion.
-- Abre el workflow en n8n.
-- Gestiona grupos visuales de workflows.
+### Pasar de la consola anterior
 
-### Publicaciones
+```bash
+npm run migrar          # (o FLOW_MIGRAR_V1=true al arrancar) importa /data/*.json y flow_brain_documents; una sola vez, en una transacción
+```
 
-- Genera publicaciones usando el generador conectado a memoria/cerebro.
-- Crea variantes de texto.
-- Permite editar el resultado antes de usarlo.
-- Aprende de diferencias entre texto generado y texto editado.
-- Abre el editor de publicacion para un destino concreto.
-- Crea destinos/canales de publicacion.
-- Sube imagen o video para una publicacion.
-- Ajusta aspecto de imagen.
-- Reposiciona imagen.
-- Ejecuta preflight antes de publicar.
-- Publica o prepara publicaciones segun el canal.
-- Guarda publicaciones preparadas.
-- Recupera publicaciones guardadas.
-- Reenvia publicaciones.
-- Confirma publicaciones como publicadas.
-- Borra publicaciones del historial.
-- Limpia historial de publicaciones.
+Importa publicaciones (las publicadas como historial, el resto en borrador sin aprobar), tareas, notas (a la Libreta), Mi voz, fichas de proyecto, métricas a mano y los tokens de LinkedIn, Pinterest y YouTube. No publica nada. `npm run migrar -- --forzar` la repite sin duplicar.
 
-### Canales de publicacion
+## Estructura
 
-- Publica en blog propio cuando esta configurado.
-- Crea y edita articulos de blog.
-- Borra articulos de blog.
-- Adapta articulos de blog a LinkedIn.
-- Prepara/publica para LinkedIn segun modo configurado.
-- Publica en Pinterest si la API esta configurada.
-- Publica en YouTube si OAuth esta configurado.
-- Prepara TikTok de forma asistida.
-- Prepara Instagram de forma asistida o mediante worker externo.
-- Sirve media subida para publicaciones.
-- Guarda biblioteca de archivos por canal.
-
-### Estadisticas
-
-- Guarda datos mensuales por canal.
-- Edita publicaciones, impresiones, interacciones y clics por canal.
-- Importa datos de GA4 cuando OAuth esta configurado.
-- Consulta Search Console cuando OAuth esta configurado.
-- Consulta GA4 cuando OAuth esta configurado.
-- Resume totales mensuales.
-- Muestra ranking de canales.
-- Guarda URLs UTM/campanas.
-- Copia URLs UTM generadas.
-- Recupera campanas guardadas.
-- Borra campanas guardadas.
-- Comprueba estado de conexion de Google Ads.
-
-### Cerebro editorial
-
-- Consulta Editorial Brain antes de generar contenido si esta configurado.
-- Envia uso de memoria al cerebro.
-- Envia feedback de ediciones al cerebro.
-- Envia publicaciones confirmadas al cerebro como aprendizaje.
-- Analiza imagenes de publicaciones con vision cuando hay clave OpenAI.
-- Extrae aprendizaje visual: estilo, composicion, tono, presencia de producto y calidad.
-- Envia aprendizajes visuales al cerebro.
-
-### RAG local heredado
-
-- Muestra estado del RAG.
-- Lee memoria RAG local.
-- Valora material nuevo.
-- Ingresa material confirmado.
-- Limpia memoria RAG local.
-- Recibe inserciones internas de pgvector desde n8n.
-
-## Acciones que no ejecuta
-
-- No decide la identidad editorial permanente.
-- No mantiene el libro de estilo vivo como fuente principal.
-- No prepara campanas Ads completas; eso vive en Editorial Brain.
-- No genera anuncios directamente dentro de Google Ads.
-- No guarda secretos en el navegador.
+```
+server/
+  index.mjs            arranque, rutas y trabajos diarios
+  config.mjs db.mjs    configuración y Postgres (migraciones en db.mjs)
+  auth.mjs media.mjs google.mjs openai.mjs newsletter-publico.mjs
+  canales/             un archivo por canal; cada uno: estado(), comprobar(v), enviar(v)
+  modulos/             piezas, cola, ia, voz, proyectos, tareas, ideas, oportunidades, hoy, resultados
+  migrar-v1.mjs        importación desde la consola anterior
+web/                   la aplicación (React + Vite)
+hosting/               API PHP del blog que vive en el hosting de aeternal-flow.es
+public/                página pública de la newsletter
+test/                  pruebas (node:test)
+```
