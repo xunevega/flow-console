@@ -5223,7 +5223,8 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
   const traceOf=value=>Object.fromEntries(["opportunityId","sourcePieceId","sourceVersionId","visibilityDraftId","sourceUrl","contextUrl"].map(key=>[key,value?.[key]||""]));
   const manualOf=value=>(value?.manual||value?.options?.manual)?{id:value.targetId||value.target?.id||"manual",name:value.targetName||value.target?.name||"Comunidad",communityUrl:value.communityUrl||value.options?.communityUrl||value.contextUrl||value.sourceUrl||"",rulesUrl:value.rulesUrl||value.options?.rulesUrl||"",participationType:value.participationType||"post",manual:true,webhookPath:""}:null;
   const [imageUrl, setImageUrlState] = useState("");
-  function setImageUrl(value) { setPublicationDirty(true); setImageUrlState(value); setError(''); }
+  const passiveReviewMedia=useRef(null);
+  function setImageUrl(value) { passiveReviewMedia.current=null; setPublicationDirty(true); setImageUrlState(value); setError(''); }
   const [publicationTitle, setPublicationTitle] = useState("");
   const [preparedInstagramUrl, setPreparedInstagramUrl] = useState("");
   const [publicationScheduledAt, setPublicationScheduledAt] = useState("");
@@ -5345,6 +5346,7 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
     setMediaAspect(draftCaption.options?.mediaAspect || 'original');
     setMediaFit(draftCaption.options?.mediaFit || 'contain');
     setMediaPosition(draftCaption.options?.mediaPosition || {x:0,y:0});
+    if(draftCaption.reviewOnly)passiveReviewMedia.current={imageUrl:nextMediaUrl,targetId:draftCaption.targetId||draftCaption.target?.id||'instagram',aspect:draftCaption.options?.mediaAspect||'original'};
     setLinkedinMode(draftCaption.linkedinMode || draftCaption.options?.linkedinMode || "post");
     setTiktokMode(draftCaption.tiktokMode || draftCaption.options?.tiktokMode || "draft");
     setSelectedTargetId(draftCaption.targetId || draftCaption.target?.id || "instagram");
@@ -5372,6 +5374,9 @@ function InstagramPublisher({ draftCaption, onCaptionConsumed, onPublicationSave
       setVisualBusy(false);
       return undefined;
     }
+    const passive=passiveReviewMedia.current;
+    if(passive&&passive.imageUrl===imageUrl&&passive.targetId===selectedTarget.id&&passive.aspect===mediaAspect){setVisualBusy(false);return undefined;}
+    passiveReviewMedia.current=null;
     const controller = new AbortController();
     setVisualBusy(true);
     api("/publications/vision", {
