@@ -25,6 +25,9 @@ try{
  await policy.finish(approval,{ok:true,status:'local-counter',id:'local-only'});
  const replay=await policy.consume(first.request,descriptor);assert.equal(replay.duplicate,true);assert.equal(replay.receipt.result.status,'local-counter');assert.equal(counter,1);await deny(()=>policy.run(replay,()=>counter++));
  const changed=await grant();await deny(()=>policy.consume(changed.request,{...descriptor,payload:{...descriptor.payload,value:'different'}}));await deny(()=>policy.consume(changed.request,{...descriptor,payload:{...descriptor.payload,mediaHash:'changed-bytes'}}));await deny(()=>policy.consume(changed.request,{...descriptor,payload:{...descriptor.payload,recipients:['different']}}));
+ const checked=await policy.check(changed.request,descriptor),alertsBefore=alerts.length;
+ await assert.rejects(()=>policy.authorize(changed.request,{...descriptor,payload:{...descriptor.payload,mediaHash:'changed-at-same-url'},expectedScopeHash:checked.scopeHash}),error=>error.status===409&&error.code==='SCOPE_CHANGED');
+ assert.equal(alerts.length,alertsBefore+1,'A changed exact scope must reach Atascos rather than disappear');assert.equal(alerts.at(-1).code,'SCOPE_CHANGED');
  const other={...changed.request,cookie:'another-session'};await deny(()=>policy.consume(other,descriptor));
  const raced=await grant();const attempts=await Promise.allSettled([policy.consume(raced.request,descriptor),policy.consume(raced.request,descriptor)]);assert.equal(attempts.filter(v=>v.status==='fulfilled').length,1);
  const pending=await grant();await policy.consume(pending.request,descriptor);await deny(()=>policy.consume(pending.request,descriptor));

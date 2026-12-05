@@ -8,7 +8,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {montarAvisosFlow,avisoExterno,revisarTodo} from '../avisos-flow.mjs';
+import {montarAvisosFlow,avisoExterno,revisarTodo,revisarEstado} from '../avisos-flow.mjs';
 import {noticeTextHash,noticeStableId} from '../notices-cache.mjs';
 
 const repo=fileURLToPath(new URL('../',import.meta.url)),directory=await fs.mkdtemp(path.join(os.tmpdir(),'flow-notices-test-'));
@@ -72,6 +72,8 @@ try {
  const flowDir=path.join(directory,'flow'),flowFile=path.join(flowDir,'avisos-flow.json');await fs.mkdir(flowDir);
  await fs.writeFile(path.join(flowDir,'visibilidad.json'),JSON.stringify({fichas:[{id:'fixture',nombre:'Proyecto comprobado',hechos:'Dato disponible',buscar:'fixture'}],borradores:[]}));
  const history=Array.from({length:350},(_,i)=>({id:'h-'+i,clave:'h-'+i,tipo:'web',estado:'hecho',titulo:'Aviso '+i}));
+ const autoClosure={cerradoPor:'sistema',cerradoMotivo:'El enlace ya responde',cerradoEn:'2026-12-03T10:00:00Z'};
+ for(const notice of history.slice(0,3))Object.assign(notice,autoClosure);
  await fs.writeFile(flowFile,JSON.stringify({avisos:[{id:'a',clave:'a',tipo:'conversacion',estado:'nuevo',respuesta:'Original Flow A'},{id:'b',clave:'b',tipo:'conversacion',estado:'nuevo',respuesta:'Original Flow B'},...history],estado:{ultimaWeb:new Date().toISOString()},extra:{preserved:true}}));
  const corrections=[];let correctionGate=null,failCorrection=true,modelEntered=false,releaseModel;const modelGate=new Promise(resolve=>releaseModel=resolve);
  const app=express();app.use(express.json());montarAvisosFlow(app,{dataDirectory:flowDir,requireAuth:(_req,_res,next)=>next(),registrarCorreccion:async input=>{corrections.push(structuredClone(input));const gate=correctionGate;correctionGate=null;if(gate)await gate;return {ok:!failCorrection,stored:true,status:failCorrection?'failed':'no_lessons',correctionId:'controlled-'+noticeTextHash(input.despues),lessons:[],lessonCount:0,...(failCorrection?{retryable:true,error:'Controlled model failure'}:{})};},openaiChat:async input=>{if(input.messages[0].content.startsWith('Valoras')){modelEntered=true;await modelGate;return {text:JSON.stringify({valoraciones:[{id:'hn-500',puntuacion:8,modo:'ayuda',titulo_es:'Conversación pertinente'}]})};}return {text:JSON.stringify({respuesta:'Respuesta comprobada nueva.',respuesta_es:'Traducción comprobada.'})};}});
@@ -79,6 +81,11 @@ try {
  globalThis.fetch=async(input,options)=>{const value=String(input);if(value.startsWith(local))return nativeFetch(input,options);if(value.startsWith('https://hn.algolia.com/'))return Response.json({hits:[{objectID:'500',title:'Pregunta de prueba',comment_text:'Detalle de una pregunta aportada para evaluar.',created_at:'2026-12-03T12:00:00Z'}]});throw Error('Unexpected external request: '+value);};
  const flowCall=async(route='',method='GET',body)=>{const result=await fetch(local+'/api/avisos-flow'+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:result.status,value:await result.json()};};
  r=await flowCall();assert.equal(r.value.avisos.length,352);const originalA=r.value.avisos.find(n=>n.id==='a');
+ r=await flowCall('/h-0','PATCH',{read:true});assert.equal(r.value.cerradoPor,'sistema','Reading preserves the actual automatic closure');
+ for(const [index,estado] of ['nuevo','hecho','descartado'].entries()){
+   r=await flowCall('/h-'+index,'PATCH',{estado});assert.equal(r.status,200);assert.equal(r.value.estado,estado);assert.equal(r.value.estadoPor,'usuario');
+   for(const key of Object.keys(autoClosure))assert.equal(Object.hasOwn(r.value,key),false,'A manual state cannot retain automatic closure: '+key);
+ }
  await Promise.all([flowCall('/a','PATCH',{estado:'hecho',archived:true,read:true}),flowCall('/b','PATCH',{estado:'descartado'})]);
  r=await flowCall();assert.equal(r.value.avisos.find(n=>n.id==='a').estado,'hecho');assert.equal(r.value.avisos.find(n=>n.id==='b').estado,'descartado');
  r=await flowCall('/a','PATCH',{respuesta:'Flow A corregida',baseRespuestaHash:originalA.respuestaHash});assert.equal(r.status,200);assert.equal(r.value.feedback.status,'failed');assert.equal(r.value.originalRespuesta,'Original Flow A');
@@ -96,6 +103,17 @@ try {
  await Promise.all([avisoExterno({clave:'external-1',tipo:'robot',titulo:'Uno'}),avisoExterno({clave:'external-2',tipo:'robot',titulo:'Dos'})]);
  releaseModel();await reviewing;r=await flowCall();const aAfter=r.value.avisos.find(n=>n.id==='a');assert.equal(aAfter.estado,'nuevo');assert.equal(aAfter.archived,false);assert.equal(aAfter.respuesta,'Flow A corregida');assert(!r.value.avisos.some(n=>n.id==='b'));assert(r.value.avisos.some(n=>n.clave==='conversacion:hn-500'));assert(r.value.avisos.some(n=>n.clave==='external-1'));assert(r.value.avisos.some(n=>n.clave==='external-2'));assert.equal(r.value.avisos.filter(n=>n.id.startsWith('h-')).length,350);
  assert.equal(await avisoExterno({clave:'b',tipo:'robot',titulo:'Should not resurrect'}),false);assert.equal(JSON.parse(await fs.readFile(flowFile,'utf8')).extra.preserved,true);
+ // Fresh visibility rounds replace the active summary, including zero ideas.
+ const ideasState={avisos:[],estado:{}};
+ for(const [round,count] of [3,6,8,2,0,2].entries()){
+   await fs.writeFile(path.join(flowDir,'visibilidad.json'),JSON.stringify({ideas:{fecha:'fixture-round-'+round,lista:Array.from({length:count},(_,i)=>({titulo:'Idea '+i}))},borradores:[]}));
+   await revisarEstado(ideasState);
+   const active=ideasState.avisos.filter(a=>a.tipo==='ideas'&&a.estado==='nuevo'&&!a.archived);
+   assert.equal(active.length,count?1:0,'An empty round must retire the previous ideas notice');
+   if(count)assert.equal(active[0].titulo,`${count} ideas nuevas en VISIBILIDAD`);
+   assert.equal(ideasState.avisos.filter(a=>a.tipo==='ideas').length,1,'The same summary is reused after an empty round');
+   const snapshot=JSON.stringify(ideasState);await revisarEstado(ideasState);assert.equal(JSON.stringify(ideasState),snapshot,'The same round is idempotent');
+ }
  // The executor never starts recommendation timers; Cerebro owns that work.
  const savedTimeout=globalThis.setTimeout,savedInterval=globalThis.setInterval;process.env.FLOW_EXECUTOR_ONLY='true';delete process.env.FLOW_SIN_TEMPORIZADORES;
  try {globalThis.setTimeout=()=>{throw Error('Executor started a recommendation timer');};globalThis.setInterval=globalThis.setTimeout;montarAvisosFlow(express(),{dataDirectory:flowDir,requireAuth:(_req,_res,next)=>next()});}finally{globalThis.setTimeout=savedTimeout;globalThis.setInterval=savedInterval;}

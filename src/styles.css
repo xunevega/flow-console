@@ -3140,6 +3140,17 @@ button:focus-visible, a:focus-visible, input:focus-visible {
 .message-status.error { background: var(--red); }
 .message-status.running { background: var(--amber); }
 .message-list button > div { min-width: 0; }
+.message-list .auto-mark {
+  font-style: normal;
+  margin-left: 6px;
+  padding: 1px 4px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.65;
+}
 .message-list header { display: flex; align-items: baseline; gap: 8px; }
 .message-list header strong {
   flex: 1;

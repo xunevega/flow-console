@@ -2385,7 +2385,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
                     <strong>{notice.subject}</strong>
                     <time>{notice.groupCount > 1 ? `${notice.groupCount} avisos` : relativeTime(notice.startedAt)}</time>
                   </header>
-                  <span>{notice.workflowName} · {notice.channel}</span>
+                  <span>{notice.workflowName} · {notice.channel}{notice.flow?.cerradoPor === 'sistema' && <em className="auto-mark" title={notice.flow.cerradoMotivo || 'Cerrado automáticamente'}>auto</em>}</span>
                   <p>{notice.preview}</p>
                 </div>
               </button>
@@ -2421,7 +2421,7 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
               {selected.canRetry && <Button kind="warning" onClick={retry} disabled={Boolean(busy)||sources.n8n.sourceStatus!=="live"}>{busy === "retry" ? "REINTENTANDO..." : "REINTENTAR"}</Button>}
               {selected.formUrl && sources.n8n.sourceStatus==="live" && <a className="button ghost" href={selected.formUrl} target="_blank" rel="noreferrer">ABRIR FORMULARIO</a>}
               {!selected.trashed && !publicationMode && selected.status!=="managed" && <Button kind="primary" className="done-primary" disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "managed", read: true, archived: false })}>MARCAR ATENDIDO</Button>}
-              {!selected.trashed && <Button kind="danger" disabled={Boolean(busy)} onClick={()=>patchNoticeGroup(selected,{trashed:true})}>PAPELERA</Button>}
+              {!selected.trashed && <Button kind="danger" disabled={Boolean(busy)} onClick={()=>{ if (window.confirm('¿Mover este aviso a la papelera? Podrás restaurarlo desde Papelera.')) patchNoticeGroup(selected,{trashed:true}); }}>PAPELERA</Button>}
               {selected.trashed && <><Button disabled={Boolean(busy)} onClick={()=>patchNoticeGroup(selected,{trashed:false,archived:false})}>RESTAURAR</Button><Button kind="danger" disabled={Boolean(busy)} onClick={()=>deleteNoticeGroup(selected)}>{busy==='delete'?'BORRANDO…':'BORRAR DEFINITIVAMENTE'}</Button></>}
               <details className="reader-secondary-actions"><summary>Más acciones</summary><Button disabled={Boolean(busy)} onClick={()=>patchNoticeGroup(selected,{read:!selected.read})}>{selected.read?"Marcar no leído":"Marcar leído"}</Button>
               {selected.status === "managed" && !selected.trashed && <Button disabled={Boolean(busy)} onClick={() => patchNoticeGroup(selected, { status: "success", archived: false })}>REABRIR</Button>}

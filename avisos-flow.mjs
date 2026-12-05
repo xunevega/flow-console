@@ -86,8 +86,14 @@ function poner(v, aviso, { actualizar = false } = {}) {
   return true;
 }
 
-function cerrar(v, clave) {
-  for (const a of v.avisos) if (a.clave === clave && a.estado === "nuevo") a.estado = "hecho";
+function cerrar(v, clave, motivo = "") {
+  for (const a of v.avisos) {
+    if (a.clave !== clave || a.estado !== "nuevo") continue;
+    a.estado = "hecho";
+    a.cerradoPor = "sistema";
+    a.cerradoMotivo = motivo;
+    a.cerradoEn = new Date().toISOString();
+  }
 }
 
 const jsonDelModelo = (t) => JSON.parse(String(t || "").replace(/^```(?:json)?\s*|\s*```$/g, ""));
@@ -306,12 +312,14 @@ export async function revisarWeb(v) {
     }
   }
   const rotos = [];
+  const comprobadas = new Map();
   const lista = [...dondeSale.keys()].slice(0, 250);
   for (let i = 0; i < lista.length; i += 8) {
     const lote = lista.slice(i, i + 8);
     const estados = await Promise.all(lote.map(estadoDe));
     lote.forEach((u, j) => {
       const s = estados[j];
+      comprobadas.set(u, s);
       if ((s === 0 || s >= 400) && !(SE_NIEGAN_A_ROBOTS.test(u) && [0, 400, 403, 429, 999].includes(s))) rotos.push({ url: u, estado: s, en: [...dondeSale.get(u)] });
     });
   }
@@ -325,9 +333,18 @@ export async function revisarWeb(v) {
       url: r.url,
     })) nuevos += 1;
   }
-  // Lo que ya funciona se da por arreglado.
-  const rotasAhora = new Set(rotos.map((r) => `web:${r.url}`));
-  for (const a of v.avisos) if (a.tipo === "web" && a.estado === "nuevo" && !rotasAhora.has(a.clave)) a.estado = "hecho";
+  // Solo se cierra un aviso cuyo enlace se ha comprobado en esta ronda y
+  // responde bien. Si la revisión no llegó a comprobarlo, sigue abierto.
+  const sanasAhora = new Set(
+    [...comprobadas].filter(([, estado]) => estado >= 200 && estado < 400).map(([url]) => `web:${url}`),
+  );
+  for (const a of v.avisos) {
+    if (a.tipo !== "web" || a.estado !== "nuevo" || !sanasAhora.has(a.clave)) continue;
+    a.estado = "hecho";
+    a.cerradoPor = "sistema";
+    a.cerradoMotivo = "El enlace ya responde";
+    a.cerradoEn = new Date().toISOString();
+  }
   v.estado.ultimaWeb = new Date().toISOString();
   return { revisados: lista.length, rotos: rotos.length, nuevos };
 }
@@ -342,16 +359,51 @@ export async function revisarEstado(v) {
   const fechaIdeas = vis.ideas?.fecha || "";
   if (fechaIdeas && fechaIdeas !== v.estado.ultimasIdeas) {
     v.estado.ultimasIdeas = fechaIdeas;
-    for (const a of v.avisos) if (a.tipo === "ideas" && a.estado === "nuevo") a.estado = "hecho";
     const n = vis.ideas?.lista?.length || 0;
-    if (n) poner(v, { clave: `ideas:${fechaIdeas}`, tipo: "ideas", titulo: `${n} ideas nuevas en VISIBILIDAD`, texto: (vis.ideas.lista || []).slice(0, 3).map((i) => `· ${i.titulo}`).join("\n"), ir: "visibilidad" });
+    const previas = v.avisos.filter((a) => a.tipo === "ideas");
+    if (n) {
+      // Una sola entrada de ideas que se actualiza en cada ronda. Antes se
+      // creaba una por semana y el historial se llenaba de «3 ideas», «6 ideas»…
+      const titulo = `${n} ideas nuevas en VISIBILIDAD`;
+      const texto = (vis.ideas.lista || []).slice(0, 3).map((i) => `· ${i.titulo}`).join("\n");
+      const vigente = previas.find((a) => !a.archived && a.estado !== "descartado") || previas.find((a) => a.estado !== "descartado");
+      // Las copias antiguas de la misma lista no se acumulan: quedan archivadas.
+      for (const a of previas) {
+        if (a === vigente || a.archived || a.estado === "descartado") continue;
+        a.archived = true;
+        a.archivadoPor = "sistema";
+        a.archivadoMotivo = "Sustituido por la lista de ideas más reciente";
+      }
+      if (vigente) {
+        Object.assign(vigente, {
+          titulo, texto, ir: "visibilidad",
+          estado: "nuevo", archived: false, read: false,
+          fecha: new Date().toISOString(), actualizado: new Date().toISOString(),
+        });
+        delete vigente.cerradoPor;
+        delete vigente.cerradoMotivo;
+        delete vigente.cerradoEn;
+        delete vigente.archivadoPor;
+        delete vigente.archivadoMotivo;
+      } else {
+        poner(v, { clave: `ideas:${fechaIdeas}`, tipo: "ideas", titulo, texto, ir: "visibilidad" });
+      }
+    } else {
+      for (const a of previas) {
+        if (a.archived || a.estado === "descartado") continue;
+        cerrar(v, a.clave, "La última búsqueda no encontró ideas");
+        a.archived = true;
+        a.archivadoPor = "sistema";
+        a.archivadoMotivo = "La última búsqueda no encontró ideas";
+      }
+    }
   }
   const dosDias = Date.now() - 2 * 24 * 3600 * 1000;
   const esperando = (vis.borradores || []).filter((b) => b.estado === "borrador" && new Date(b.actualizado || b.creado).getTime() < dosDias);
   if (esperando.length) {
     poner(v, { clave: "borradores", tipo: "borradores", titulo: `${esperando.length} borrador${esperando.length > 1 ? "es" : ""} esperando tu repaso`, texto: esperando.slice(0, 4).map((b) => `· ${b.titulo}`).join("\n"), ir: "visibilidad" }, { actualizar: true });
   } else {
-    cerrar(v, "borradores");
+    cerrar(v, "borradores", "Los borradores ya se habían revisado");
   }
   const hoy = new Date();
   const mes = hoy.toISOString().slice(0, 7);
@@ -361,7 +413,7 @@ export async function revisarEstado(v) {
       manual = JSON.parse(await fs.readFile(path.join(d.dataDirectory, "estadisticas-manual.json"), "utf8"));
     } catch { /* sin entradas */ }
     const paso = (Array.isArray(manual) ? manual : manual.entradas || []).some((e) => e.origen === "robot" && String(e.actualizado || e.fecha || "").startsWith(mes));
-    if (paso) cerrar(v, `robot:${mes}`);
+    if (paso) cerrar(v, `robot:${mes}`, "El robot terminó su ronda");
     else poner(v, { clave: `robot:${mes}`, tipo: "robot", titulo: "El robot de LinkedIn e Instagram no ha pasado este mes", texto: "Se lanza el día 1 a las 10:00 en el Mac. Puedes lanzarlo a mano con doble clic en robot-redes/estadisticas-redes.command.", ir: "stats" });
   }
 }
@@ -487,7 +539,12 @@ export function montarAvisosFlow(app, dependencias) {
           a.respuesta=body.respuesta;a.respuestaActualizada=new Date().toISOString();
           if(a.originalRespuesta.trim()&&a.respuesta.trim()&&a.originalRespuesta.trim()!==a.respuesta.trim())correction={antes:a.originalRespuesta,despues:a.respuesta,donde:'Aviso Flow · '+a.tipo,context:{noticeId:a.id,conversationUrl:a.url||null,origen:'editor-aviso-flow'}};
         }
-        if(['nuevo','hecho','descartado'].includes(body.estado))a.estado=body.estado;
+        if(['nuevo','hecho','descartado'].includes(body.estado)){
+          a.estado=body.estado;a.estadoPor='usuario';a.estadoEn=new Date().toISOString();
+          delete a.cerradoPor;delete a.cerradoMotivo;delete a.cerradoEn;
+          if(body.estado==='descartado')a.descartadoEn=new Date().toISOString();
+          else delete a.descartadoEn;
+        }
         for(const key of ['archived','read'])if(typeof body[key]==='boolean')a[key]=body[key];
         return {...view(a),correction};
       });

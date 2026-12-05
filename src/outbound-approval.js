@@ -21,7 +21,19 @@ export async function withOutboundApproval(api, {operation,resourceId='',payload
   if(Date.now()-action.createdAt>60000)throw new Error('La comprobación tardó demasiado. Vuelve a pulsar la acción final para autorizar esta entrega.');
   const session=await api('/outbound/session');
   if(!session?.csrfToken)throw new Error('No se pudo verificar tu sesión para autorizar esta salida.');
-  const approval=await api('/outbound/authorize',{method:'POST',headers:{'x-flow-csrf':session.csrfToken},body:JSON.stringify({...descriptor,expectedScopeHash:checked.scopeHash})});
+  const authorize=scopeHash=>api('/outbound/authorize',{method:'POST',headers:{'x-flow-csrf':session.csrfToken},body:JSON.stringify({...descriptor,expectedScopeHash:scopeHash})});
+  let approval;
+  try{
+    approval=await authorize(checked.scopeHash);
+  }catch(error){
+    if(error?.status!==409||(error.code||error.response?.code)!=='SCOPE_CHANGED')throw error;
+    // Un conflicto transitorio admite un solo reintento para el mismo alcance.
+    // El clic original nunca autoriza otro archivo, contenido, cuenta o destino.
+    const refreshed=await api('/outbound/check',{method:'POST',body:JSON.stringify(descriptor)});
+    if(refreshed?.eligible!==true||refreshed.scopeHash!==checked.scopeHash)throw error;
+    if(Date.now()-action.createdAt>60000)throw new Error('La comprobación tardó demasiado. Vuelve a pulsar la acción final para autorizar esta entrega.');
+    approval=await authorize(checked.scopeHash);
+  }
   if(typeof approval?.approvalToken!=='string')throw new Error('No se recibió una autorización válida. No se ha enviado nada.');
   if(approval.scopeHash!==checked.scopeHash)throw new Error('El contenido o el destino cambió después de la revisión. No se ha enviado nada.');
   return api(path,{method,headers:{...headers,'x-flow-approval':approval.approvalToken},body});

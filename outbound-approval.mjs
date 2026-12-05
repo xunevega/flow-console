@@ -58,7 +58,7 @@ export function createOutboundApproval({directory,secret,humanSession,sessionTok
  const authorize=async(req,descriptor)=>{
   const sessionHash=checkSession(req);if(!equal(req.headers['x-flow-csrf'],csrf(req)))throw failure('Falta la confirmación CSRF de tu sesión.');
   const envelope=await normalize(descriptor,req),scopeHash=outboundHash(envelope),id=crypto.randomUUID(),issuedAt=clock(),expiresAt=issuedAt+Math.min(ttlMs,10*60000);
-  if(descriptor.expectedScopeHash&&descriptor.expectedScopeHash!==scopeHash)throw failure('El contenido, medio o destinatario cambió desde la revisión. Vuelve a comprobarlo antes de autorizar.',409);
+  if(descriptor.expectedScopeHash&&descriptor.expectedScopeHash!==scopeHash)throw failure('El contenido, medio o destinatario cambió desde la revisión. Vuelve a comprobarlo antes de autorizar.',409,{code:'SCOPE_CHANGED'});
   const record={id,sessionHash,scopeHash,operation:envelope.operation,target:envelope.target||'',resourceId:envelope.resourceId||'',issuedAt,expiresAt,nonce:crypto.randomBytes(24).toString('base64url'),status:'authorized'};
   await save(record);const encoded=Buffer.from(JSON.stringify(record)).toString('base64url');
   return{approvalId:id,approvalToken:encoded+'.'+mac(encoded),expiresAt:new Date(expiresAt).toISOString(),scopeHash};
@@ -83,6 +83,7 @@ export function createOutboundApproval({directory,secret,humanSession,sessionTok
  const run=async(approval,fn)=>{await assertSafety();if(!approval||approval.duplicate||approval.status!=='consumed'||approval.expiresAt<=clock()||outboundHash(approval.envelope)!==approval.scopeHash)throw failure('No hay una autorización consumida y vigente para esta operación.');return scope.run(approval,fn);};
  const assert=operation=>{const current=scope.getStore();if(!current||current.operation!==operation||current.expiresAt<=clock())throw failure('No hay autorización humana vigente para esta salida.');return current;};
  const register=(operation,resolver)=>{if(resolvers.has(operation))throw new Error('Contrato de salida duplicado: '+operation);resolvers.set(operation,resolver);};
+ // Los cambios reales de alcance también deben quedar visibles en Atascos.
  const blocked=fn=>async(req,descriptor)=>{try{return await fn(req,descriptor);}catch(error){if(onBlocked)await onBlocked({key:outboundHash({operation:descriptor?.operation,resourceId:descriptor?.resourceId,payload:descriptor?.payload,code:error.code||'OUTBOUND_BLOCKED'}),operation:descriptor?.operation,resourceId:descriptor?.resourceId||'',code:error.code||'OUTBOUND_BLOCKED',reason:error.message}).catch(()=>{});throw error;}};
  const bindJob=async(approval,post)=>withRecordLock(approval.id,async()=>{
   if(approval.operation!=='publication.publish')throw failure('Esta autorización no permite crear un trabajo de publicación.');

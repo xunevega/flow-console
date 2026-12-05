@@ -106,7 +106,7 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
       <header>{reader ? heading : <button type="button" className="avf-toggle" aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>{heading}<span aria-hidden="true">{abierto ? "▾" : "▸"}</span></button>}</header>
       {(reader || abierto) && (
         <div className="avf-cuerpo">
-          {inTrash ? <p className="avf-state">Este aviso está en la papelera.</p> : a.archived ? <p className="avf-state">Este aviso está archivado.</p> : a.estado === 'hecho' ? <p className="avf-state">{reportPresentation?'Informe marcado como atendido.':stalled ? 'Atasco marcado como resuelto.' : 'Marcado como atendido.'}</p> : null}
+          {inTrash ? <p className="avf-state">Este aviso está en la papelera{a.descartadoEn ? ` desde el ${fecha(a.descartadoEn)}` : ''}.</p> : a.archived ? <p className="avf-state">Este aviso está archivado.</p> : a.estado === 'hecho' ? <p className="avf-state">{a.cerradoPor === 'sistema' ? `Cerrado automáticamente: ${a.cerradoMotivo || 'ya no hacía falta'}.` : reportPresentation?'Informe marcado como atendido.':stalled ? 'Atasco marcado como resuelto.' : 'Marcado como atendido.'}</p> : null}
           {stalled && !reportPresentation && <p className="avf-state">Resolver este aviso no autoriza ni reanuda la acción bloqueada.</p>}
           {a.texto && !reportPresentation && <pre>{a.texto}</pre>}
           {reportPresentation&&<ContractReport evidence={a.evidence}/>}
@@ -147,7 +147,7 @@ export function Aviso({ a, api, recargar, ir, reader = false }) {
               <>
                 {a.estado === 'nuevo' ? <button type="button" className="button" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'hecho'},'done')}>{busy === 'done' ? 'Guardando…' : reportPresentation?'Marcar informe atendido':stalled ? 'Marcar resuelto' : 'Marcar atendido'}</button> : <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'nuevo',archived:false},'reopen')}>{reportPresentation?'Reabrir informe':stalled ? 'Reabrir atasco' : 'Reabrir aviso'}</button>}
                 <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({archived:!a.archived},'archive')}>{busy === 'archive' ? 'Guardando…' : a.archived ? 'Desarchivar' : 'Archivar'}</button>
-                <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({estado:'descartado'},'trash')}>{busy === 'trash' ? 'Moviendo…' : 'Mover a la papelera'}</button>
+                <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => { if (window.confirm('¿Mover este aviso a la papelera? Podrás restaurarlo desde Papelera.')) guardar({estado:'descartado'},'trash'); }}>{busy === 'trash' ? 'Moviendo…' : 'Mover a la papelera'}</button>
               </>
             )}
             <button type="button" className="button danger" disabled={Boolean(busy)} onClick={borrar}>{busy === 'delete' ? "Borrando…" : "Borrar definitivamente"}</button>

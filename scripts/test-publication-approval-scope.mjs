@@ -44,6 +44,10 @@ try{
  const targets=await call('/api/publication-targets');assert(targets.targets.every(target=>target.createdAt&&target.updatedAt),'Target configuration keeps lifecycle metadata');
  const session=await call('/api/outbound/session');assert(session.csrfToken);
  const authorize=body=>call('/api/outbound/authorize',body,{'x-flow-csrf':session.csrfToken});
+ await fs.writeFile(mediaFile,'changed-before-authorization');
+ const mediaChanged=await call('/api/outbound/check',descriptor);assert.equal(mediaChanged.status,200);assert.notEqual(mediaChanged.scopeHash,first.scopeHash,'Same URL with different bytes is a different delivery');
+ const staleMedia=await authorize({...descriptor,expectedScopeHash:first.scopeHash});assert.equal(staleMedia.status,409);assert.equal(staleMedia.code,'SCOPE_CHANGED','Changed media cannot be authorized by the original click');
+ await fs.writeFile(mediaFile,'frozen-local-media-bytes');
  const changed={...descriptor,payload:{...payload,caption:payload.caption+'\nUna corrección posterior.'}};
  const changedCheck=await call('/api/outbound/check',changed);assert.equal(changedCheck.status,200);assert.notEqual(changedCheck.scopeHash,first.scopeHash);
  const stale=await authorize({...changed,expectedScopeHash:first.scopeHash});assert.equal(stale.status,409,'A different draft cannot reuse the previous review hash');
