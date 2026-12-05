@@ -57,7 +57,7 @@ async function api(metodo, ruta, cuerpo) {
 before(async () => {
   if (saltar) return;
   db = await import("../server/db.mjs");
-  await db.q("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+  await db.q("DROP SCHEMA IF EXISTS flow CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
   await db.migrar();
   const { crearApp } = await import("../server/index.mjs");
   await new Promise((ok) => { servidor = crearApp().listen(0, "127.0.0.1", ok); });

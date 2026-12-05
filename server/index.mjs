@@ -23,6 +23,7 @@ import { montarResultados } from "./modulos/resultados.mjs";
 import { montarNewsletterPublico, limpiarAltasCaducadas } from "./newsletter-publico.mjs";
 import { iaDisponible } from "./openai.mjs";
 import { partesMadrid } from "./tiempo.mjs";
+import { migrarV1 } from "./migrar-v1.mjs";
 
 export function crearApp() {
   const app = express();
@@ -118,6 +119,8 @@ async function trabajosDiarios() {
 
 async function arrancar() {
   await migrar();
+  // Con FLOW_MIGRAR_V1=true, la primera vez que arranca importa los datos de la consola anterior.
+  if (process.env.FLOW_MIGRAR_V1 === "true") await migrarV1().catch((e) => console.error("Migración v1:", e.message));
   const app = crearApp();
   const servidor = app.listen(config.port, () => console.log(`Flow escuchando en el puerto ${config.port}`));
   if (!config.sinTemporizadores) {

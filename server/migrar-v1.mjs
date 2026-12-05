@@ -25,7 +25,7 @@ async function leerArchivo(nombre) {
 async function leerDocV1(nombre) {
   const existe = await one("SELECT to_regclass('public.flow_brain_documents') AS t");
   if (existe?.t) {
-    const fila = await one("SELECT value FROM flow_brain_documents WHERE name = $1", [nombre]).catch(() => null);
+    const fila = await one("SELECT value FROM public.flow_brain_documents WHERE name = $1", [nombre]).catch(() => null);
     if (fila?.value) return typeof fila.value === "string" ? JSON.parse(fila.value) : fila.value;
   }
   return leerArchivo(nombre);

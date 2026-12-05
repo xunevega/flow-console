@@ -6,6 +6,7 @@ import { config } from "./config.mjs";
 pg.types.setTypeParser(1082, (v) => v);
 
 let pool = null;
+export const ESQUEMA = /^[a-z_][a-z0-9_]*$/.test(process.env.FLOW_DB_SCHEMA || "") ? process.env.FLOW_DB_SCHEMA : "flow";
 
 export function db() {
   if (!pool) {
@@ -17,6 +18,9 @@ export function db() {
       connectionTimeoutMillis: 10000,
       ssl: local ? false : { rejectUnauthorized: false },
     });
+    // Las tablas de Flow viven en su propio esquema, separadas de lo que haya en la misma base
+    // (n8n, umami o la consola anterior siguen en «public»).
+    pool.on("connect", (c) => c.query(`SET search_path TO ${ESQUEMA}, public`).catch(() => {}));
   }
   return pool;
 }
@@ -221,6 +225,7 @@ const MIGRACIONES = [
 ];
 
 export async function migrar() {
+  await q(`CREATE SCHEMA IF NOT EXISTS ${ESQUEMA}`);
   await q("CREATE TABLE IF NOT EXISTS migraciones (nombre text PRIMARY KEY, aplicada timestamptz NOT NULL DEFAULT now())");
   for (const [nombre, sql] of MIGRACIONES) {
     const hecha = await one("SELECT 1 FROM migraciones WHERE nombre = $1", [nombre]);

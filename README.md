@@ -41,14 +41,14 @@ TEST_DATABASE_URL=postgres://postgres@localhost:5433/flow_test npm test
 ## Producción (Railway)
 
 - Build: `npm run build`. Start: `node server/index.mjs`. Healthcheck: `/health`.
-- Las migraciones de la base de datos se aplican solas al arrancar.
+- Las migraciones de la base de datos se aplican solas al arrancar. Las tablas van en el esquema `flow` (no tocan lo que haya en `public`).
 - El volumen `/data` guarda los archivos subidos. Las rutas antiguas `/media/publications/…`, `/media/instagram/…`, `/media/notes/…` y `/media/publication-library/…` se siguen sirviendo porque los artículos publicados las enlazan.
 - La página pública de la newsletter (`/newsletter`) hace doble confirmación real: manda un correo y, al confirmar, añade el contacto a la lista de Brevo.
 
 ### Pasar de la consola anterior
 
 ```bash
-npm run migrar          # importa /data/*.json y flow_brain_documents; una sola vez, en una transacción
+npm run migrar          # (o FLOW_MIGRAR_V1=true al arrancar) importa /data/*.json y flow_brain_documents; una sola vez, en una transacción
 ```
 
 Importa publicaciones (las publicadas como historial, el resto en borrador sin aprobar), tareas, notas (a la Libreta), Mi voz, fichas de proyecto, métricas a mano y los tokens de LinkedIn, Pinterest y YouTube. No publica nada. `npm run migrar -- --forzar` la repite sin duplicar.

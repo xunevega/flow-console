@@ -30,7 +30,7 @@ escribir("estadisticas-tokens.json", { pinterest: { access_token: "pin", refresh
 
 test("migra la consola anterior sin publicar nada y sin duplicar", { skip: saltar }, async () => {
   const db = await import("../server/db.mjs");
-  await db.q("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
+  await db.q("DROP SCHEMA IF EXISTS flow CASCADE; DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
   await db.q("CREATE TABLE flow_brain_documents (name text PRIMARY KEY, value jsonb, version int)");
   await db.q("INSERT INTO flow_brain_documents VALUES ('mi-voz.json', $1, 1), ('visibilidad.json', $2, 1)", [
     JSON.stringify({ reglas: "- Sin emojis\n- Frases cortas", ejemplos: [{ texto: "Un texto mío", donde: "LinkedIn" }], lecciones: [{ texto: "Evita «sinergia»", activa: true }], correcciones: [] }),
