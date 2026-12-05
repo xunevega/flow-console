@@ -17,10 +17,10 @@ export function db() {
       max: 6,
       connectionTimeoutMillis: 10000,
       ssl: local ? false : { rejectUnauthorized: false },
+      // Las tablas de Flow viven en su propio esquema, separadas de lo que haya en la misma base
+      // (n8n, umami o la consola anterior siguen en «public»).
+      options: `-c search_path=${ESQUEMA},public`,
     });
-    // Las tablas de Flow viven en su propio esquema, separadas de lo que haya en la misma base
-    // (n8n, umami o la consola anterior siguen en «public»).
-    pool.on("connect", (c) => c.query(`SET search_path TO ${ESQUEMA}, public`).catch(() => {}));
   }
   return pool;
 }
