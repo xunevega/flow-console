@@ -1,47 +1,29 @@
 {
-  "name": "flow-console",
+  "name": "flow",
   "private": true,
-  "version": "0.1.0",
+  "version": "2.0.0",
   "type": "module",
+  "description": "Flow: de la idea a la pieza publicada y medida, con la voz de Roberto.",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "dev": "concurrently \"vite\" \"node --watch server.mjs\"",
+    "dev": "concurrently \"vite\" \"node --watch server/index.mjs\"",
     "build": "vite build",
-    "start": "node server.mjs",
-    "lint": "eslint src server.mjs",
-    "activate:publications": "node scripts/activate-publications.mjs",
-    "activate:rag": "node scripts/activate-rag.mjs",
-    "setup:rag-db": "node scripts/setup-rag-db.mjs",
-    "youtube:oauth-url": "node scripts/youtube-oauth.mjs url",
-    "youtube:oauth-token": "node scripts/youtube-oauth.mjs token",
-    "test:brain": "node scripts/test-brain-boundaries.mjs && node scripts/test-brain-context.mjs && node scripts/test-newsletter-draft.mjs && node scripts/test-brain-knowledge.mjs && node scripts/test-brain-sources.mjs",
-    "test:ui": "node scripts/test-template.mjs && node scripts/test-report-data.mjs",
-    "test:feedback": "node scripts/test-corrections.mjs && node scripts/test-feedback-integration.mjs",
-    "test:editorial": "node scripts/test-brain-settings.mjs && node scripts/test-editorial-review.mjs && node scripts/test-editorial-scopes.mjs && node scripts/test-publication-newsletter.mjs && node scripts/test-publication-newsletter-api.mjs && node scripts/test-corrections.mjs",
-    "test:visibility": "node scripts/test-radar-focus.mjs && node scripts/test-radar-content.mjs && node scripts/test-radar-signals.mjs && node scripts/test-radar.mjs && node scripts/test-distribucion.mjs && node scripts/test-distribution-feedback.mjs && node scripts/test-manual-delivery.mjs && node scripts/test-stats-content.mjs",
-    "test:publishing": "node scripts/test-content-library.mjs && node scripts/test-publication-list.mjs && node scripts/test-publication-history.mjs && node scripts/test-publisher-fields.mjs && node scripts/test-publication-media.mjs && node scripts/test-newsletter-weekly.mjs && node scripts/test-newsletter-accumulative.mjs && node scripts/test-stats-newsletter.mjs",
-    "test:avisos": "node scripts/test-notice-list.mjs && node scripts/test-aviso-state.mjs && node scripts/test-web-notice.mjs && node scripts/test-notices.mjs",
-    "test:calendar": "node scripts/test-calendar-layout.mjs && node scripts/test-calendar-data.mjs && node scripts/test-calendar-brain.mjs && node scripts/test-calendar-relations-ui.mjs && node scripts/test-calendar-api.mjs && node scripts/test-calendar-cancellation.mjs && node scripts/test-calendar-work.mjs",
-    "test:outbound": "node scripts/test-outbound-approval.mjs && node scripts/test-publication-approval-scope.mjs && node scripts/test-publication-jobs.mjs && node scripts/test-outbound-approval-ui.mjs && node scripts/test-worker-outbound.mjs && node scripts/test-newsletter-outbound-approval.mjs && node scripts/test-stalled-notices.mjs && node scripts/test-supervision.mjs"
+    "start": "node server/index.mjs",
+    "test": "node --test --test-concurrency=1 test/*.test.mjs",
+    "migrar": "node server/migrar-v1.mjs"
   },
   "dependencies": {
-    "basic-ftp": "^6.0.1",
-    "express": "^5.1.0",
-    "pdf-parse": "^2.4.5",
+    "express": "^5.2.1",
+    "marked": "^15.0.0",
     "pg": "^8.21.0",
-    "react": "^19.2.0",
-    "react-dom": "^19.2.0",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1"
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
   },
   "devDependencies": {
-    "@eslint/js": "^9.39.1",
-    "@vitejs/plugin-react": "^5.1.1",
+    "@vitejs/plugin-react": "^5.2.0",
     "concurrently": "^9.2.1",
-    "eslint": "^9.39.1",
-    "eslint-plugin-react-hooks": "^7.0.1",
-    "eslint-plugin-react-refresh": "^0.4.24",
-    "globals": "^16.5.0",
-    "railway": "^3.17.0",
-    "vite": "^7.2.4"
+    "vite": "^7.3.5"
   }
 }
