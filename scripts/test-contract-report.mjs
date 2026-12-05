@@ -33,6 +33,15 @@ const jsonFormat=findingPresentation({id:'generation.exact_rules',status:'PASS',
 assert.equal(jsonFormat.title,'Formato JSON de la respuesta');assert.match(jsonFormat.scope,/Solo comprueba/);assert.match(jsonFormat.scope,/No verifica el tono/);assert.equal(jsonFormat.statusLabel,'Comprobado');assert.equal(jsonFormat.values.find(row=>row.label==='Cumplimiento de estilo y contenido').value,'Sin comprobar');assert.equal(jsonFormat.values.find(row=>row.label==='Comprobaciones de formato objeto JSON').value,'1');assert.equal(jsonFormat.sources[0],'Flow · ejecuciones de automatizaciones');
 const delivery=findingPresentation({id:'generation.instruction_delivery',status:'FAIL',observed:{recorded:2,verified:1,includedRuleOccurrences:3,failedRequests:0,limitedVersionRules:1,installedAt:'2026-12-03T10:00:00Z',semanticCompliance:'NO_COMPROBADO',semanticRulesUnmeasured:3}});
 assert.equal(delivery.statusLabel,'Fallo detectado');assert.equal(delivery.values.find(row=>row.label==='Peticiones fallidas registradas').value,'0');assert.match(delivery.values.find(row=>row.label==='Fecha declarada de instalación del registro').value,/Madrid/);
+for(const id of ['generation.instruction_delivery','generation.exact_rules']){
+ const incomplete=findingPresentation({id,status:'NO_COMPROBADO',observed:{collectedRecords:10,totalKnown:24,collectionComplete:false,nextCursor:'10',semanticCompliance:'NO_COMPROBADO'}});
+ assert.match(incomplete.missing,/10 de 24/);assert.match(incomplete.missing,/páginas/);assert.match(incomplete.next,/lectura/);assert.doesNotMatch(incomplete.next,/Registrar.*generación/);
+ assert.equal(incomplete.values.find(row=>row.label==='Ventana de evidencias recogida completa').value,'No');
+ assert.equal(incomplete.values.find(row=>row.label==='Cumplimiento de estilo y contenido').value,'Sin comprobar');
+ assert.equal(incomplete.status,'NO_COMPROBADO','Presentation cannot turn a partial source into PASS');
+ const historical=findingPresentation({id,status:'NO_COMPROBADO',observed:{verified:10,jsonObjectChecks:10,failures:[],unknown:[]}});
+ assert.match(historical.missing,/10 registros contrastados/);assert.match(historical.next,/lectura/);assert.equal(historical.status,'NO_COMPROBADO');
+}
 const criteriaIds=[...ids,'n8n.workflow_contracts','n8n.execution_observations','feedback.outbox'];
 const evaluationRules=criteriaIds.map((checkId,index)=>({checkId,variables:['Dato exacto '+index,'Fecha observada'],rule:'Comparar A ≥ B sin alterar la regla '+index+'.',scope:'Solo la evidencia retenida '+index+'.'}));
 const criteriaOriginal=JSON.stringify(evaluationRules),criteria=contractPresentation({...contract,evaluationRules}).evaluationRules;
