@@ -1,6 +1,7 @@
 import {brainScope,isExecutor} from "./brain/runtime.mjs";
 import {noticeTextHash} from './notices-cache.mjs';
 import {publicationNoticeContext} from './publication-list.mjs';
+import {extractWebLinks,webNoticePresentation} from './src/web-notice.mjs';
 import {hnConversation,conversationIdentity} from './conversation-identity.mjs';
 // Avisos de Flow: lo que Flow ve por su cuenta y Roberto tiene que saber. Sustituye a los flujos
 // de n8n (que llegaban por Telegram) y vive en la pestaña AVISOS, encima de los de n8n.
@@ -287,16 +288,17 @@ async function estadoDe(url) {
 }
 
 function enlacesDe(html, base) {
-  const salida = new Set();
-  // Solo enlaces que se pulsan (<a>): los <link> de fuentes o estilos no son enlaces.
-  for (const m of String(html).matchAll(/<a\b[^>]*?\bhref\s*=\s*"([^"#]+)"/gi)) {
-    if (/\$\{|%7B/i.test(m[1])) continue; // plantillas de JavaScript («${API}/…»), no enlaces de verdad
-    try {
-      const u = new URL(m[1].replace(/&amp;/g, "&"), base);
-      if (/^https?:$/.test(u.protocol)) salida.add(u.href);
-    } catch { /* enlace raro: fuera */ }
-  }
-  return [...salida];
+  return [...new Set(extractWebLinks(html,base).map(link=>link.url))];
+}
+
+async function readOriginPage(url){
+  const response=await fetch(url,{headers:{'User-Agent':'Mozilla/5.0 (Flow Console; origen del enlace)'},signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw Error(`La página de origen respondió ${response.status}.`);
+  const limit=1024*1024;if(Number(response.headers.get('content-length'))>limit){await response.body?.cancel();throw Error('La página de origen supera el límite de lectura.');}
+  let html='',bytes=0;
+  if(response.body?.getReader){const reader=response.body.getReader(),decoder=new TextDecoder();for(;;){const part=await reader.read();if(part.done)break;bytes+=part.value.byteLength;if(bytes>limit){await reader.cancel();throw Error('La página de origen supera el límite de lectura.');}html+=decoder.decode(part.value,{stream:true});}html+=decoder.decode();}
+  else{html=await response.text();if(Buffer.byteLength(html)>limit)throw Error('La página de origen supera el límite de lectura.');}
+  return{html,url:response.url||url};
 }
 
 // Las redes sociales y algunos sitios contestan 403/429/999 a cualquier robot: eso no es un enlace roto.
@@ -316,13 +318,14 @@ export async function revisarWeb(v) {
   for (const p of [...paginas].slice(0, 60)) {
     const r = await fetch(p, { headers: { "User-Agent": "Mozilla/5.0 (Flow Console)" }, signal: AbortSignal.timeout(20000) }).catch(() => null);
     if (!r || !r.ok) {
-      dondeSale.set(p, new Set([...(dondeSale.get(p) || []), "(la propia página)"]));
+      dondeSale.set(p,[...(dondeSale.get(p)||[]),{sourceUrl:p,kind:'page'}]);
       continue;
     }
-    for (const e of enlacesDe(await r.text(), p)) {
+    for (const link of extractWebLinks(await r.text(),r.url||p)) {
+      const e=link.url;
       if (/\.(css|js|woff2?|png|jpe?g|webp|svg|ico)(\?|$)/i.test(e) || /^mailto:/.test(e)) continue;
-      if (!dondeSale.has(e)) dondeSale.set(e, new Set());
-      dondeSale.get(e).add(p);
+      if (!dondeSale.has(e)) dondeSale.set(e, []);
+      if(dondeSale.get(e).length<30)dondeSale.get(e).push(link);
     }
   }
   const rotos = [];
@@ -343,9 +346,10 @@ export async function revisarWeb(v) {
       clave: `web:${r.url}`,
       tipo: "web",
       titulo: `Enlace roto (${r.estado || "no responde"})`,
-      texto: `Sale en: ${r.en.slice(0, 3).join(", ")}`,
+      texto: `Sale en: ${[...new Set(r.en.map(source=>source.kind==='page'?'(la propia página)':source.sourceUrl))].slice(0,3).join(', ')}`,
       url: r.url,
-    })) nuevos += 1;
+      webLink:{targetUrl:r.url,status:r.estado,sourcesCheckedAt:new Date().toISOString(),occurrences:r.en,directPage:r.en.some(source=>source.kind==='page')},
+    },{actualizar:true})) nuevos += 1;
   }
   // Solo se cierra un aviso cuyo enlace se ha comprobado en esta ronda y
   // responde bien. Si la revisión no llegó a comprobarlo, sigue abierto.
@@ -575,6 +579,32 @@ export function montarAvisosFlow(app, dependencias) {
       if(saved.feedback&&response.respuestaHash===saved.respuestaHash){response.feedback=saved.feedback;if(saved.feedbackPersistenceError)response.feedbackPersistenceError=saved.feedbackPersistenceError;}
       res.json(response);
     }catch(error){res.status(error.status||500).json({error:error.message,...(error.aviso?{aviso:error.aviso}:{})});}
+  });
+
+  app.post('/api/avisos-flow/:id/localizar-enlace',requireAuth,async(req,res)=>{
+    try{
+      const notice=(await leer()).avisos.find(a=>a.id===req.params.id);
+      if(!notice)throw Object.assign(Error('Aviso no encontrado'),{status:404});
+      const context=webNoticePresentation(notice);
+      if(!context?.targetUrl||!context.sources.length)throw Object.assign(Error('Este aviso no conserva una página donde localizar el enlace.'),{status:400});
+      const sources=[...new Set(context.sources.map(source=>source.sourceUrl))].slice(0,3);
+      const observations=await Promise.all(sources.map(async sourceUrl=>{
+        try{
+          const page=await readOriginPage(sourceUrl),links=extractWebLinks(page.html,page.url),matches=links.filter(link=>link.url===context.targetUrl);
+          return{ok:true,rows:matches.length?matches:[{sourceUrl:page.url,sourceTitle:links[0]?.sourceTitle||'',found:false}]};
+        }catch(error){return{ok:false,rows:context.sources.filter(source=>source.sourceUrl===sourceUrl).map(source=>({...source,found:null,error:error.message}))};}
+      }));
+      if(!observations.some(value=>value.ok))throw Object.assign(Error(observations[0]?.rows[0]?.error||'No se pudo leer la página de origen.'),{status:502});
+      const occurrences=[...observations.flatMap(value=>value.rows),...context.sources.filter(source=>!sources.includes(source.sourceUrl))].slice(0,30);
+      const saved=await mutate(v=>{
+        const current=v.avisos.find(a=>a.id===notice.id);
+        if(!current)throw Object.assign(Error('El aviso se borró durante la consulta.'),{status:404});
+        if(current.tipo!=='web'||current.url!==notice.url)throw Object.assign(Error('El enlace del aviso cambió durante la consulta.'),{status:409});
+        current.webLink={...current.webLink,targetUrl:context.targetUrl,occurrences,directPage:context.directPage,sourcesCheckedAt:new Date().toISOString()};
+        return current;
+      });
+      res.json({aviso:(await noticeViews([saved]))[0],found:occurrences.filter(source=>source.found===true).length,sourceCount:sources.length});
+    }catch(error){res.status(error.status||500).json({error:error.message});}
   });
 
   app.post("/api/avisos-flow/revisar", requireAuth, async (req, res) => {

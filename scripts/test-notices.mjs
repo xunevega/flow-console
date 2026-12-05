@@ -8,13 +8,15 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {montarAvisosFlow,avisoExterno,registrarAtasco,revisarTodo,revisarEstado} from '../avisos-flow.mjs';
+import {montarAvisosFlow,avisoExterno,registrarAtasco,revisarTodo,revisarEstado,revisarWeb} from '../avisos-flow.mjs';
 import {noticeTextHash,noticeStableId} from '../notices-cache.mjs';
 
 const repo=fileURLToPath(new URL('../',import.meta.url)),directory=await fs.mkdtemp(path.join(os.tmpdir(),'flow-notices-test-'));
 const controlFile=path.join(directory,'control.json'),blockedFile=path.join(directory,'blocked.jsonl'),preloadFile=path.join(directory,'offline.mjs'),n8nRequestsFile=path.join(directory,'n8n-requests.jsonl');
 const envKeys=['FLOW_ROLE','FLOW_EXECUTOR_ONLY','FLOW_SIN_TEMPORIZADORES'],savedEnv=Object.fromEntries(envKeys.map(key=>[key,process.env[key]]));
 const nativeFetch=globalThis.fetch,nativeRename=fs.rename;
+const webOrigin='https://origin.fixture.invalid/',webTarget='https://target.fixture.invalid/manual?lang=es&v=1';
+let linkRemoved=false,linkRecovered=false;const webRequests=[];
 let child,server,logs='';
 const workflow={id:'forum-fixture',name:'Foro de prueba',active:true,nodes:[{type:'n8n-nodes-base.webhook',parameters:{path:'fixture-trigger',httpMethod:'POST'}}]};
 const execution=(id,items)=>({id,workflowId:workflow.id,status:'success',startedAt:'2026-12-03T10:00:00Z',data:{resultData:{runData:{Format:[{data:{main:[items.map(json=>({json}))]}}]}}}});
@@ -70,7 +72,7 @@ try {
  // a slow/fallible analysis, concurrent reader/state changes, complete history.
  process.env.FLOW_ROLE='test';process.env.FLOW_EXECUTOR_ONLY='false';process.env.FLOW_SIN_TEMPORIZADORES='1';
  const flowDir=path.join(directory,'flow'),flowFile=path.join(flowDir,'avisos-flow.json');await fs.mkdir(flowDir);
- await fs.writeFile(path.join(flowDir,'visibilidad.json'),JSON.stringify({fichas:[{id:'fixture',nombre:'Proyecto comprobado',hechos:'Dato disponible',buscar:'fixture'}],borradores:[]}));
+ await fs.writeFile(path.join(flowDir,'visibilidad.json'),JSON.stringify({fichas:[{id:'fixture',nombre:'Proyecto comprobado',hechos:'Dato disponible',buscar:'fixture',url:webOrigin}],borradores:[]}));
  const history=Array.from({length:350},(_,i)=>({id:'h-'+i,clave:'h-'+i,tipo:'web',estado:'hecho',titulo:'Aviso '+i}));
  const autoClosure={cerradoPor:'sistema',cerradoMotivo:'El enlace ya responde',cerradoEn:'2026-12-03T10:00:00Z'};
  for(const notice of history.slice(0,3))Object.assign(notice,autoClosure);
@@ -80,7 +82,7 @@ try {
  const fixturePosts=[{id:'post-waiting',targetId:'linkedin',caption:'Una pieza concreta para revisar.',options:{title:'El Loco Iván'},status:'scheduled'},{id:'another-post',targetId:'instagram',caption:'Una pieza concreta para revisar.'}];
  const app=express();app.use(express.json());montarAvisosFlow(app,{dataDirectory:flowDir,readPublicationPosts:async()=>{if(failPostLookup)throw Error('Controlled publication lookup failure');return fixturePosts;},requireAuth:(_req,_res,next)=>next(),registrarCorreccion:async input=>{corrections.push(structuredClone(input));const gate=correctionGate;correctionGate=null;if(gate)await gate;return {ok:!failCorrection,stored:true,status:failCorrection?'failed':'no_lessons',correctionId:'controlled-'+noticeTextHash(input.despues),lessons:[],lessonCount:0,...(failCorrection?{retryable:true,error:'Controlled model failure'}:{})};},openaiChat:async input=>{if(input.messages[0].content.startsWith('Valoras')){modelEntered=true;await modelGate;return {text:JSON.stringify({valoraciones:[{id:'hn-500',puntuacion:8,modo:'ayuda',titulo_es:'Conversación pertinente'}]})};}return {text:JSON.stringify({respuesta:'Respuesta comprobada nueva.',respuesta_es:'Traducción comprobada.'})};}});
  server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));const local='http://127.0.0.1:'+server.address().port;
- globalThis.fetch=async(input,options)=>{const value=String(input);if(value.startsWith(local))return nativeFetch(input,options);if(value.startsWith('https://hn.algolia.com/'))return Response.json({hits:[{objectID:'500',title:'Pregunta de prueba',comment_text:'Detalle de una pregunta aportada para evaluar.',created_at:'2026-12-03T12:00:00Z'}]});throw Error('Unexpected external request: '+value);};
+ globalThis.fetch=async(input,options)=>{const value=String(input);if(value.startsWith(local))return nativeFetch(input,options);if([webOrigin,webTarget,'https://aeternal-flow.es/','https://aeternal-flow.es/sitemap.php'].includes(value)){webRequests.push(value);if(value===webOrigin)return new Response('<title>Documentación comprobada</title><nav><a href="'+(linkRemoved?'/removed':webTarget)+'">Manual</a></nav><footer><a href="'+(linkRemoved?'/removed':webTarget)+'">Ayuda</a></footer>');if(value===webTarget)return new Response('',{status:linkRecovered?200:404});return new Response(value.endsWith('sitemap.php')?'<urlset/>':'<p>Portada</p>');}if(value.startsWith('https://hn.algolia.com/'))return Response.json({hits:[{objectID:'500',title:'Pregunta de prueba',comment_text:'Detalle de una pregunta aportada para evaluar.',created_at:'2026-12-03T12:00:00Z'}]});throw Error('Unexpected external request: '+value);};
  const flowCall=async(route='',method='GET',body)=>{const result=await fetch(local+'/api/avisos-flow'+route,{method,headers:{'content-type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});return {status:result.status,value:await result.json()};};
  r=await flowCall();assert.equal(r.value.avisos.length,352);const originalA=r.value.avisos.find(n=>n.id==='a');
  await avisoExterno({clave:'waiting-fixture',tipo:'atasco',operation:'publication.waiting-for-owner',resourceId:'post-waiting',titulo:'Título técnico antiguo'});
@@ -114,6 +116,13 @@ try {
  await Promise.all([avisoExterno({clave:'external-1',tipo:'robot',titulo:'Uno'}),avisoExterno({clave:'external-2',tipo:'robot',titulo:'Dos'})]);
  releaseModel();await reviewing;r=await flowCall();const aAfter=r.value.avisos.find(n=>n.id==='a');assert.equal(aAfter.estado,'nuevo');assert.equal(aAfter.archived,false);assert.equal(aAfter.respuesta,'Flow A corregida');assert(!r.value.avisos.some(n=>n.id==='b'));assert(r.value.avisos.some(n=>n.clave==='conversacion:hn-500'));assert(r.value.avisos.some(n=>n.clave==='external-1'));assert(r.value.avisos.some(n=>n.clave==='external-2'));assert.equal(r.value.avisos.filter(n=>n.id.startsWith('h-')).length,350);
  assert.equal(await avisoExterno({clave:'b',tipo:'robot',titulo:'Should not resurrect'}),false);assert.equal(JSON.parse(await fs.readFile(flowFile,'utf8')).extra.preserved,true);
+ const webState={avisos:[{id:'unvisited',clave:'web:https://unvisited.fixture.invalid/',tipo:'web',estado:'nuevo'}],estado:{}};
+ await revisarWeb(webState);const web=webState.avisos.find(a=>a.url===webTarget);assert(web);assert.equal(web.webLink.occurrences.length,2);assert.equal(web.webLink.occurrences[0].text,'Manual');assert.equal(web.webLink.occurrences[0].location,'Menú de navegación');assert(!web.texto.includes('[object Object]'));assert(web.texto.includes(webOrigin));
+ await avisoExterno({clave:'legacy-web',tipo:'web',url:webTarget,titulo:'Enlace roto (404)',texto:'Sale en: '+webOrigin,estado:'hecho',archived:true,read:true});
+ r=await flowCall();const oldWeb=r.value.avisos.find(a=>a.clave==='legacy-web'),requestsBeforeOrigin=webRequests.length;
+ r=await flowCall('/'+oldWeb.id+'/localizar-enlace','POST',{sourceUrl:'https://arbitrary.fixture.invalid/'});assert.equal(r.status,200);assert.equal(r.value.found,2);assert.equal(r.value.aviso.webLink.targetUrl,webTarget);assert.equal(r.value.aviso.estado,'hecho');assert.equal(r.value.aviso.archived,true);assert.equal(r.value.aviso.read,true);assert.equal(r.value.aviso.fecha,oldWeb.fecha);assert.deepEqual(webRequests.slice(requestsBeforeOrigin),[webOrigin],'Locating reads only the stored source, never the broken destination or a request-supplied URL');
+ linkRemoved=true;r=await flowCall('/'+oldWeb.id+'/localizar-enlace','POST',{});assert.equal(r.status,200);assert.equal(r.value.found,0);assert.equal(r.value.aviso.webLink.occurrences[0].found,false);assert.equal(r.value.aviso.estado,'hecho');linkRemoved=false;
+ linkRecovered=true;await revisarWeb(webState);assert.equal(webState.avisos.find(a=>a.url===webTarget).estado,'hecho');assert.equal(webState.avisos.find(a=>a.id==='unvisited').estado,'nuevo','Unvisited links cannot be closed by a successful round');
  // Fresh visibility rounds replace the active summary, including zero ideas.
  const ideasState={avisos:[],estado:{}};
  for(const [round,count] of [3,6,8,2,0,2].entries()){

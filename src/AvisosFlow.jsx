@@ -4,6 +4,7 @@ import useUnsavedChanges from "./useUnsavedChanges.js";
 import {isStalledNotice,stalledPublicationPresentation,readStalledPublication} from './stalled-notices.mjs';
 import ContractReport from './ContractReport.jsx';
 import {reportOverview} from './contract-report.mjs';
+import {webNoticePresentation} from './web-notice.mjs';
 import './supervision.css';
 import {restoreAvisoEdit, syncAvisoEdit, snapshotAvisoEdit, avisoSaveBody, applyAvisoSave, avisoEditDirty, avisoRecoveryValue, loadLatestAvisoEdit, recoverAvisoBackup, avisoFeedbackMessage} from "./aviso-state.mjs";
 
@@ -101,12 +102,21 @@ export function Aviso({ a, api, recargar, ir, onOpenPublication, reader = false 
   };
   const reportPresentation=a.evidence?.contract&&a.evidence?.report?reportOverview(a.evidence):null;
   const publicationNotice=stalledPublicationPresentation(a);
+  const webNotice=webNoticePresentation(a);
+  async function locateWebLink(){
+    if(!start('locate-link'))return;
+    try{
+      const result=await api(`/avisos-flow/${encodeURIComponent(a.id)}/localizar-enlace`,{method:'POST',body:'{}'});
+      if(result.aviso?.id!==a.id)throw Error('No se recibió el aviso actualizado.');
+      reload(result.aviso);setMessage(result.found?'Ubicación del enlace actualizada.':'El destino no aparece ahora en las páginas consultadas. No se ha cambiado el estado del aviso.');
+    }catch(e){setError(e.message);}finally{finish();}
+  }
   async function openRelatedPublication(){
     if(!start('open-publication'))return;
     try{const post=await readStalledPublication(api,a);onOpenPublication?.(post,{reviewOnly:true});}
     catch(e){setError(`No se pudo abrir esta publicación: ${e.message}`);}finally{finish();}
   }
-  const heading = <><span className="avf-tipo">{reportPresentation?'Informe':ETIQUETA[a.tipo] || a.tipo}</span><div><b>{reportPresentation?.title||publicationNotice?.title||a.titulo}</b><small>{reportPresentation?.shortSummary||publicationNotice?.reason||a.texto?.split("\n")[0]} · {fecha(a.fecha)}</small></div></>;
+  const heading = <><span className="avf-tipo">{reportPresentation?'Informe':ETIQUETA[a.tipo] || a.tipo}</span><div><b>{reportPresentation?.title||publicationNotice?.title||webNotice?.title||a.titulo}</b><small>{reportPresentation?.shortSummary||publicationNotice?.reason||webNotice?.preview||a.texto?.split("\n")[0]} · {fecha(a.fecha)}</small></div></>;
   return (
     <article className={`avf-aviso ${a.tipo} ${a.estado}`}>
       <header>{reader ? heading : <button type="button" className="avf-toggle" aria-expanded={abierto} onClick={() => setAbierto(!abierto)}>{heading}<span aria-hidden="true">{abierto ? "▾" : "▸"}</span></button>}</header>
@@ -119,8 +129,15 @@ export function Aviso({ a, api, recargar, ir, onOpenPublication, reader = false 
             {publicationNotice.canOpen&&onOpenPublication?<button type="button" className="button primary" disabled={Boolean(busy)} onClick={openRelatedPublication}>{busy==='open-publication'?'Abriendo…':'Abrir publicación'}</button>:publicationNotice.published&&publicationNotice.publicUrl?<a className="button" href={publicationNotice.publicUrl} target="_blank" rel="noreferrer">Ver publicación</a>:<button type="button" className="button" onClick={()=>onOpenPublication?onOpenPublication(null,{library:true}):ir?.('instagram')}>Ver publicaciones</button>}
             {a.texto&&<details className="contract-original-notice"><summary>Ver detalle técnico del intento</summary><pre>{a.texto}</pre></details>}
           </section>}
+          {webNotice&&<section className="web-link-card" aria-label="Destino roto y página de origen">
+            <h3>Destino que falla</h3>{webNotice.targetUrl?<><p className="web-link-url">{webNotice.targetUrl}</p><a className="button ghost" href={webNotice.targetUrl} target="_blank" rel="noreferrer">Abrir destino roto</a></>:<p>El aviso no conservó la URL del destino.</p>}
+            <h3>Dónde está puesto</h3>
+            {webNotice.pages.length?<ul className="web-link-origins">{webNotice.pages.map(page=><li key={page.sourceUrl}><strong>{page.sourceTitle||'Página de origen'}</strong><p className="web-link-url">{page.sourceUrl}</p><ul>{page.occurrences.map((source,index)=><li key={index}>{source.text?<>Enlace: <b>«{source.text}»</b>{source.location?` · ${source.location}`:''}</>:'El aviso antiguo no conservó el texto ni la zona del enlace.'}{source.found===false&&<p>El destino ya no aparece en la lectura actual de esta página. Su estado no se ha vuelto a comprobar.</p>}{source.error&&<p>No se pudo comprobar ahora: {source.error}</p>}</li>)}</ul><a className="button" href={page.sourceUrl} target="_blank" rel="noreferrer">Abrir página de origen</a></li>)}</ul>:<p>{webNotice.directPage?'Se comprobó esta página directamente. El aviso no identifica un enlace colocado en otra página.':'No se conservó la página donde se encontró el enlace.'}</p>}
+            {webNotice.sources.length>0&&<button type="button" className="button ghost" disabled={Boolean(busy)} onClick={locateWebLink}>{busy==='locate-link'?'Localizando…':'Actualizar ubicación del enlace'}</button>}
+            {webNotice.sourcesCheckedAt&&<p className="contract-muted">Ubicación consultada: {fecha(webNotice.sourcesCheckedAt)}.</p>}
+          </section>}
           {stalled && !reportPresentation && !publicationNotice && <p className="avf-state">Resolver este aviso no autoriza ni reanuda la acción bloqueada.</p>}
-          {a.texto && !reportPresentation && !publicationNotice && <pre>{a.texto}</pre>}
+          {a.texto && !reportPresentation && !publicationNotice && !webNotice && <pre>{a.texto}</pre>}
           {reportPresentation&&<ContractReport evidence={a.evidence}/>}
           {reportPresentation&&a.texto&&<details className="contract-original-notice"><summary>Ver aviso original de registro</summary><pre>{a.texto}</pre></details>}
           {a.cita && <blockquote>{a.cita}</blockquote>}
@@ -151,7 +168,7 @@ export function Aviso({ a, api, recargar, ir, onOpenPublication, reader = false 
           {conversation && feedback?.status === 'failed' && feedback.retryable === true && <p><button type="button" className="button ghost" disabled={Boolean(busy) || dirty || conflict || inTrash} onClick={() => guardar({}, 'feedback', true)}>{busy === 'feedback' ? 'Reintentando análisis…' : 'Reintentar análisis de Cerebro'}</button>{dirty && <small> Guarda tus cambios para analizar esa versión.</small>}</p>}
           <div className="vis-acciones">
             {conversationThreadUrl && <a className="button ghost" href={conversationThreadUrl} target="_blank" rel="noreferrer">Abrir hilo</a>}
-            {a.url && <a className="button ghost" href={a.url} target="_blank" rel="noreferrer">{conversationThreadUrl ? 'Ver comentario original' : stalled ? 'Abrir detalle' : a.tipo === "web" ? "Abrir enlace" : "Abrir conversación"}</a>}
+            {a.url && !webNotice && <a className="button ghost" href={a.url} target="_blank" rel="noreferrer">{conversationThreadUrl ? 'Ver comentario original' : stalled ? 'Abrir detalle' : "Abrir conversación"}</a>}
             {conversation && <button type="button" className="button ghost" disabled={Boolean(busy)} onClick={copiar}>{busy === 'copy' ? 'Copiando…' : copiado ? "Copiada" : "Copiar respuesta"}</button>}
             {a.ir && PESTANA[a.ir] && <button type="button" className="button ghost" onClick={() => ir(a.ir)}>{PESTANA[a.ir]}</button>}
             <button type="button" className="button ghost" disabled={Boolean(busy) || conflict} onClick={() => guardar({read:!a.read}, 'read')}>{busy === 'read' ? 'Guardando…' : a.read ? 'Marcar no leído' : 'Marcar leído'}</button>

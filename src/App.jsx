@@ -23,6 +23,7 @@ import { ETIQUETA } from "./notice-types.mjs";
 import {confirmOutboundIntent,withOutboundApproval} from "./outbound-approval.js";
 import StalledFolder, {StalledFolderFilter} from "./StalledFolder.jsx";
 import {isStalledNotice,noticeInFolder,filterStalledNotices,stalledPublicationPresentation} from "./stalled-notices.mjs";
+import {webNoticePresentation} from './web-notice.mjs';
 const GROUP_COLORS = ["#4a7ab5", "#4a9e7a", "#7a60a8", "#c47a3a", "#c45050", "#8c8277"];
 const GENERATOR_OPTIONS = {
   intencion: ["Crear", "Analizar", "Publicar", "Planificar", "Aprender"],
@@ -2114,9 +2115,10 @@ function Inbox({ refreshToken = 0, selectedNoticeId = "", selectedWorkflowId = "
   const allNotices = useMemo(() => [...notices, ...flowNotices.map((a) => {
     const report=a.evidence?.contract&&a.evidence?.report?reportOverview(a.evidence):null;
     const publicationNotice=stalledPublicationPresentation(a);
+    const webNotice=webNoticePresentation(a);
     return {
     id: `flow:${a.id}`, workflowId: `flow:${a.tipo}`, workflowName: `Flow · ${ETIQUETA[a.tipo] || a.tipo}`,
-    subject: report?.title || publicationNotice?.title || a.titulo, preview: report?.shortSummary || publicationNotice?.todo || a.texto || "", body: a.texto || "", startedAt: a.fecha,
+    subject: report?.title || publicationNotice?.title || webNotice?.title || a.titulo, preview: report?.shortSummary || publicationNotice?.todo || webNotice?.preview || a.texto || "", body: a.texto || "", startedAt: a.fecha,
     channel: "Flow", status: a.estado === "hecho" ? "managed" : "success",
     trashed: a.estado === "descartado", archived: Boolean(a.archived), read: Boolean(a.read), flow: a,
     ...(a.tipo === 'conversacion' ? {conversationId:a.conversationId || '',conversationUrl:a.conversationUrl || a.threadUrl || a.url || '',urls:a.url?[a.url]:[]} : {}),
