@@ -8,7 +8,7 @@ export default defineRailway(() => {
   // publicados siguen enlazando). Los datos viven en Postgres.
   const datos = volume("flow-console-datos", { region: "sfo", sizeMB: 5000 });
   const flowConsole = service("flow-console", {
-    source: github("xunevega/flow-console", { branch: "flow-nueva", checkSuites: false }),
+    source: github("xunevega/flow-console", { branch: "main", checkSuites: false }),
     build: { buildCommand: "npm run build", buildEnvironment: "V3", builder: "RAILPACK" },
     start: "node server/index.mjs",
     healthcheck: "/health",
