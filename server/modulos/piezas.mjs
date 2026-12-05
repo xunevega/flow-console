@@ -61,13 +61,14 @@ export async function actualizarVersion(id, cambios) {
   };
   if (cambios.texto_generado !== undefined) nueva.texto_generado = String(cambios.texto_generado || "").slice(0, 200000);
   const cambioContenido = huella(nueva) !== huella(v);
-  const volverABorrador = cambioContenido && ["aprobada", "programada", "manual_pendiente"].includes(v.estado);
+  const volverABorrador = cambioContenido && ["aprobada", "programada", "manual_pendiente", "fallida"].includes(v.estado);
   return one(
     `UPDATE versiones SET titulo=$2, texto=$3, imagen_url=$4, video_url=$5, opciones=$6::jsonb, texto_generado=$7,
        estado = CASE WHEN $8 THEN 'borrador' ELSE estado END,
        aprobada_en = CASE WHEN $8 THEN NULL ELSE aprobada_en END,
        aprobada_huella = CASE WHEN $8 THEN NULL ELSE aprobada_huella END,
        programada_para = CASE WHEN $8 THEN NULL ELSE programada_para END,
+       error = CASE WHEN $8 THEN NULL ELSE error END,
        actualizada = now()
      WHERE id = $1 RETURNING *`,
     [id, nueva.titulo, nueva.texto, nueva.imagen_url, nueva.video_url, JSON.stringify(nueva.opciones || {}), nueva.texto_generado, volverABorrador],

@@ -4,12 +4,13 @@ import { defineRailway, github, project, service, volume } from "railway/iac";
 // See https://docs.railway.com/infrastructure-as-code#multi-repo-projects
 export const partial = "flow-console";
 export default defineRailway(() => {
-  // Aquí viven todos los datos de Flow (publicaciones, calendario, tokens renovados).
+  // Volumen de archivos: imágenes y vídeos subidos (y los de la consola anterior, que los artículos
+  // publicados siguen enlazando). Los datos viven en Postgres.
   const datos = volume("flow-console-datos", { region: "sfo", sizeMB: 5000 });
   const flowConsole = service("flow-console", {
-    source: github("xunevega/flow-console", { branch: "cursor/funcionalidad-real", checkSuites: false }),
+    source: github("xunevega/flow-console", { branch: "flow-nueva", checkSuites: false }),
     build: { buildCommand: "npm run build", buildEnvironment: "V3", builder: "RAILPACK" },
-    start: "node server.mjs",
+    start: "node server/index.mjs",
     healthcheck: "/health",
     healthcheckTimeout: 120,
     replicas: { "sfo": 1 },
