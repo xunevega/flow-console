@@ -16,6 +16,7 @@ const unrelatedPelayo=signal('namesake','Premio Pelayo al club de tenis de Mála
 assert.equal(radarSignalFocus(local,settings).lane,'primary');
 assert.deepEqual(radarSignalFocus(pelayo,settings).projectIds,['pelayo']);
 assert.equal(radarSignalFocus(politics,settings).lane,'excluded');
+assert.equal(radarSignalFocus(signal('unrelated','Pobreza en Argentina',{summary:'Al pie del RSS hay un enlace a inteligencia artificial.'}),settings).lane,'excluded','A stray summary keyword cannot turn an unrelated headline into a hook');
 for(const s of [bitcoin,generic])assert.equal(radarSignalFocus(s,settings).lane,'hook');
 for(const s of [tennis,mountains,unrelatedPelayo])assert.equal(radarSignalFocus(s,settings).lane,'excluded');
 assert.equal(radarSignalFocus({...local,kind:'trend'},settings).lane,'hook');

@@ -33,7 +33,7 @@ export function radarSignalFocus(signal,settings,cards=[]){
   return practical.test(value)&&(exact||named||category);
  }).map(p=>p.id);
  if(local||projectIds.length)return{lane:'primary',reason:local?'Gijón / Asturias':'Ocasión concreta relacionada con un proyecto',projectIds};
- if(hook.test(value))return{lane:'hook',reason:'Tema general: solo gancho o palabras clave, sin artículo independiente',projectIds:[]};
+ if(hook.test(plain(signal.title)))return{lane:'hook',reason:'Tema general: solo gancho o palabras clave, sin artículo independiente',projectIds:[]};
  return{lane:'excluded',reason:'Sin vínculo local ni ocasión concreta para los proyectos',projectIds:[]};
 }
 export function radarOpportunityInFocus(opportunity,signals,settings,cards=[]){
