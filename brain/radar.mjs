@@ -47,6 +47,10 @@ export function radarDelivery(post){
 const capSources=source=>({id:source.id,name:source.name,kind:source.kind,scope:source.scope,communityUrl:source.communityUrl,rulesUrl:source.rulesUrl,participationType:source.participationType});
 function sourceFromSite(s){const url=radarPublicUrl(s.rssUrl||s.feedUrl||s.rss||'');return url?{id:'distribution-'+text(s.id,80),name:text(s.name,120),kind:'rss',url,communityUrl:radarPublicUrl(s.communityUrl||s.url),rulesUrl:radarPublicUrl(s.rulesUrl||s.normas),participationType:['reply','post','link','article'].includes(s.participationType)?s.participationType:'post',scope:'Fuente pública configurada en Distribución; normas por comprobar',enabled:s.capabilities?.read!==false,capabilities:{read:true,manualPublish:s.capabilities?.manualPublish!==false}}:null;}
 
+function radarProjectCards(vis={},catalog={}){
+ return[...(catalog.value?.projects||[]).filter(p=>p.editorialEnabled&&!p.missing&&p.stage==='activo').map(p=>({id:'catalog:'+p.id,name:p.name,description:text(p.summary,500),facts:'Documentación local; no acredita lanzamiento ni ventas. '+text(p.summary,1000)})),...(vis.fichas||[]).filter(f=>!f.archived&&!f.desactivado).map(f=>({id:f.id,name:f.nombre,description:text(f.para,500),facts:text(f.hechos,1500)}))];
+}
+
 export function createRadarService(d={}){
  const clock=d.clock||Date.now,collect=d.collect||createRadarCollector({fetchImpl:d.fetchImpl||globalThis.fetch,clock,resolveHosts:d.resolveHosts});
  const file=path.join(d.dataDirectory||'.',FILE);let queue=Promise.resolve(),refreshing=null;
@@ -67,7 +71,7 @@ export function createRadarService(d={}){
   const posts=get(0,[]),blog=get(1,{}),vis=get(2,{}),targets=get(3,[]),sites=get(4,[]),catalog=get(5,{value:{projects:[]}});
   const assets=[...(Array.isArray(posts)?posts:[]).slice(0,35).map(p=>({id:'post:'+p.id,kind:'post',title:text(p.title||p.caption,160),text:text(p.caption,2500),sourceUrl:radarPublicUrl(p.publicUrl||p.finalUrl),mediaUrl:radarPublicUrl(p.imageUrl||p.videoUrl),imageUrl:radarPublicUrl(p.imageUrl),videoUrl:radarPublicUrl(p.videoUrl),status:p.status,publishedAt:radarDate(p.publishedAt)})),...(Array.isArray(blog.articles)?blog.articles:[]).slice(0,30).map(a=>({id:'article:'+(a.id||a.slug),kind:'article',title:text(a.title,160),text:text(a.body||a.content||a.excerpt||a.lede,2500),sourceUrl:radarPublicUrl(a.url||(a.slug?'https://aeternal-flow.es/blog.php?post='+encodeURIComponent(a.slug):'')),mediaUrl:radarPublicUrl(a.image_url),imageUrl:radarPublicUrl(a.image_url),publishedAt:radarDate(a.created_at||a.date)})),...(vis.borradores||[]).slice(0,20).map(b=>({id:'draft:'+b.id,kind:'draft',title:text(b.titulo,160),text:text(b.cuerpo,2500),sourceUrl:radarPublicUrl(b.url),mediaUrl:radarPublicUrl(b.imagen),imageUrl:radarPublicUrl(b.imagen),status:b.estado,publishedAt:null}))];
   const allowedTargets=(Array.isArray(targets)?targets:[]).filter(t=>t.id&&t.disabled!==true).map(t=>({id:t.id,name:t.name||t.id}));if(!allowedTargets.some(t=>t.id==='newsletter'))allowedTargets.push({id:'newsletter',name:'Newsletter'});
-  return{assets,targets:allowedTargets,cards:[...(catalog.value?.projects||[]).filter(p=>p.editorialEnabled&&!p.missing&&p.stage==='activo').map(p=>({id:'catalog:'+p.id,name:p.name,description:text(p.summary,500),facts:'Documentación local; no acredita lanzamiento ni ventas. '+text(p.summary,1000)})),...(vis.fichas||[]).filter(f=>!f.archived&&!f.desactivado).map(f=>({id:f.id,name:f.nombre,description:text(f.para,500),facts:text(f.hechos,1500)}))],sites:(Array.isArray(sites)?sites:[]).map(sourceFromSite).filter(Boolean),errors:results.map((r,i)=>r.status==='rejected'?['Publicaciones','Blog','Visibilidad','Destinos','Comunidades','Catálogo de proyectos'][i]+': no disponible':null).filter(Boolean)};
+  return{assets,targets:allowedTargets,cards:radarProjectCards(vis,catalog),sites:(Array.isArray(sites)?sites:[]).map(sourceFromSite).filter(Boolean),errors:results.map((r,i)=>r.status==='rejected'?['Publicaciones','Blog','Visibilidad','Destinos','Comunidades','Catálogo de proyectos'][i]+': no disponible':null).filter(Boolean)};
  }
  function allowedFor(settings,signals,context){
   const targets=new Map(context.targets.map(t=>[t.id,t]));
@@ -151,7 +155,11 @@ export function createRadarService(d={}){
   }catch(e){return view(await update(v=>({...v,lastCompletedAt:new Date(clock()).toISOString(),error:e.message,coverage:{...v.coverage,partial:true,notes:[...v.coverage.notes,'No se completó la recopilación; se conserva el historial.']}})),false);}
  }
  async function refresh(options={}){if(refreshing)return view(await state(),true);refreshing=refreshWork(options);try{return await refreshing;}finally{refreshing=null;}}
- async function settings(input){const context=await material();return view(await update(v=>({...v,focusCards:context.cards,settings:cleanSettings({...input,focus:input?.focus??v.settings.focus})})));}
+ async function settings(input){
+  // Saving search settings needs only internal project metadata, never a blog request or a model.
+  const [vis,catalog]=await Promise.allSettled([d.leerVisibilidad?.(),(d.readCatalog||readCatalog)()]);
+  return view(await update(v=>({...v,focusCards:[...radarProjectCards(vis.status==='fulfilled'?vis.value||{}:{},catalog.status==='fulfilled'?catalog.value||{}:{}),...(v.focusCards||[]).filter(p=>p.id.startsWith('catalog:')?catalog.status==='rejected':vis.status==='rejected')],settings:cleanSettings({...input,focus:input?.focus??v.settings.focus})})));
+ }
  async function select(id,input){if(!['accepted','dismissed','postponed'].includes(input.status))throw Error('Estado de oportunidad no válido.');const now=new Date(clock()).toISOString();return view(await update(v=>{const opportunity=v.opportunities.find(o=>o.id===id);if(!opportunity)throw Object.assign(Error('Oportunidad no encontrada.'),{status:404});opportunity.status=input.status;opportunity.feedbackReason=text(input.reason,1000);opportunity.feedbackAt=now;v.selectionFeedback.push({id:crypto.randomUUID(),opportunityId:id,title:opportunity.title,status:input.status,reason:opportunity.feedbackReason,at:now,sourceIds:opportunity.sourceIds});v.selectionFeedback=v.selectionFeedback.slice(-300);return v;}));}
  async function prepare(id,input={}){
   if(isExecutor())throw Error('La preparación editorial se hace en Cerebro.');

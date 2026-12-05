@@ -20,8 +20,9 @@ export function radarSignalFocus(signal,settings,cards=[]){
  if(settings.focus?.mode!=='local-projects')return{lane:'primary',reason:'Configuración temática general',projectIds:[]};
  const value=plain(signal.title+' '+(signal.summary||''));
  if(partisan.test(value))return{lane:'excluded',reason:'Política partidista fuera del ámbito solicitado',projectIds:[]};
- if(signal.kind==='trend'||signal.kind==='ritual')return{lane:'hook',reason:'Solo gancho o palabras clave para una pieza propia; no un artículo por sí solo',projectIds:[]};
  const local=(settings.focus.locations||[]).some(term=>has(value,term));
+ if(signal.kind==='ritual'||signal.kind==='trend'&&(local||hook.test(value)||areas.some(area=>area.some(term=>has(value,term)))||(settings.focus.projects||[]).some(p=>(p.keywords||[]).some(term=>has(value,term)))))return{lane:'hook',reason:'Solo gancho o palabras clave para una pieza propia; no un artículo por sí solo',projectIds:[]};
+ if(signal.kind==='trend')return{lane:'excluded',reason:'Tema popular sin vínculo mínimo con tus intereses',projectIds:[]};
  const projectIds=radarFocusProjects(settings,cards).filter(p=>{
   const name=plain(p.name).replace(/[-_]/g,' '),terms=(p.keywords||[]).map(plain);
   const exact=name.length>=4&&value.includes(name);
