@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Flow · Agenda</title>
+  <link rel="stylesheet" href="/estilos.css" />
+  <link rel="stylesheet" href="/agenda.css" />
+</head>
+<body>
+  <!-- Entrada con clave (la misma que el editor) -->
+  <main id="pantalla-entrar" class="entrar" hidden>
+    <form id="form-entrar" class="tarjeta-entrar">
+      <h1>Flow</h1>
+      <p>Escribe la clave para entrar.</p>
+      <input id="clave" type="password" autocomplete="current-password" placeholder="Clave" required autofocus />
+      <button type="submit" class="boton primario">Entrar</button>
+      <p id="error-entrar" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="pantalla-agenda" hidden>
+    <header class="barra">
+      <strong class="marca">Flow</strong>
+      <nav class="apps" aria-label="Aplicaciones">
+        <a href="/">Artículos</a>
+        <a href="/agenda" aria-current="page">Agenda</a>
+      </nav>
+      <span class="hueco"></span>
+      <button id="salir" class="boton discreto">Salir</button>
+    </header>
+
+    <div class="pestanas" role="tablist">
+      <button role="tab" data-vista="calendario" aria-selected="true">Calendario</button>
+      <button role="tab" data-vista="registro">Registro</button>
+      <button role="tab" data-vista="flujos">Flujos n8n</button>
+    </div>
+
+    <p id="aviso-n8n" class="aviso-n8n" hidden></p>
+
+    <!-- Calendario -->
+    <section id="vista-calendario" class="vista">
+      <div class="controles">
+        <button id="anterior" class="boton" aria-label="Anterior">←</button>
+        <button id="hoy" class="boton">Hoy</button>
+        <button id="siguiente" class="boton" aria-label="Siguiente">→</button>
+        <strong id="periodo" class="periodo"></strong>
+        <span class="hueco"></span>
+        <div class="conmutador" role="group" aria-label="Vista">
+          <button data-escala="semana" aria-pressed="true">Semana</button>
+          <button data-escala="mes" aria-pressed="false">Mes</button>
+        </div>
+        <div class="conmutador" role="group" aria-label="Lectura" title="Por planeado: qué toca. Por resuelto: qué se trabajó.">
+          <button data-lectura="planeado" aria-pressed="true">Planeado</button>
+          <button data-lectura="resuelto" aria-pressed="false">Resuelto</button>
+        </div>
+        <button id="nueva-accion" class="boton primario">+ Acción</button>
+        <button id="nueva-serie" class="boton">+ Serie</button>
+      </div>
+      <div class="leyenda">
+        <span><i style="background:#C5221F"></i>Me queda trabajo</span>
+        <span><i style="background:#1E8E3E"></i>Hecho (o flujo armado)</span>
+        <span><i style="background:#F29900"></i>El flujo falló</span>
+        <span><i style="background:#9AA0A6"></i>Cancelada</span>
+      </div>
+      <div class="cuerpo-agenda">
+        <div id="rejilla" class="rejilla"></div>
+        <aside id="panel" class="panel" hidden></aside>
+      </div>
+    </section>
+
+    <!-- Registro de ejecuciones -->
+    <section id="vista-registro" class="vista" hidden>
+      <div class="controles">
+        <strong class="periodo">Ejecuciones de flujos</strong>
+        <span class="hueco"></span>
+        <button id="refrescar-registro" class="boton">Actualizar</button>
+      </div>
+      <div id="registro" class="registro"></div>
+    </section>
+
+    <!-- Flujos de n8n -->
+    <section id="vista-flujos" class="vista" hidden>
+      <div class="controles">
+        <strong class="periodo">Flujos de n8n</strong>
+      </div>
+      <p class="ayuda-flujos">Cada flujo es un webhook de n8n. Pon la URL completa (https://…) o solo la ruta (/webhook/…) si Flow tiene la variable <code>N8N_URL</code>. El token viaja en la cabecera <code>X-Agenda-Token</code>.</p>
+      <div id="flujos" class="flujos"></div>
+      <form id="form-flujo" class="tarjeta form-flujo">
+        <h3 id="titulo-form-flujo">Nuevo flujo</h3>
+        <input type="hidden" name="flujoId" />
+        <label>Nombre <input name="nombre" required placeholder="publicar-linkedin" /></label>
+        <label>Webhook <input name="webhookUrl" placeholder="https://mi-n8n/webhook/publicar-linkedin" /></label>
+        <label>Token <input name="token" placeholder="(opcional)" autocomplete="off" /></label>
+        <label>Espera máxima (s) <input name="timeout" type="number" min="1" max="300" value="30" /></label>
+        <div class="fila-botones">
+          <button type="submit" class="boton primario">Guardar flujo</button>
+          <button type="button" id="cancelar-flujo" class="boton" hidden>Cancelar</button>
+        </div>
+      </form>
+    </section>
+  </div>
+
+  <!-- Nueva serie -->
+  <dialog id="dialogo-serie" class="encuadre dialogo-serie">
+    <form id="form-serie" method="dialog">
+      <h2>Nueva serie</h2>
+      <p class="ayuda">Genera una acción por cada vez. Los tramos cambian los datos (params) por bloques: «1-2» las dos primeras, «3-4» las dos siguientes.</p>
+      <div class="rejilla-form">
+        <label class="ancho">Título <input name="titulo" required /></label>
+        <label>Empieza <input name="inicio" type="date" required /></label>
+        <label>Hora <input name="hora" type="time" /></label>
+        <label>Se repite
+          <select name="freq">
+            <option value="WEEKLY">cada semana</option>
+            <option value="DAILY">cada día</option>
+          </select>
+        </label>
+        <label>Cada <input name="intervalo" type="number" min="1" max="52" value="1" /></label>
+        <fieldset class="ancho dias-semana">
+          <legend>Días</legend>
+          <label><input type="checkbox" name="dia" value="MO" />L</label>
+          <label><input type="checkbox" name="dia" value="TU" />M</label>
+          <label><input type="checkbox" name="dia" value="WE" />X</label>
+          <label><input type="checkbox" name="dia" value="TH" />J</label>
+          <label><input type="checkbox" name="dia" value="FR" />V</label>
+          <label><input type="checkbox" name="dia" value="SA" />S</label>
+          <label><input type="checkbox" name="dia" value="SU" />D</label>
+        </fieldset>
+        <label>Veces <input name="veces" type="number" min="1" max="366" placeholder="4" /></label>
+        <label>o hasta <input name="fin" type="date" /></label>
+        <label>Área <select name="area"></select></label>
+        <label class="ancho">Tramos (uno por línea: <code>1-2: {"sitio": "A"}</code>)
+          <textarea name="tramos" rows="3" placeholder='1-2: {"sitio": "A"}&#10;3-4: {"sitio": "B"}'></textarea>
+        </label>
+        <div class="ancho" id="instruccion-serie"></div>
+      </div>
+      <p id="error-serie" class="error"></p>
+      <div class="acciones-dialogo">
+        <button type="button" id="cancelar-serie" class="boton">Cancelar</button>
+        <button type="submit" id="crear-serie" class="boton primario">Crear serie</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="aviso" class="toast" role="status"></div>
+  <script type="module" src="/agenda.js"></script>
+</body>
+</html>
