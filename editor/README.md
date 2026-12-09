@@ -2,7 +2,7 @@
 
 Una clave para entrar y, de momento, dos apps, cada una en su pantalla (se cambia con el menú de arriba):
 
-- **Artículos** (`/`): el editor de artículos de LinkedIn.
+- **Artículos** (`/`): una pestaña por sitio donde publicar: LinkedIn, Instagram, Pinterest, YouTube y el blog.
 - **Agenda** (`/agenda`): la agenda de acciones con flujos de n8n (ver más abajo).
 
 ## Artículos
@@ -23,6 +23,21 @@ Lo mínimo: un editor para preparar un artículo de LinkedIn.
 - Se guarda solo cada vez que escribes, con copia en el navegador por si se corta la conexión.
 
 Sin base de datos: los artículos van en `articulos.json` y las imágenes en `imagenes/`, dentro de `DATA_DIR`.
+
+## Instagram, Pinterest, YouTube y blog
+
+Pestañas junto a LinkedIn (`/#instagram`, `/#pinterest`, `/#youtube`, `/#blog`). Cada una tiene su pantalla,
+parecida a la de publicar de esa red, sus borradores y su botón de publicar. Código en `redes/` y `public/redes.*`.
+Datos en `DATA_DIR/publicaciones.json`; vídeos en `DATA_DIR/videos/` (públicos con nombre imposible de adivinar).
+
+- **Instagram** (API oficial con inicio de sesión de Instagram): foto 4:5 o 1:1 (1080 px) o reel. Cuenta
+  profesional y un token IGAA… que se pega una vez en la pestaña (o `INSTAGRAM_ACCESS_TOKEN`); se renueva solo.
+- **Pinterest** (API v5): pin 2:3 (1000 × 1500), título, descripción, enlace y tablero. Token de
+  `PINTEREST_ACCESS_TOKEN` o «Conectar Pinterest» (OAuth, vuelta en `/oauth/pinterest/callback`).
+- **YouTube** (Data API v3, subida reanudable): vídeo, título, descripción, miniatura 1280 × 720, etiquetas y
+  visibilidad. Con `GOOGLE_CLIENT_ID/SECRET` + `YOUTUBE_REFRESH_TOKEN` o «Conectar YouTube» (vuelta en `/oauth/youtube/callback`).
+- **Blog** de aeternal-flow.es: la API PHP del hosting (`publicar.php`) que usaba Flow 2. Imagen destacada 16:9,
+  categoría, título, resumen y texto con formato e imágenes. Token en `AETERNAL_BLOG_API_TOKEN`.
 
 ## Agenda de acciones
 
@@ -65,6 +80,10 @@ npm test
 | `PORT`     | Puerto (Railway lo pone solo). |
 | `N8N_URL`  | Agenda: dirección del n8n (p. ej. `https://mi-n8n.up.railway.app`). Con ella, un flujo puede llevar solo la ruta `/webhook/…`. Sin ella, solo funcionan los flujos con URL completa. |
 | `AGENDA_ZONA` | Agenda: zona horaria de las fechas. Por defecto `Europe/Madrid`. |
+| `INSTAGRAM_ACCESS_TOKEN` | Opcional: token de Instagram (si no, se pega en la pestaña). |
+| `PINTEREST_ACCESS_TOKEN`, `PINTEREST_APP_ID`, `PINTEREST_APP_SECRET`, `PINTEREST_BOARD_ID`, `PINTEREST_LINK_URL` | Pinterest. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` | YouTube. |
+| `AETERNAL_BLOG_API_TOKEN` (o `BLOG_API_TOKEN`), `AETERNAL_BLOG_API_URL`, `INDEXNOW_KEY` | Blog. |
 | `ROBOT_CHROMIUM` | Solo en local: ruta a un Chromium si no usas el de Playwright. |
 | `ROBOT_LINKEDIN_URL` | Solo para pruebas: un LinkedIn simulado. |
 

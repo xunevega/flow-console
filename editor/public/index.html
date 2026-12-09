@@ -4,8 +4,9 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex" />
-  <title>Flow · Artículo de LinkedIn</title>
+  <title>Flow · Publicar</title>
   <link rel="stylesheet" href="/estilos.css" />
+  <link rel="stylesheet" href="/redes.css" />
 </head>
 <body>
   <!-- Entrada con clave -->
@@ -27,14 +28,26 @@
         <a href="/" aria-current="page">Artículos</a>
         <a href="/agenda">Agenda</a>
       </nav>
-      <select id="lista-articulos" aria-label="Artículos"></select>
-      <button id="nuevo" class="boton">+ Nuevo</button>
-      <span id="estado" class="estado"></span>
+      <span id="controles-linkedin" class="controles">
+        <select id="lista-articulos" aria-label="Artículos"></select>
+        <button id="nuevo" class="boton">+ Nuevo</button>
+        <span id="estado" class="estado"></span>
+      </span>
       <span class="hueco"></span>
       <button id="salir" class="boton discreto">Salir</button>
     </header>
 
-    <div class="contenedor">
+    <nav id="pestanas" class="pestanas" aria-label="Dónde publicar">
+      <a href="#linkedin" data-red="linkedin">LinkedIn</a>
+      <a href="#instagram" data-red="instagram">Instagram</a>
+      <a href="#pinterest" data-red="pinterest">Pinterest</a>
+      <a href="#youtube" data-red="youtube">YouTube</a>
+      <a href="#blog" data-red="blog">Blog</a>
+    </nav>
+
+    <div id="panel-red" class="panel-red" hidden></div>
+
+    <div id="panel-linkedin" class="contenedor">
       <article class="hoja">
         <!-- Portada -->
         <div id="portada" class="portada vacia">
@@ -149,10 +162,24 @@
     </div>
   </dialog>
 
+  <!-- Recorte de imagen para Instagram, Pinterest, YouTube y el blog -->
+  <dialog id="recorte" class="encuadre">
+    <h2 id="recorte-titulo">Encuadra la imagen</h2>
+    <p id="recorte-ayuda" class="ayuda">Arrastra para mover. Usa el zoom para acercar.</p>
+    <canvas id="recorte-lienzo" width="900" height="900"></canvas>
+    <label class="zoom">Zoom <input id="recorte-zoom" type="range" min="1" max="4" step="0.01" value="1" /></label>
+    <p id="recorte-aviso" class="aviso"></p>
+    <div class="acciones-dialogo">
+      <button id="recorte-cancelar" class="boton">Cancelar</button>
+      <button id="recorte-guardar" class="boton primario">Usar esta imagen</button>
+    </div>
+  </dialog>
+
   <input id="archivo-portada" type="file" accept="image/*" hidden />
   <input id="archivo-imagen" type="file" accept="image/*" hidden />
   <div id="aviso" class="toast" role="status"></div>
 
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/redes.js"></script>
 </body>
 </html>

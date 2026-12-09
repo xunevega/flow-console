@@ -9,10 +9,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crearRobot } from "./robot.mjs";
 import { crearAgenda } from "./agenda/rutas.mjs";
+import { crearRedes } from "./redes/rutas.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
-export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAgenda = {} }) {
+export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAgenda = {}, entorno = {}, fetchImpl }) {
   if (!clave) throw new Error("Falta la variable CLAVE (la contraseña para entrar).");
   const dirImagenes = path.join(dataDir, "imagenes");
   const ficheroArticulos = path.join(dataDir, "articulos.json");
@@ -35,6 +36,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   };
 
   const robot = crearRobot({ dataDir, ...confRobot });
+  const redes = crearRedes({ dataDir, dirImagenes, secreto, entorno, ...(fetchImpl ? { fetchImpl } : {}) });
 
   // Escrituras en serie para que dos guardados seguidos no se pisen.
   let cola = Promise.resolve();
@@ -95,6 +97,9 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
 
   // Las imágenes son públicas con un nombre imposible de adivinar, para poder pegarlas o enlazarlas.
   app.use("/imagenes", express.static(dirImagenes, { maxAge: "365d", immutable: true, index: false }));
+  // Los vídeos también son públicos con nombre imposible de adivinar (Instagram los descarga de aquí).
+  app.use("/videos", express.static(redes.dirVideos, { maxAge: "365d", immutable: true, index: false }));
+  redes.montarOauth(app, sesionValida);
   // Cada app de Flow en su pantalla: el editor en /, la agenda en /agenda.
   app.get("/agenda", (req, res) => res.sendFile(path.join(aqui, "public", "agenda.html")));
   app.use(express.static(path.join(aqui, "public"), { index: "index.html" }));
@@ -106,6 +111,9 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   });
 
   app.get("/api/yo", (req, res) => res.json({ ok: true }));
+
+  // ---------- Instagram, Pinterest y YouTube ----------
+  app.use("/api/redes", redes.router);
 
   // ---------- Agenda de acciones (segunda app de Flow) ----------
   const agenda = crearAgenda({ dataDir, ...confAgenda });
@@ -306,9 +314,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       linkedinUrl: process.env.ROBOT_LINKEDIN_URL || undefined, // solo para pruebas
       ejecutable: process.env.ROBOT_CHROMIUM || undefined,
     },
+    entorno: process.env,
   });
   const puerto = Number(process.env.PORT) || 3000;
-  app.listen(puerto, () => console.log(`Flow en http://localhost:${puerto} (datos en ${dataDir})`));
+  const servidor = app.listen(puerto, () => console.log(`Flow en http://localhost:${puerto} (datos en ${dataDir})`));
+  servidor.requestTimeout = 0; // subir un vídeo grande puede tardar más de los 5 minutos por defecto
   app.locals.agenda.arrancarReloj();
   if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }
