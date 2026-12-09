@@ -80,6 +80,7 @@ npm test
 | `DATA_DIR` | Carpeta de datos. Por defecto `/data` si existe (volumen de Railway) o `editor/datos`. |
 | `PORT`     | Puerto (Railway lo pone solo). |
 | `N8N_URL`  | Agenda: dirección del n8n (p. ej. `https://mi-n8n.up.railway.app`). Con ella, un flujo puede llevar solo la ruta `/webhook/…`. Sin ella, solo funcionan los flujos con URL completa. |
+| `N8N_INTERNO` | Pantalla «n8n» de Flow: dirección interna de n8n (en Railway `http://n8n.railway.internal:5678`). Flow lo sirve en `/n8n-app/` tras pedir la clave; en n8n hay que poner `N8N_PATH=/n8n-app/`, `N8N_EDITOR_BASE_URL=https://<flow>/n8n-app/` y `N8N_PROXY_HOPS=2`. |
 | `AGENDA_ZONA` | Agenda: zona horaria de las fechas. Por defecto `Europe/Madrid`. |
 | `INSTAGRAM_ACCESS_TOKEN` | Opcional: token de Instagram (si no, se pega en la pestaña). |
 | `PINTEREST_ACCESS_TOKEN`, `PINTEREST_APP_ID`, `PINTEREST_APP_SECRET`, `PINTEREST_BOARD_ID`, `PINTEREST_LINK_URL` | Pinterest. |
