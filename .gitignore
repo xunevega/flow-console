@@ -37,3 +37,6 @@ dist-ssr
 *.sln
 *.sw?
 n8n-copias/
+
+# Editor sencillo
+editor/datos/

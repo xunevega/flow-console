@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Flow · Artículo de LinkedIn</title>
+  <link rel="stylesheet" href="/estilos.css" />
+</head>
+<body>
+  <!-- Entrada con clave -->
+  <main id="pantalla-entrar" class="entrar" hidden>
+    <form id="form-entrar" class="tarjeta-entrar">
+      <h1>Flow</h1>
+      <p>Escribe la clave para entrar.</p>
+      <input id="clave" type="password" autocomplete="current-password" placeholder="Clave" required autofocus />
+      <button type="submit" class="boton primario">Entrar</button>
+      <p id="error-entrar" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <!-- Editor -->
+  <div id="pantalla-editor" hidden>
+    <header class="barra">
+      <strong class="marca">Flow</strong>
+      <select id="lista-articulos" aria-label="Artículos"></select>
+      <button id="nuevo" class="boton">+ Nuevo</button>
+      <span id="estado" class="estado"></span>
+      <span class="hueco"></span>
+      <button id="salir" class="boton discreto">Salir</button>
+    </header>
+
+    <div class="contenedor">
+      <article class="hoja">
+        <!-- Portada -->
+        <div id="portada" class="portada vacia">
+          <img id="portada-img" alt="" hidden />
+          <div class="portada-vacia">
+            <button id="poner-portada" class="boton">Subir imagen de portada</button>
+            <small>LinkedIn: 1920 × 1080 px (16:9). Podrás encuadrarla.</small>
+          </div>
+          <div class="portada-acciones">
+            <button id="cambiar-portada" class="boton">Cambiar</button>
+            <button id="quitar-portada" class="boton">Quitar</button>
+          </div>
+        </div>
+
+        <!-- Título -->
+        <textarea id="titulo" class="titulo" rows="1" placeholder="Título" maxlength="500"></textarea>
+        <div class="contador"><span id="contador-titulo">0</span> / 150 caracteres</div>
+
+        <!-- Barra de formato -->
+        <div class="formato" role="toolbar" aria-label="Formato">
+          <select id="bloque" aria-label="Tipo de texto" title="Tipo de texto">
+            <option value="p">Normal</option>
+            <option value="h2">Título</option>
+            <option value="h3">Subtítulo</option>
+          </select>
+          <button data-cmd="bold" title="Negrita (Ctrl/⌘+B)"><b>B</b></button>
+          <button data-cmd="italic" title="Cursiva (Ctrl/⌘+I)"><i>I</i></button>
+          <button data-cmd="underline" title="Subrayado (Ctrl/⌘+U)"><u>S</u></button>
+          <button data-cmd="strikeThrough" title="Tachado"><s>T</s></button>
+          <span class="sep"></span>
+          <button data-cmd="insertUnorderedList" title="Lista con viñetas">• Lista</button>
+          <button data-cmd="insertOrderedList" title="Lista numerada">1. Lista</button>
+          <button data-cmd="cita" title="Cita">❝ Cita</button>
+          <span class="sep"></span>
+          <button data-cmd="enlace" title="Enlace">🔗 Enlace</button>
+          <button data-cmd="imagen" title="Imagen dentro del texto">🖼 Imagen</button>
+          <button data-cmd="separador" title="Línea separadora">— Separador</button>
+          <span class="sep"></span>
+          <button data-cmd="removeFormat" title="Quitar formato">✕ Formato</button>
+        </div>
+
+        <!-- Cuerpo -->
+        <div id="cuerpo" class="cuerpo" contenteditable="true" data-placeholder="Escribe aquí tu artículo…"></div>
+        <div class="contador"><span id="contador-cuerpo">0</span> caracteres · <span id="contador-palabras">0</span> palabras · <span id="lectura">0</span> min de lectura</div>
+
+        <!-- Hashtags -->
+        <section class="hashtags">
+          <h2>Hashtags</h2>
+          <div id="chips" class="chips"></div>
+          <input id="nuevo-hashtag" placeholder="Escribe un hashtag y pulsa Enter" />
+          <small>Recomendado: entre 3 y 5.</small>
+        </section>
+
+        <!-- Publicar -->
+        <section class="publicar">
+          <h2>Llevar a LinkedIn</h2>
+          <div class="acciones-publicar">
+            <button id="copiar-titulo" class="boton">Copiar título</button>
+            <button id="copiar-articulo" class="boton primario">Copiar artículo</button>
+            <button id="copiar-post" class="boton">Copiar como publicación</button>
+            <button id="descargar-portada" class="boton">Descargar portada</button>
+            <button id="borrar" class="boton peligro">Borrar artículo</button>
+          </div>
+          <ol class="pasos">
+            <li>En LinkedIn: <em>Escribir artículo</em>. Sube la portada descargada.</li>
+            <li><strong>Copiar título</strong> y pégalo en el título; luego <strong>Copiar artículo</strong> y pégalo en el cuerpo (mantiene títulos, negritas, listas, citas y enlaces).</li>
+            <li>Si alguna imagen del texto no aparece al pegar, súbela en su sitio desde LinkedIn (clic derecho sobre ella aquí → guardar imagen).</li>
+            <li><strong>Copiar como publicación</strong> es para un post normal: convierte negritas y cursivas a letras especiales que LinkedIn sí muestra, y añade los hashtags.</li>
+          </ol>
+        </section>
+      </article>
+    </div>
+  </div>
+
+  <!-- Encuadre de portada -->
+  <dialog id="encuadre" class="encuadre">
+    <h2>Encuadra la portada</h2>
+    <p class="ayuda">Arrastra para mover. Usa el zoom para acercar. Se guardará a 1920 × 1080.</p>
+    <canvas id="lienzo" width="960" height="540"></canvas>
+    <label class="zoom">Zoom <input id="zoom" type="range" min="1" max="4" step="0.01" value="1" /></label>
+    <p id="aviso-tamano" class="aviso"></p>
+    <div class="acciones-dialogo">
+      <button id="cancelar-encuadre" class="boton">Cancelar</button>
+      <button id="guardar-encuadre" class="boton primario">Usar esta portada</button>
+    </div>
+  </dialog>
+
+  <input id="archivo-portada" type="file" accept="image/*" hidden />
+  <input id="archivo-imagen" type="file" accept="image/*" hidden />
+  <div id="aviso" class="toast" role="status"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
