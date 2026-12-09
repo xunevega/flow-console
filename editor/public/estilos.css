@@ -153,3 +153,5 @@ body { margin: 0; }
 a.boton { text-decoration: none; display: inline-block; }
 .publicar .nota:last-child { margin-top: 8px; }
 .nota.error { color: var(--rojo); font-weight: 600; }
+
+.a-mano summary { cursor: pointer; font-weight: 600; font-size: 15px; margin-bottom: 8px; }

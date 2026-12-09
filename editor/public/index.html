@@ -86,8 +86,8 @@
 
         <!-- Publicar como post (sale solo) -->
         <section class="publicar">
-          <h2>Publicar en LinkedIn como post</h2>
-          <p class="nota">Sale publicado en tu perfil: el texto (con negritas y cursivas que LinkedIn sí muestra), la portada y los hashtags. Máximo 3000 caracteres.</p>
+          <h2>Publicar en LinkedIn</h2>
+          <p class="nota">Flow lo publica en tu perfil por la vía oficial de LinkedIn: título, texto (con negritas y cursivas), portada y hashtags. LinkedIn solo deja publicar así hasta 3000 caracteres; si te pasas, recórtalo o publícalo a mano como artículo.</p>
           <p id="estado-linkedin" class="estado-linkedin"></p>
           <div class="acciones-publicar">
             <a id="conectar-linkedin" class="boton" href="/oauth/linkedin/start" hidden>Conectar LinkedIn</a>
@@ -99,8 +99,8 @@
         </section>
 
         <!-- Artículo (a mano: LinkedIn no deja publicarlos desde fuera) -->
-        <section class="publicar">
-          <h2>Publicar como artículo (a mano)</h2>
+        <details class="publicar a-mano">
+          <summary>Publicarlo a mano como artículo largo</summary>
           <p class="nota">LinkedIn no deja que ninguna aplicación publique artículos; solo se pueden pegar a mano. Así se hace:</p>
           <ol class="pasos">
             <li>Entra en linkedin.com desde el ordenador y pulsa <em>Escribir artículo</em> (debajo de «Crear publicación»).</li>
@@ -114,7 +114,7 @@
             <button id="copiar-titulo" class="boton">Copiar título</button>
             <button id="copiar-articulo" class="boton primario">Copiar artículo</button>
           </div>
-        </section>
+        </details>
 
         <section class="publicar">
           <button id="borrar" class="boton peligro">Borrar este borrador</button>
