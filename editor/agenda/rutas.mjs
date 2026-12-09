@@ -33,7 +33,7 @@ export function crearAgenda({ dataDir, ruta, ahora, fetchImpl, n8nUrl } = {}) {
     }
   };
 
-  r.get("/estado", h(() => ({ ahora: reloj(), zona: process.env.AGENDA_ZONA || "Europe/Madrid", n8n: Boolean(n8n()) })));
+  r.get("/estado", h(() => ({ ahora: reloj(), zona: process.env.AGENDA_ZONA || "Europe/Madrid", n8n: Boolean(n8n()), n8nUrl: n8n().replace(/\/+$/, "") || null })));
 
   // Acciones
   r.get("/acciones", h((req) => listarAcciones(db, req.query)));
