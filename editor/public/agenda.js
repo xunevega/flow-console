@@ -1,26 +1,35 @@
-// Flow · Agenda de acciones. Sin dependencias ni compilación (como el editor).
+// Flow · Agenda. Calendario con el manejo de un calendario de escritorio (día, semana, mes;
+// crear y mover arrastrando) y un lienzo de nodos para unir acciones con flujos de n8n.
+// Sin dependencias ni compilación (como el editor).
 import {
-  colorDe, insigniaDe, agruparPorSemana, accionesDelPanel, rastroDe, lunesDe, sumarDias,
+  colorDe, insigniaDe, accionesDelPanel, rastroDe, lunesDe, sumarDias, diaSemana,
   textoFecha, textoCorto, nombreMes, textoDisparador, COLOR_AREA, NOMBRE_ESTADO,
+  aMinutos, aHora, redondear15, duracionDe, textoHoras, colocarEnDia, diasVisibles, curva,
 } from "/agenda-derivar.js";
 
 const $ = (id) => document.getElementById(id);
+const HORA_PX = 48;
+const DIAS_CORTOS = ["dom", "lun", "mar", "mié", "jue", "vie", "sáb"];
 
-/** h("div", { class: "x", onclick }, "texto", otroNodo) — todo el texto va como texto, nunca como HTML. */
+/** h("div", { class: "x", onclick }, "texto", nodo): el texto entra siempre como texto, nunca como HTML. */
 function h(tag, attrs = {}, ...hijos) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (k === "style" && typeof v === "object") Object.assign(e.style, v);
-    else if (k in e && k !== "list") e[k] = v;
+    else if (k === "style" && typeof v === "object") {
+      for (const [prop, val] of Object.entries(v)) {
+        if (prop.startsWith("--")) e.style.setProperty(prop, val);
+        else e.style[prop] = val;
+      }
+    }
+    else if (k === "dataset") Object.assign(e.dataset, v);
+    else if (k in e && k !== "list" && typeof e[k] !== "function") e[k] = v;
     else e.setAttribute(k, v === true ? "" : v);
   }
   for (const c of hijos.flat()) if (c != null && c !== false) e.append(c instanceof Node ? c : String(c));
   return e;
 }
-
-/** replaceChildren sin los huecos (null/false) de los condicionales. */
 const llenar = (el, ...hijos) => el.replaceChildren(...hijos.flat().filter((x) => x != null && x !== false));
 
 let temporizadorAviso;
@@ -30,7 +39,7 @@ function avisar(texto, mal = false) {
   el.classList.toggle("mal", mal);
   el.classList.add("visible");
   clearTimeout(temporizadorAviso);
-  temporizadorAviso = setTimeout(() => el.classList.remove("visible"), mal ? 6000 : 3500);
+  temporizadorAviso = setTimeout(() => el.classList.remove("visible"), mal ? 6000 : 3000);
 }
 
 async function api(metodo, ruta, cuerpo) {
@@ -49,7 +58,6 @@ async function api(metodo, ruta, cuerpo) {
   return datos;
 }
 const agenda = (metodo, ruta, cuerpo) => api(metodo, "/api/agenda" + ruta, cuerpo);
-/** Ejecuta y avisa del error sin romper la pantalla. */
 const intentar = (fn) => async (...a) => {
   try {
     return await fn(...a);
@@ -57,6 +65,24 @@ const intentar = (fn) => async (...a) => {
     avisar(e.message, true);
   }
 };
+
+/** Arrastre genérico: alMover(ev) tras moverse más de 4 px; alSoltar(ev, movido). */
+function arrastrar(e, { alMover, alSoltar }) {
+  const x0 = e.clientX;
+  const y0 = e.clientY;
+  let movido = false;
+  const mover = (ev) => {
+    if (!movido && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 4) movido = true;
+    if (movido) alMover?.(ev, ev.clientX - x0, ev.clientY - y0);
+  };
+  const soltar = (ev) => {
+    window.removeEventListener("pointermove", mover);
+    window.removeEventListener("pointerup", soltar);
+    alSoltar?.(ev, movido);
+  };
+  window.addEventListener("pointermove", mover);
+  window.addEventListener("pointerup", soltar);
+}
 
 // ---------- Entrar / salir ----------
 function mostrarEntrar() {
@@ -80,166 +106,526 @@ $("salir").addEventListener("click", async () => {
   mostrarEntrar();
 });
 
-// ---------- Estado de la pantalla ----------
+// ---------- Estado ----------
 const est = {
-  escala: localStorage.getItem("agenda-escala") || "semana",
+  vista: "calendario",
+  escala: localStorage.getItem("agenda-escala") || (innerWidth < 700 ? "dia" : "semana"),
   lectura: "planeado",
-  ancla: null, // una fecha dentro del periodo que se ve
+  ancla: null,
   hoy: null,
+  ahora: null,
+  mesMini: null,
   acciones: [],
   flujos: [],
   n8n: true,
-  seleccion: null, // id de acción, o { nueva: fecha }
+  scrollHoras: 7.5 * HORA_PX,
 };
-
-function rango() {
-  if (est.escala === "semana") {
-    const desde = lunesDe(est.ancla);
-    return { desde, hasta: sumarDias(desde, 6) };
-  }
-  const primero = est.ancla.slice(0, 8) + "01";
-  const desde = lunesDe(primero);
-  return { desde, hasta: sumarDias(desde, 41) };
-}
+const nombreFlujo = (id) => est.flujos.find((f) => f.id === id)?.nombre || "flujo";
 
 async function arrancar() {
   await api("GET", "/api/yo");
   $("pantalla-entrar").hidden = true;
   $("pantalla-agenda").hidden = false;
   const e = await agenda("GET", "/estado");
+  est.ahora = e.ahora;
   est.hoy = e.ahora.slice(0, 10);
   est.ancla ??= est.hoy;
+  est.mesMini ??= est.hoy.slice(0, 7);
   est.n8n = e.n8n;
   await cargarFlujos();
-  pintarConmutadores();
   await cargar();
+  contarAvisos();
 }
 
 async function cargarFlujos() {
   est.flujos = await agenda("GET", "/flujos");
-  const aviso = $("aviso-n8n");
-  const sinUrl = est.flujos.length === 0 || est.flujos.some((f) => !/^https?:\/\//i.test(f.webhookUrl));
-  aviso.hidden = est.n8n || !sinUrl;
-  aviso.textContent = est.flujos.length
-    ? "No hay n8n conectado (falta N8N_URL). La agenda funciona igual; los flujos sin URL completa fallarán y lo verás en el Registro."
-    : "Aún no hay ningún n8n conectado. La agenda funciona igual: cuando tengas n8n, añade sus webhooks en «Flujos n8n».";
+  const sinUrl = est.flujos.some((f) => !/^https?:\/\//i.test(f.webhookUrl));
+  const ok = est.n8n || (est.flujos.length && !sinUrl);
+  llenar($("estado-n8n"),
+    h("i", { class: ok ? "ok" : "no" }),
+    ok ? "n8n conectado" : "Sin n8n: la agenda funciona, pero los flujos no se lanzarán (lo verás en Registro).");
 }
 
-async function cargar(conPanel = true) {
+async function contarAvisos() {
+  const lista = await agenda("GET", "/ejecuciones").catch(() => []);
+  const n = lista.filter((e) => ["error", "timeout", "perdida", "parcial"].includes(e.estado)).length;
+  $("cuenta-avisos").hidden = !n;
+  $("cuenta-avisos").textContent = n;
+}
+
+// ---------- Pantallas ----------
+for (const b of document.querySelectorAll("[data-vista]")) {
+  b.addEventListener("click", intentar(() => irA(b.dataset.vista)));
+}
+async function irA(vista) {
+  est.vista = vista;
+  cerrarFicha();
+  for (const o of document.querySelectorAll("[data-vista]")) o.setAttribute("aria-selected", o.dataset.vista === vista);
+  $("vista-calendario").hidden = vista !== "calendario";
+  $("vista-flujos").hidden = vista !== "flujos";
+  $("vista-registro").hidden = vista !== "registro";
+  if (vista === "calendario") await cargar();
+  if (vista === "flujos") await cargarLienzo();
+  if (vista === "registro") await pintarRegistro();
+}
+
+// =====================================================================
+// CALENDARIO
+// =====================================================================
+function rango() {
+  const dias = diasVisibles(est.escala, est.ancla);
+  return { dias, desde: dias[0], hasta: dias.at(-1) };
+}
+
+async function cargar() {
   const { desde, hasta } = rango();
   est.acciones = await agenda("GET", `/acciones?desde=${desde}&hasta=${hasta}&lectura=${est.lectura}`);
-  pintarRejilla();
-  if (conPanel && est.seleccion) await pintarPanel();
+  pintar();
+}
+
+function pintar() {
+  for (const b of document.querySelectorAll("[data-escala]")) b.setAttribute("aria-pressed", b.dataset.escala === est.escala);
+  const { dias } = rango();
+  $("periodo").textContent = est.escala === "dia"
+    ? textoFecha(est.ancla, false)
+    : est.escala === "mes"
+      ? nombreMes(est.ancla)
+      : dias[0].slice(0, 7) === dias[6].slice(0, 7)
+        ? nombreMes(dias[0])
+        : `${nombreMes(dias[0]).split(" ")[0].slice(0, 3)} – ${nombreMes(dias[6]).slice(0, 3)} ${dias[6].slice(0, 4)}`;
+  pintarMini();
+  if (est.escala === "mes") pintarMes(dias);
+  else pintarHoras(dias);
+}
+
+// Día en que se pinta una acción y su hora, según la lectura.
+const diaDe = (a) => (est.lectura === "resuelto" ? a.resueltoEl?.slice(0, 10) : a.fecha);
+const horaDe = (a) => (est.lectura === "resuelto" ? null : a.hora);
+
+// ---------- Mini calendario ----------
+function pintarMini() {
+  const primero = est.mesMini + "-01";
+  const inicio = lunesDe(primero);
+  const { desde, hasta } = rango();
+  llenar($("mini"),
+    h("div", { class: "mini-cab" },
+      h("span", {}, nombreMes(primero)),
+      h("button", { class: "redondo mini-b", "aria-label": "Mes anterior", onclick: () => moverMini(-1) }, "‹"),
+      h("button", { class: "redondo mini-b", "aria-label": "Mes siguiente", onclick: () => moverMini(1) }, "›")),
+    h("div", { class: "mini-rejilla" },
+      ...["L", "M", "X", "J", "V", "S", "D"].map((d) => h("span", { class: "mini-dia-sem" }, d)),
+      ...Array.from({ length: 42 }, (_, i) => {
+        const f = sumarDias(inicio, i);
+        const clases = ["mini-dia"];
+        if (f.slice(0, 7) !== est.mesMini) clases.push("fuera");
+        if (f === est.hoy) clases.push("hoy");
+        if (f >= desde && f <= hasta && est.escala !== "mes") clases.push("en-rango");
+        if (f === est.ancla && est.escala === "dia") clases.push("elegido");
+        return h("button", { class: clases.join(" "), onclick: intentar(() => { est.ancla = f; return cargar(); }) }, Number(f.slice(8)));
+      })));
+}
+function moverMini(n) {
+  const [y, m] = est.mesMini.split("-").map(Number);
+  est.mesMini = new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+  pintarMini();
 }
 
 // ---------- Controles ----------
-function pintarConmutadores() {
-  for (const b of document.querySelectorAll("[data-escala]")) b.setAttribute("aria-pressed", b.dataset.escala === est.escala);
-  for (const b of document.querySelectorAll("[data-lectura]")) b.setAttribute("aria-pressed", b.dataset.lectura === est.lectura);
-}
 for (const b of document.querySelectorAll("[data-escala]")) {
   b.addEventListener("click", intentar(async () => {
     est.escala = b.dataset.escala;
     localStorage.setItem("agenda-escala", est.escala);
-    pintarConmutadores();
-    await cargar();
-  }));
-}
-for (const b of document.querySelectorAll("[data-lectura]")) {
-  b.addEventListener("click", intentar(async () => {
-    est.lectura = b.dataset.lectura;
-    pintarConmutadores();
     await cargar();
   }));
 }
 function desplazar(n) {
-  if (est.escala === "semana") est.ancla = sumarDias(est.ancla, 7 * n);
+  if (est.escala === "dia") est.ancla = sumarDias(est.ancla, n);
+  else if (est.escala === "semana") est.ancla = sumarDias(est.ancla, 7 * n);
   else {
     const [y, m] = est.ancla.split("-").map(Number);
-    const t = new Date(Date.UTC(y, m - 1 + n, 1));
-    est.ancla = t.toISOString().slice(0, 10);
+    est.ancla = new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 10);
   }
+  est.mesMini = est.ancla.slice(0, 7);
   return cargar();
 }
 $("anterior").addEventListener("click", intentar(() => desplazar(-1)));
 $("siguiente").addEventListener("click", intentar(() => desplazar(1)));
-$("hoy").addEventListener("click", intentar(() => { est.ancla = est.hoy; return cargar(); }));
-$("nueva-accion").addEventListener("click", intentar(() => abrir({ nueva: est.escala === "semana" && est.ancla !== est.hoy ? lunesDe(est.ancla) : est.hoy })));
-$("nueva-serie").addEventListener("click", () => abrirSerie());
+$("hoy").addEventListener("click", intentar(() => {
+  est.ancla = est.hoy;
+  est.mesMini = est.hoy.slice(0, 7);
+  return cargar();
+}));
+$("por-resuelto").addEventListener("change", intentar(async (e) => {
+  est.lectura = e.target.checked ? "resuelto" : "planeado";
+  await cargar();
+}));
+$("crear").addEventListener("click", () => abrirEditor({ fecha: est.escala === "mes" || est.ancla === est.hoy ? est.hoy : est.ancla, hora: null }));
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") cerrarFicha();
+  if (e.target.closest("input, textarea, select, dialog") || est.vista !== "calendario" || e.metaKey || e.ctrlKey) return;
+  const teclas = { d: "dia", w: "semana", s: "semana", m: "mes" };
+  if (teclas[e.key]) document.querySelector(`[data-escala=${teclas[e.key]}]`).click();
+  if (e.key === "t") $("hoy").click();
+  if (e.key === "ArrowLeft" || e.key === "j") $("anterior").click();
+  if (e.key === "ArrowRight" || e.key === "k") $("siguiente").click();
+  if (e.key === "c") $("crear").click();
+});
 
-// Pestañas
-for (const b of document.querySelectorAll("[data-vista]")) {
-  b.addEventListener("click", intentar(async () => {
-    for (const o of document.querySelectorAll("[data-vista]")) o.setAttribute("aria-selected", o === b);
-    for (const v of ["calendario", "registro", "flujos"]) $(`vista-${v}`).hidden = v !== b.dataset.vista;
-    if (b.dataset.vista === "registro") await pintarRegistro();
-    if (b.dataset.vista === "flujos") await pintarFlujos();
-    if (b.dataset.vista === "calendario") await cargar();
-  }));
-}
-
-// ---------- Calendario ----------
-function pintarRejilla() {
-  const { desde, hasta } = rango();
-  $("periodo").textContent = est.escala === "semana"
-    ? `${textoFecha(desde, false).replace(/ de \d{4}$/, "")} – ${textoFecha(hasta, false)}`
-    : nombreMes(est.ancla);
-  const campo = est.lectura === "resuelto" ? "resueltoEl" : "fecha";
-  const semanas = agruparPorSemana(est.acciones, campo, { desde, hasta });
-  const rejilla = $("rejilla");
-  rejilla.className = `rejilla ${est.escala}`;
-  llenar(rejilla, 
-    ...["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"].map((d) => h("div", { class: "cabecera-dia" }, d)),
-    ...semanas.flatMap((s) =>
-      s.dias.map((acciones, i) => {
-        const fecha = sumarDias(s.inicio, i);
-        const fuera = est.escala === "mes" && fecha.slice(0, 7) !== est.ancla.slice(0, 7);
-        return h("div", {
-          class: `dia${fecha === est.hoy ? " hoy" : ""}${fuera ? " fuera" : ""}`,
-          title: "Clic en un hueco para añadir una acción",
-          onclick: (e) => { if (e.target === e.currentTarget || e.target.classList.contains("numero")) abrir({ nueva: fecha }); },
-        },
-        h("span", { class: "numero" }, est.escala === "semana" ? textoCorto(fecha) : Number(fecha.slice(8))),
-        ...acciones.map(pastilla));
-      }),
-    ),
-  );
-}
-
-function pastilla(a) {
+// ---------- Evento (bloque o etiqueta) ----------
+function contenidoEvento(a, conHora) {
   const insignia = insigniaDe(a);
-  const r = rastroDe(a);
-  return h("button", {
-    class: `pastilla${est.seleccion === a.id ? " elegida" : ""}`,
-    style: { background: colorDe(a.estado) },
-    title: `${a.titulo} · ${NOMBRE_ESTADO[a.estado]}${r ? ` · tocaba el ${textoCorto(r.tocaba)}` : ""}`,
-    onclick: intentar(() => abrir(a.id)),
-  },
-  a.area ? h("i", { class: "punto", style: { background: COLOR_AREA[a.area] } }) : null,
-  a.hora ? h("span", { class: "hora" }, a.hora) : null,
-  h("span", { class: "texto" }, a.titulo),
-  est.lectura === "resuelto" && r ? h("span", { class: "insignia" }, `→ ${textoCorto(r.tocaba)}`) : null,
-  insignia ? h("span", { class: "insignia" }, insignia) : null);
+  return [
+    a.area ? h("i", { class: "punto", style: { background: COLOR_AREA[a.area] } }) : null,
+    h("span", { class: "titulo-ev" }, a.titulo || "(sin título)"),
+    conHora && a.hora ? h("span", { class: "hora-ev" }, textoHoras(a)) : null,
+    insignia ? h("span", { class: "insignia" }, insignia) : null,
+  ];
 }
 
-// ---------- Editor de instrucción (acción, unión y serie) ----------
-function editorInstruccion(valor) {
-  const flujo = h("select", {}, h("option", { value: "" }, "— sin flujo —"), ...est.flujos.map((f) => h("option", { value: f.id }, f.nombre)));
+function etiqueta(a) {
+  const el = h("div", {
+    class: `etiqueta estado-${a.estado}`,
+    style: { "--c": colorDe(a.estado) },
+    title: `${a.titulo} · ${NOMBRE_ESTADO[a.estado]}`,
+  },
+  a.hora && est.escala === "mes" ? h("span", { class: "hora-ev" }, a.hora) : null,
+  ...contenidoEvento(a, false));
+  activarEvento(el, a);
+  return el;
+}
+
+/** Clic = ficha; arrastrar = mover a otro día u hora. */
+function activarEvento(el, a) {
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.classList.contains("tirador")) return;
+    e.stopPropagation();
+    const rect = el.getBoundingClientRect();
+    const agarre = e.clientY - rect.top;
+    let fantasma = null;
+    let destino = null;
+    arrastrar(e, {
+      alMover(ev) {
+        if (est.lectura === "resuelto") return;
+        el.classList.add("arrastrando");
+        destino = destinoEn(ev.clientX, ev.clientY, agarre, a);
+        fantasma?.remove();
+        fantasma = destino ? pintarFantasma(destino, a) : null;
+      },
+      alSoltar: intentar(async (ev, movido) => {
+        fantasma?.remove();
+        el.classList.remove("arrastrando");
+        if (!movido) return abrirFicha(a, el);
+        if (!destino || (destino.fecha === a.fecha && destino.hora === a.hora)) return;
+        const { movidas } = await agenda("POST", `/acciones/${a.id}/mover`, { fecha: destino.fecha, hora: destino.hora });
+        avisar(movidas.length > 1 ? `Movida, y con ella ${movidas.length - 1} que dependen de esta.` : "Movida.");
+        await cargar();
+      }),
+    });
+  });
+}
+
+/** Qué día y hora hay bajo el puntero (columna de horas, fila "todo el día" o celda del mes). */
+function destinoEn(x, y, agarre = 0, a = null) {
+  const bajo = document.elementsFromPoint(x, y).find((n) => n.dataset?.zona);
+  if (!bajo) return null;
+  const fecha = bajo.dataset.fecha;
+  if (bajo.dataset.zona === "horas") {
+    const top = bajo.getBoundingClientRect().top;
+    const min = redondear15(((y - agarre - top) / HORA_PX) * 60);
+    const dur = a ? duracionDe(a) : 60;
+    return { fecha, hora: aHora(Math.max(0, Math.min(24 * 60 - dur, min))), zona: bajo };
+  }
+  if (bajo.dataset.zona === "mes") return { fecha, hora: a?.hora ?? null, zona: bajo };
+  return { fecha, hora: null, zona: bajo };
+}
+
+function pintarFantasma(d, a) {
+  if (d.zona.dataset.zona === "horas") {
+    const ini = aMinutos(d.hora);
+    const f = h("div", { class: "fantasma", style: { top: `${(ini / 60) * HORA_PX}px`, height: `${(duracionDe(a) / 60) * HORA_PX - 2}px` } },
+      h("b", {}, a.titulo), h("span", {}, `${d.hora} – ${aHora(ini + duracionDe(a))}`));
+    d.zona.append(f);
+    return f;
+  }
+  const f = h("div", { class: "fantasma plano" }, a.titulo);
+  d.zona.append(f);
+  return f;
+}
+
+// ---------- Vista de horas (día y semana) ----------
+function pintarHoras(dias) {
+  const cal = $("cal");
+  const porDia = new Map(dias.map((d) => [d, []]));
+  for (const a of est.acciones) porDia.get(diaDe(a))?.push(a);
+
+  const cabecera = h("div", { class: "cab-horas" },
+    h("div", { class: "zona-horaria" }),
+    ...dias.map((f) => h("button", {
+      class: `cab-dia${f === est.hoy ? " hoy" : ""}`,
+      onclick: intentar(() => { est.escala = "dia"; est.ancla = f; return cargar(); }),
+    }, h("span", { class: "dia-sem" }, DIAS_CORTOS[diaSemana(f)]), h("span", { class: "num-dia" }, Number(f.slice(8))))));
+
+  const todoElDia = h("div", { class: "fila-todo" },
+    h("div", { class: "etq-todo" }, est.lectura === "resuelto" ? "resueltas" : ""),
+    ...dias.map((f) => {
+      const celda = h("div", { class: "celda-todo", dataset: { zona: "todo", fecha: f } },
+        ...porDia.get(f).filter((a) => !horaDe(a)).map(etiqueta));
+      celda.addEventListener("pointerdown", (e) => {
+        if (e.target !== celda || e.button !== 0) return;
+        arrastrar(e, { alSoltar: (ev, movido) => { if (!movido) crearRapido({ fecha: f, hora: null }, celda); } });
+      });
+      return celda;
+    }));
+
+  const etiquetas = h("div", { class: "col-etq" },
+    ...Array.from({ length: 24 }, (_, i) => h("div", { class: "etq-hora" }, i ? `${String(i).padStart(2, "0")}:00` : "")));
+  const columnas = dias.map((f) => {
+    const col = h("div", { class: `col-dia${f === est.hoy ? " hoy" : ""}`, dataset: { zona: "horas", fecha: f } });
+    for (const b of colocarEnDia(porDia.get(f).filter((a) => horaDe(a)))) col.append(bloque(b));
+    if (f === est.hoy && est.ahora) {
+      col.append(h("div", { class: "ahora", style: { top: `${(aMinutos(est.ahora.slice(11, 16)) / 60) * HORA_PX}px` } }));
+    }
+    activarCreacion(col, f);
+    return col;
+  });
+  const scroll = h("div", { class: "scroll-horas" }, h("div", { class: "cuerpo-horas" }, etiquetas, ...columnas));
+  cal.className = `cal horas dias-${dias.length}`;
+  llenar(cal, cabecera, todoElDia, scroll);
+  scroll.scrollTop = est.scrollHoras;
+  scroll.addEventListener("scroll", () => { est.scrollHoras = scroll.scrollTop; });
+}
+
+function bloque({ accion: a, inicio, fin, col, cols }) {
+  const alto = ((fin - inicio) / 60) * HORA_PX - 2;
+  const el = h("div", {
+    class: `bloque estado-${a.estado}${alto < 34 ? " corto" : ""}`,
+    style: {
+      top: `${(inicio / 60) * HORA_PX}px`, height: `${alto}px`,
+      left: `calc(${(col / cols) * 100}% + 1px)`, width: `calc(${100 / cols}% - 4px)`,
+      "--c": colorDe(a.estado),
+    },
+    title: `${a.titulo} · ${textoHoras(a)} · ${NOMBRE_ESTADO[a.estado]}`,
+  }, ...contenidoEvento(a, true));
+  // Tirador inferior: alargar o acortar el bloque.
+  const tirador = h("div", { class: "tirador" });
+  tirador.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    const alto0 = el.offsetHeight;
+    let dur = duracionDe(a);
+    arrastrar(e, {
+      alMover(ev, dx, dy) {
+        dur = Math.max(15, redondear15(((alto0 + dy) / HORA_PX) * 60));
+        el.style.height = `${(dur / 60) * HORA_PX - 2}px`;
+      },
+      alSoltar: intentar(async (ev, movido) => {
+        if (!movido || dur === duracionDe(a)) return;
+        await agenda("PUT", `/acciones/${a.id}`, { duracionMin: dur });
+        await cargar();
+      }),
+    });
+  });
+  el.append(tirador);
+  activarEvento(el, a);
+  return el;
+}
+
+/** Arrastrar en un hueco crea un bloque de ese tramo; un clic, uno de una hora. */
+function activarCreacion(col, fecha) {
+  col.addEventListener("pointerdown", (e) => {
+    if (e.target !== col || e.button !== 0 || est.lectura === "resuelto") return;
+    cerrarFicha();
+    const top = col.getBoundingClientRect().top;
+    const inicio = Math.floor(((e.clientY - top) / HORA_PX) * 4) * 15;
+    let fin = inicio + 60;
+    const fantasma = h("div", { class: "fantasma nuevo" });
+    const pintarF = () => {
+      fantasma.style.top = `${(Math.min(inicio, fin) / 60) * HORA_PX}px`;
+      fantasma.style.height = `${(Math.abs(fin - inicio) / 60) * HORA_PX - 2}px`;
+      llenar(fantasma, h("b", {}, "(sin título)"), h("span", {}, `${aHora(Math.min(inicio, fin))} – ${aHora(Math.max(inicio, fin))}`));
+    };
+    pintarF();
+    col.append(fantasma);
+    arrastrar(e, {
+      alMover(ev) {
+        const m = Math.ceil(((ev.clientY - top) / HORA_PX) * 4) * 15;
+        fin = Math.max(0, Math.min(24 * 60, m === inicio ? inicio + 15 : m));
+        pintarF();
+      },
+      alSoltar() {
+        const ini = Math.min(inicio, fin);
+        const dur = Math.max(15, Math.abs(fin - inicio));
+        crearRapido({ fecha, hora: aHora(ini), duracionMin: dur }, fantasma, () => fantasma.remove());
+      },
+    });
+  });
+}
+
+// ---------- Vista de mes ----------
+function pintarMes(dias) {
+  const cal = $("cal");
+  const porDia = new Map(dias.map((d) => [d, []]));
+  for (const a of est.acciones) porDia.get(diaDe(a))?.push(a);
+  for (const l of porDia.values()) l.sort((x, y) => (horaDe(x) || "").localeCompare(horaDe(y) || ""));
+  const filas = Math.max(...[...porDia.values()].map((l) => l.length), 0);
+  const caben = innerHeight > 800 ? 4 : 3;
+  cal.className = "cal mes";
+  llenar(cal,
+    ...["lun", "mar", "mié", "jue", "vie", "sáb", "dom"].map((d) => h("div", { class: "cab-mes" }, d)),
+    ...dias.map((f) => {
+      const lista = porDia.get(f);
+      const fuera = f.slice(0, 7) !== est.ancla.slice(0, 7);
+      const celda = h("div", { class: `celda-mes${fuera ? " fuera" : ""}`, dataset: { zona: "mes", fecha: f } },
+        h("button", {
+          class: `num-mes${f === est.hoy ? " hoy" : ""}`,
+          onclick: intentar(() => { est.escala = "dia"; est.ancla = f; return cargar(); }),
+        }, f.slice(8) === "01" ? `${Number(f.slice(8))} ${nombreMes(f).slice(0, 3)}` : Number(f.slice(8))),
+        ...lista.slice(0, lista.length > caben ? caben - 1 : caben).map(etiqueta),
+        lista.length > caben
+          ? h("button", { class: "mas", onclick: intentar(() => { est.escala = "dia"; est.ancla = f; return cargar(); }) }, `${lista.length - caben + 1} más`)
+          : null);
+      celda.addEventListener("pointerdown", (e) => {
+        if (e.target !== celda || e.button !== 0 || est.lectura === "resuelto") return;
+        arrastrar(e, { alSoltar: (ev, movido) => { if (!movido) crearRapido({ fecha: f, hora: null }, celda); } });
+      });
+      return celda;
+    }));
+  void filas;
+}
+
+// =====================================================================
+// FICHA (al pulsar un evento) y CREACIÓN RÁPIDA
+// =====================================================================
+let alCerrarFicha = null;
+function cerrarFicha() {
+  $("ficha").hidden = true;
+  alCerrarFicha?.();
+  alCerrarFicha = null;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (!$("ficha").hidden && !e.target.closest("#ficha") && !e.target.closest(".bloque, .etiqueta")) cerrarFicha();
+});
+
+function colocarFicha(ancla) {
+  const f = $("ficha");
+  f.hidden = false;
+  const r = ancla.getBoundingClientRect();
+  const w = f.offsetWidth;
+  const hh = f.offsetHeight;
+  let x = r.right + 8;
+  if (x + w > innerWidth - 8) x = r.left - w - 8;
+  if (x < 8) x = Math.max(8, Math.min(innerWidth - w - 8, r.left));
+  let y = Math.max(8, Math.min(innerHeight - hh - 8, r.top));
+  f.style.left = `${x}px`;
+  f.style.top = `${y}px`;
+}
+
+async function abrirFicha(a, ancla) {
+  cerrarFicha();
+  const det = await agenda("GET", `/acciones/${a.id}`).catch((e) => avisar(e.message, true));
+  if (!det) return;
+  const x = det.accion;
+  const r = rastroDe(x);
+  const salidas = det.vinculos.filter((v) => v.from === x.id && v.otra);
+  const entradas = det.vinculos.filter((v) => v.to === x.id && v.otra);
+  const botones = accionesDelPanel(x.estado)
+    .filter((b) => !(b === "Ejecutar ahora" || b === "Reintentar") || det.lanzable)
+    .map((b) => h("button", {
+      class: `boton${b === "Resolver" ? " primario verde" : ""}`,
+      onclick: intentar(() => accionDeFicha(b, x)),
+    }, b === "Resolver" && x.estado === "fallida" ? "Lo hice yo" : b));
+
+  llenar($("ficha"),
+    h("div", { class: "ficha-iconos" },
+      h("button", { class: "icono", title: "Editar", onclick: () => { cerrarFicha(); abrirEditor(x); } }, "✎"),
+      h("button", { class: "icono", title: "Borrar", onclick: intentar(async () => {
+        if (!confirm(`¿Borrar «${x.titulo}»?`)) return;
+        await agenda("DELETE", `/acciones/${x.id}`);
+        cerrarFicha();
+        await cargar();
+      }) }, "🗑"),
+      h("button", { class: "icono", title: "Cerrar", onclick: cerrarFicha }, "✕")),
+    h("div", { class: "ficha-titulo" },
+      h("i", { class: "cuadro", style: { background: colorDe(x.estado) } }),
+      h("div", {}, h("h2", {}, x.titulo),
+        h("p", {}, `${textoFecha(x.fecha)} · ${textoHoras(x)}`))),
+    h("p", { class: "ficha-linea" }, h("b", { style: { color: colorDe(x.estado) } }, NOMBRE_ESTADO[x.estado]),
+      insigniaDe(x) ? ` · ${insigniaDe(x)}` : "",
+      x.ejecutadoEl ? ` · ocurrió ${x.ejecutadoEl.replace("T", " ")}` : ""),
+    r ? h("p", { class: "ficha-linea" }, `Resuelta el ${textoCorto(r.resueltaEl)}, antes de su día.`) : null,
+    x.ultimoError ? h("p", { class: "ficha-error" }, x.ultimoError) : null,
+    x.instruccion ? h("p", { class: "ficha-linea" }, `⚡ ${nombreFlujo(x.instruccion.flujoId)} · ${textoDisparador(x.instruccion.disparador)}`) : null,
+    ...entradas.map((v) => h("p", { class: "ficha-linea suave" }, `← ${v.otra.titulo}${v.tipo === "flujo" && v.instruccion ? ` · ⚡ ${nombreFlujo(v.instruccion.flujoId)}` : ` · ${v.tipo}`}`)),
+    ...salidas.map((v) => h("p", { class: "ficha-linea suave" }, `→ ${v.otra.titulo} · ${v.tipo}`)),
+    x.notas ? h("p", { class: "ficha-notas" }, x.notas.length > 240 ? x.notas.slice(0, 240) + "…" : x.notas) : null,
+    h("div", { class: "ficha-botones" }, ...botones));
+  colocarFicha(ancla);
+}
+
+async function accionDeFicha(boton, a) {
+  if (boton === "Resolver") {
+    const r = await agenda("POST", `/acciones/${a.id}/resolver`);
+    const otras = r.resueltas.length - 1;
+    const ej = r.ejecuciones.filter((e) => e.programadaPara);
+    avisar(["Resuelta.", otras > 0 ? `Y ${otras} unida(s).` : "", ej.length ? `Flujo armado: ${ej.map((e) => e.programadaPara.replace("T", " ")).join(", ")}.` : ""].filter(Boolean).join(" "));
+  } else if (boton === "Cancelar") {
+    if (!confirm("¿Cancelar esta acción? Si tiene un flujo armado, no se lanzará.")) return;
+    await agenda("POST", `/acciones/${a.id}/cancelar`);
+  } else if (boton === "Reabrir") {
+    await agenda("POST", `/acciones/${a.id}/reabrir`);
+  } else {
+    avisar("Lanzando el flujo…");
+    const ej = await agenda("POST", `/acciones/${a.id}/ejecutar`);
+    avisar(ej.estado === "ok" ? "El flujo ha ido bien." : `${NOMBRE_EJ[ej.estado]}. ${ej.error || ""}`, ej.estado !== "ok");
+    contarAvisos();
+  }
+  cerrarFicha();
+  await cargar();
+}
+
+function crearRapido(base, ancla, alCerrar) {
+  cerrarFicha();
+  const titulo = h("input", { class: "titulo-rapido", placeholder: "Añade un título", required: true });
+  const guardar = intentar(async () => {
+    if (!titulo.value.trim()) return titulo.focus();
+    await agenda("POST", "/acciones", { ...base, titulo: titulo.value });
+    cerrarFicha();
+    await cargar();
+  });
+  llenar($("ficha"),
+    h("div", { class: "ficha-iconos" }, h("button", { class: "icono", title: "Cerrar", onclick: cerrarFicha }, "✕")),
+    h("form", { class: "rapido", onsubmit: (e) => { e.preventDefault(); guardar(); } },
+      titulo,
+      h("p", { class: "ficha-linea" }, `${textoFecha(base.fecha)} · ${base.hora ? textoHoras(base) : "Todo el día"}`),
+      h("div", { class: "ficha-botones" },
+        h("button", { type: "button", class: "boton discreto", onclick: () => {
+          const t = titulo.value;
+          cerrarFicha();
+          abrirEditor({ ...base, titulo: t });
+        } }, "Más opciones"),
+        h("button", { type: "submit", class: "boton primario" }, "Guardar"))));
+  alCerrarFicha = alCerrar;
+  colocarFicha(ancla);
+  titulo.focus();
+}
+
+// =====================================================================
+// EDITOR COMPLETO (crear con repetición, editar, flujo)
+// =====================================================================
+function editorInstruccion(valor, { conQuitar = true } = {}) {
+  const flujo = h("select", {}, h("option", { value: "" }, conQuitar ? "Sin flujo" : "— elige un flujo —"),
+    ...est.flujos.map((f) => h("option", { value: f.id }, `⚡ ${f.nombre}`)));
   const tipo = h("select", {},
-    h("option", { value: "dia-destino" }, "El día de la acción, a una hora"),
-    h("option", { value: "relativo" }, "Antes o después de la acción (T-2h, T-1d…)"),
-    h("option", { value: "manual" }, "Solo cuando yo lo lance"));
+    h("option", { value: "dia-destino" }, "el día, a las"),
+    h("option", { value: "relativo" }, "antes o después"),
+    h("option", { value: "manual" }, "solo a mano"));
   const hora = h("input", { type: "time", value: "09:00" });
   const cantidad = h("input", { type: "number", min: 0, value: 1, class: "corto" });
-  const unidad = h("select", {}, h("option", { value: "60" }, "horas"), h("option", { value: "1440" }, "días"), h("option", { value: "1" }, "minutos"));
+  const unidad = h("select", {}, h("option", { value: "60" }, "h"), h("option", { value: "1440" }, "días"), h("option", { value: "1" }, "min"));
   const sentido = h("select", {}, h("option", { value: "-1" }, "antes"), h("option", { value: "1" }, "después"));
-  const payload = h("textarea", { rows: 3, placeholder: '{ "origen": "~/Docs/texto.md", "accion": "publicar" }' });
-  const filaHora = h("label", {}, "Hora ", hora);
-  const filaRel = h("label", {}, cantidad, unidad, sentido);
-  const detalles = h("div", { class: "detalle-instruccion" },
-    h("label", {}, "Cuándo ", tipo), filaHora, filaRel,
-    h("label", { class: "ancho" }, "Datos para n8n (JSON)", payload));
-
+  const payload = h("textarea", { rows: 2, placeholder: 'Datos para n8n (JSON), p. ej. { "origen": "texto.md" }' });
+  const filaHora = h("span", { class: "en-linea" }, hora);
+  const filaRel = h("span", { class: "en-linea" }, cantidad, unidad, sentido);
+  const detalles = h("div", { class: "detalle-instruccion" }, h("div", { class: "en-linea" }, "Se lanza ", tipo, filaHora, filaRel), payload);
   if (valor) {
     flujo.value = valor.flujoId;
     payload.value = Object.keys(valor.payload || {}).length ? JSON.stringify(valor.payload, null, 1) : "";
@@ -261,13 +647,9 @@ function editorInstruccion(valor) {
   flujo.addEventListener("change", refrescar);
   tipo.addEventListener("change", refrescar);
   refrescar();
-
-  const nodo = h("fieldset", { class: "instruccion" },
-    h("legend", {}, "Flujo de n8n"),
-    est.flujos.length ? h("label", {}, "Flujo ", flujo) : h("p", { class: "nota" }, "Aún no hay flujos. Añádelos en la pestaña «Flujos n8n»."),
-    detalles);
   return {
-    nodo,
+    nodo: h("div", { class: "instruccion" },
+      est.flujos.length ? flujo : h("p", { class: "nota" }, "Aún no hay flujos de n8n (se añaden en Flujos)."), detalles),
     leer() {
       if (!flujo.value) return null;
       let datos = {};
@@ -281,12 +663,6 @@ function editorInstruccion(valor) {
     },
   };
 }
-
-function selectorArea(valor) {
-  return h("select", { name: "area" },
-    h("option", { value: "" }, "— ninguna —"),
-    ...Object.keys(COLOR_AREA).map((k) => h("option", { value: k, selected: valor === k }, k)));
-}
 function leerJson(texto, nombre) {
   if (!texto.trim()) return {};
   try {
@@ -295,325 +671,594 @@ function leerJson(texto, nombre) {
   } catch { /* abajo */ }
   throw new Error(`«${nombre}» tiene que ser un objeto JSON.`);
 }
+const CODIGO_DIA = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
 
-// ---------- Panel lateral ----------
-async function abrir(seleccion) {
-  est.seleccion = seleccion;
-  pintarRejilla();
-  await pintarPanel();
-}
-function cerrarPanel() {
-  est.seleccion = null;
-  $("panel").hidden = true;
-  pintarRejilla();
-}
-
-async function pintarPanel() {
-  const panel = $("panel");
-  panel.hidden = false;
-  if (est.seleccion?.nueva) return pintarNueva(panel, est.seleccion.nueva);
-  let det;
-  try {
-    det = await agenda("GET", `/acciones/${est.seleccion}`);
-  } catch (e) {
-    cerrarPanel();
-    throw e;
-  }
-  const a = det.accion;
-  const titulo = h("input", { value: a.titulo, required: true });
+function abrirEditor(a) {
+  const nueva = !a.id;
+  const dlg = $("editor");
+  const titulo = h("input", { class: "titulo-grande", value: a.titulo || "", placeholder: "Añade un título", required: true });
   const fecha = h("input", { type: "date", value: a.fecha, required: true });
-  const hora = h("input", { type: "time", value: a.hora || "" });
-  const area = selectorArea(a.area);
-  const notas = h("textarea", { rows: 4, value: a.notas || "", placeholder: "Apuntes" });
-  const params = h("textarea", { rows: 2, value: Object.keys(a.params || {}).length ? JSON.stringify(a.params, null, 1) : "" });
+  const todoDia = h("input", { type: "checkbox", checked: !a.hora });
+  const hora = h("input", { type: "time", value: a.hora || "09:00" });
+  const fin = h("input", { type: "time", value: aHora((aMinutos(a.hora || "09:00")) + duracionDe(a)) });
+  const horas = h("span", { class: "en-linea" }, hora, "–", fin);
+  const area = h("select", {}, h("option", { value: "" }, "Sin área"),
+    ...Object.keys(COLOR_AREA).map((k) => h("option", { value: k, selected: a.area === k }, `● ${k}`)));
+  const notas = h("textarea", { rows: 3, value: a.notas || "", placeholder: "Añade una descripción" });
+  const params = h("textarea", { rows: 2, value: Object.keys(a.params || {}).length ? JSON.stringify(a.params, null, 1) : "", placeholder: "{}" });
   const instr = editorInstruccion(a.instruccion);
 
-  const guardar = intentar(async () => {
-    const nuevaInstr = instr.leer();
-    const cambios = { titulo: titulo.value, notas: notas.value, area: area.value || null, params: leerJson(params.value, "params") };
-    if (JSON.stringify(nuevaInstr) !== JSON.stringify(a.instruccion)) cambios.instruccion = nuevaInstr;
-    if (fecha.value !== a.fecha || (hora.value || null) !== a.hora) {
-      const { movidas } = await agenda("POST", `/acciones/${a.id}/mover`, { fecha: fecha.value, hora: hora.value || null });
-      if (movidas.length > 1) avisar(`Movida, y con ella ${movidas.length - 1} que dependen de esta.`);
+  // Repetición (solo al crear): como en cualquier calendario.
+  const ds = () => diaSemana(fecha.value || a.fecha);
+  const repetir = h("select", {});
+  const pintarRepetir = () => llenar(repetir,
+    h("option", { value: "" }, "No se repite"),
+    h("option", { value: "DAILY" }, "Cada día"),
+    h("option", { value: "WEEKLY" }, `Cada semana el ${["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"][ds()]}`),
+    h("option", { value: "LABORABLES" }, "Todos los días laborables (lunes a viernes)"),
+    h("option", { value: "OTRA" }, "Personalizar…"));
+  pintarRepetir();
+  const veces = h("input", { type: "number", min: 1, max: 366, value: 4, class: "corto" });
+  const hasta = h("input", { type: "date" });
+  const cada = h("input", { type: "number", min: 1, max: 52, value: 1, class: "corto" });
+  const casillas = CODIGO_DIA.map((c, i) => h("label", { class: "casilla-dia" }, h("input", { type: "checkbox", value: c }), "DLMXJVS"[i]));
+  const tramos = h("textarea", { rows: 2, placeholder: '1-2: {"sitio": "A"}\n3-4: {"sitio": "B"}' });
+  const personalizar = h("div", { class: "personalizar", hidden: true },
+    h("div", { class: "en-linea" }, "Cada ", cada, " semana(s) el ", ...casillas),
+    h("label", {}, "Tramos (cambian los datos por bloques)", tramos));
+  const fin_rep = h("div", { class: "en-linea", hidden: true }, "Termina tras ", veces, " veces, o el ", hasta);
+  repetir.addEventListener("change", () => {
+    personalizar.hidden = repetir.value !== "OTRA";
+    fin_rep.hidden = !repetir.value;
+    if (repetir.value === "OTRA") casillas[ds()].querySelector("input").checked = true;
+  });
+  fecha.addEventListener("change", pintarRepetir);
+  const refrescarHoras = () => { horas.hidden = todoDia.checked; };
+  todoDia.addEventListener("change", refrescarHoras);
+  refrescarHoras();
+
+  const leerBase = () => {
+    let duracionMin = aMinutos(fin.value) - aMinutos(hora.value);
+    if (duracionMin <= 0) duracionMin = 60;
+    return {
+      titulo: titulo.value,
+      fecha: fecha.value,
+      hora: todoDia.checked ? null : hora.value,
+      duracionMin,
+      area: area.value || null,
+      notas: notas.value,
+      params: leerJson(params.value, "Datos de la acción"),
+      instruccion: instr.leer(),
+    };
+  };
+  const reglaDe = () => {
+    const partes = [];
+    if (repetir.value === "DAILY") partes.push("FREQ=DAILY");
+    if (repetir.value === "WEEKLY") partes.push("FREQ=WEEKLY", `BYDAY=${CODIGO_DIA[ds()]}`);
+    if (repetir.value === "LABORABLES") partes.push("FREQ=WEEKLY", "BYDAY=MO,TU,WE,TH,FR");
+    if (repetir.value === "OTRA") {
+      const marcados = casillas.map((c) => c.querySelector("input")).filter((x) => x.checked).map((x) => x.value);
+      partes.push("FREQ=WEEKLY");
+      if (Number(cada.value) > 1) partes.push(`INTERVAL=${Number(cada.value)}`);
+      if (marcados.length) partes.push(`BYDAY=${marcados.join(",")}`);
     }
-    await agenda("PUT", `/acciones/${a.id}`, cambios);
-    avisar("Guardado.");
+    if (!hasta.value) partes.push(`COUNT=${Number(veces.value) || 1}`);
+    return partes.join(";");
+  };
+
+  const guardar = intentar(async () => {
+    const b = leerBase();
+    if (!b.titulo.trim()) return titulo.focus();
+    if (nueva && repetir.value) {
+      const lista = repetir.value === "OTRA" ? tramos.value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+        const m = /^(\d+)\s*-\s*(\d+)\s*:\s*(.*)$/.exec(l);
+        if (!m) throw new Error(`Tramo mal escrito: «${l}». Ejemplo: 1-2: {"sitio": "A"}`);
+        return { desde: Number(m[1]), hasta: Number(m[2]), params: leerJson(m[3], `tramo ${m[1]}-${m[2]}`) };
+      }) : [];
+      const r = await agenda("POST", "/series", { ...b, inicio: b.fecha, fin: hasta.value || null, regla: reglaDe(), tramos: lista });
+      avisar(`${r.acciones.length} acciones creadas.`);
+    } else if (nueva) {
+      await agenda("POST", "/acciones", b);
+    } else {
+      if (b.fecha !== a.fecha || b.hora !== a.hora) {
+        const { movidas } = await agenda("POST", `/acciones/${a.id}/mover`, { fecha: b.fecha, hora: b.hora });
+        if (movidas.length > 1) avisar(`Movida, y con ella ${movidas.length - 1} que dependen de esta.`);
+      }
+      const cambios = { titulo: b.titulo, notas: b.notas, area: b.area, params: b.params, duracionMin: b.duracionMin };
+      if (JSON.stringify(b.instruccion) !== JSON.stringify(a.instruccion)) cambios.instruccion = b.instruccion;
+      await agenda("PUT", `/acciones/${a.id}`, cambios);
+    }
+    dlg.close();
+    est.ancla = b.fecha;
+    est.mesMini = b.fecha.slice(0, 7);
     await cargar();
   });
 
-  const botones = accionesDelPanel(a.estado)
-    .filter((b) => !(b === "Ejecutar ahora" || b === "Reintentar") || det.lanzable)
-    .map((b) => h("button", { class: `boton${b === "Resolver" ? " primario verde" : ""}`, onclick: intentar(() => accionDePanel(b, a)) },
-      b === "Resolver" && a.estado === "fallida" ? "Lo hice yo" : b));
-
-  const r = rastroDe(a);
-  const fechas = [
-    ["Tocaba", a.planeado && a.planeado.replace("T", " ")],
-    ["Resuelta el", a.resueltoEl?.replace("T", " ")],
-    ["El flujo actuará", a.programadaPara?.replace("T", " ")],
-    ["Ocurrió", a.ejecutadoEl?.replace("T", " ")],
-  ].filter(([, v]) => v);
-
-  llenar(panel, 
-    h("div", { class: "cabeza-panel" },
-      h("span", { class: "chip", style: { background: colorDe(a.estado) } }, NOMBRE_ESTADO[a.estado]),
-      insigniaDe(a) ? h("span", { class: "insignia-panel" }, insigniaDe(a)) : null,
-      h("span", { class: "hueco" }),
-      h("button", { class: "boton discreto", "aria-label": "Cerrar", onclick: cerrarPanel }, "✕")),
-    a.ultimoError ? h("p", { class: "error-accion" }, "⚠ ", a.ultimoError) : null,
-    h("div", { class: "fila-botones" }, ...botones),
-    h("form", { class: "form-panel", onsubmit: (e) => { e.preventDefault(); guardar(); } },
-      h("label", {}, "Título", titulo),
-      h("div", { class: "dos" }, h("label", {}, "Día", fecha), h("label", {}, "Hora", hora)),
-      h("label", {}, "Área", area),
-      h("label", {}, "Notas", notas),
-      instr.nodo,
-      h("details", {}, h("summary", {}, "Más datos (params)"), h("label", {}, "params (JSON, viajan a n8n)", params)),
+  llenar(dlg, h("form", { class: "form-editor", onsubmit: (e) => { e.preventDefault(); guardar(); } },
+    h("div", { class: "editor-cab" },
+      h("button", { type: "button", class: "icono", title: "Cerrar", onclick: () => dlg.close() }, "✕"),
+      titulo,
       h("button", { type: "submit", class: "boton primario" }, "Guardar")),
-    fechas.length ? h("dl", { class: "fechas" }, ...fechas.flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, v)])) : null,
-    r ? h("p", { class: "nota" }, `Resuelta el ${textoCorto(r.resueltaEl)}, antes de su día (${textoCorto(r.tocaba)}).`) : null,
-    seccionUniones(a, det.vinculos),
-    det.ejecuciones.length
-      ? h("section", { class: "seccion" }, h("h3", {}, "Flujos lanzados"),
-        h("ul", { class: "lista-ej" }, ...det.ejecuciones.map((e) =>
-          h("li", {}, h("b", {}, NOMBRE_EJ[e.estado] || e.estado), ` · ${e.programadaPara?.replace("T", " ") || "a mano"}`, e.error ? h("div", { class: "nota" }, e.error) : null))))
-      : null,
-    h("div", { class: "fila-botones pie" },
-      h("button", { class: "boton peligro", onclick: intentar(async () => {
-        if (!confirm(`¿Borrar «${a.titulo}»?`)) return;
-        await agenda("DELETE", `/acciones/${a.id}`);
-        cerrarPanel();
-        await cargar();
-      }) }, "Borrar acción")),
-  );
-}
-
-async function accionDePanel(boton, a) {
-  if (boton === "Resolver") {
-    const r = await agenda("POST", `/acciones/${a.id}/resolver`);
-    const otras = r.resueltas.length - 1;
-    const ej = r.ejecuciones.filter((e) => e.programadaPara);
-    avisar(["Resuelta.", otras > 0 ? `También ${otras} unida(s) por flujo.` : "", ej.length ? `Flujo armado para ${ej.map((e) => e.programadaPara.replace("T", " ")).join(", ")}.` : ""].filter(Boolean).join(" "));
-  } else if (boton === "Cancelar") {
-    if (!confirm("¿Cancelar esta acción? Si tiene un flujo armado, no se lanzará.")) return;
-    await agenda("POST", `/acciones/${a.id}/cancelar`);
-  } else if (boton === "Reabrir") {
-    await agenda("POST", `/acciones/${a.id}/reabrir`);
-  } else if (boton === "Ejecutar ahora" || boton === "Reintentar") {
-    avisar("Lanzando el flujo…");
-    const ej = await agenda("POST", `/acciones/${a.id}/ejecutar`);
-    avisar(ej.estado === "ok" ? "El flujo ha ido bien." : `El flujo: ${NOMBRE_EJ[ej.estado]}. ${ej.error || ""}`, ej.estado !== "ok");
-  }
-  await cargar();
-}
-
-function seccionUniones(a, vinculos) {
-  const nombreTipo = { "depende-de": "depende de", "movida-desde": "movida desde", flujo: "flujo" };
-  const lista = vinculos.map((v) => {
-    const sale = v.from === a.id;
-    const otra = v.otra;
-    return h("li", {},
-      h("span", { class: "flecha" }, sale ? "→" : "←"),
-      h("button", { class: "enlace", onclick: intentar(() => otra && abrir(otra.id)) }, otra ? `${otra.titulo} (${textoCorto(otra.fecha)})` : "(borrada)"),
-      h("span", { class: "nota" }, ` ${nombreTipo[v.tipo]}${v.instruccion ? ` · ${est.flujos.find((f) => f.id === v.instruccion.flujoId)?.nombre || "flujo"} · ${textoDisparador(v.instruccion.disparador)}` : ""}`),
-      h("button", { class: "boton discreto mini", title: "Quitar unión", onclick: intentar(async () => {
-        await agenda("DELETE", `/vinculos/${v.id}`);
-        await pintarPanel();
-      }) }, "✕"));
-  });
-
-  // Unir con otra acción (de dos meses atrás a cuatro adelante).
-  const destino = h("select", {}, h("option", { value: "" }, "Cargando…"));
-  const tipo = h("select", {},
-    h("option", { value: "flujo" }, "flujo: al resolver esta, se arma el flujo de la otra"),
-    h("option", { value: "depende-de" }, "la otra depende de esta (moverla la arrastra)"),
-    h("option", { value: "movida-desde" }, "solo rastro (movida desde)"));
-  const instr = editorInstruccion(null);
-  const formUnir = h("form", { class: "form-unir", hidden: true, onsubmit: (e) => {
-    e.preventDefault();
-    intentar(async () => {
-      if (!destino.value) throw new Error("Elige con qué acción unirla.");
-      const instruccion = tipo.value === "flujo" ? instr.leer() : null;
-      await agenda("POST", "/vinculos", { from: a.id, to: destino.value, tipo: tipo.value, instruccion });
-      avisar("Unidas.");
-      await pintarPanel();
-    })();
-  } },
-  h("label", {}, "Con", destino), h("label", {}, "Tipo", tipo), instr.nodo,
-  h("button", { type: "submit", class: "boton primario" }, "Unir"));
-  tipo.addEventListener("change", () => { instr.nodo.hidden = tipo.value !== "flujo"; });
-  const abrirUnir = intentar(async () => {
-    formUnir.hidden = !formUnir.hidden;
-    if (formUnir.hidden) return;
-    const desde = sumarDias(a.fecha, -60);
-    const hasta = sumarDias(a.fecha, 120);
-    const otras = (await agenda("GET", `/acciones?desde=${desde}&hasta=${hasta}&lectura=planeado`)).filter((x) => x.id !== a.id);
-    llenar(destino, h("option", { value: "" }, otras.length ? "— elige —" : "No hay otras acciones cerca"),
-      ...otras.map((x) => h("option", { value: x.id }, `${textoCorto(x.fecha)} ${x.fecha.slice(5, 7)}/${x.fecha.slice(0, 4)} · ${x.titulo}`)));
-  });
-
-  return h("section", { class: "seccion" },
-    h("h3", {}, "Uniones"),
-    lista.length ? h("ul", { class: "lista-uniones" }, ...lista) : h("p", { class: "nota" }, "Sin uniones."),
-    h("button", { class: "boton", onclick: abrirUnir }, "Unir con otra acción…"),
-    formUnir);
-}
-
-function pintarNueva(panel, fechaInicial) {
-  const titulo = h("input", { required: true, placeholder: "Publicar en LinkedIn" });
-  const fecha = h("input", { type: "date", value: fechaInicial, required: true });
-  const hora = h("input", { type: "time" });
-  const area = selectorArea(null);
-  const notas = h("textarea", { rows: 3, placeholder: "Apuntes" });
-  const instr = editorInstruccion(null);
-  llenar(panel, 
-    h("div", { class: "cabeza-panel" }, h("h2", {}, "Nueva acción"), h("span", { class: "hueco" }),
-      h("button", { class: "boton discreto", "aria-label": "Cerrar", onclick: cerrarPanel }, "✕")),
-    h("form", { class: "form-panel", onsubmit: (e) => {
-      e.preventDefault();
-      intentar(async () => {
-        const a = await agenda("POST", "/acciones", {
-          titulo: titulo.value, fecha: fecha.value, hora: hora.value || null,
-          area: area.value || null, notas: notas.value, instruccion: instr.leer(),
-        });
-        est.ancla = a.fecha;
-        est.seleccion = a.id;
-        await cargar();
-      })();
-    } },
-    h("label", {}, "Título", titulo),
-    h("div", { class: "dos" }, h("label", {}, "Día", fecha), h("label", {}, "Hora (opcional)", hora)),
-    h("label", {}, "Área", area),
-    h("label", {}, "Notas", notas),
-    instr.nodo,
-    h("button", { type: "submit", class: "boton primario" }, "Crear acción")),
-  );
+    h("div", { class: "editor-filas" },
+      h("div", { class: "fila" }, h("span", { class: "ico" }, "🕘"),
+        h("div", { class: "en-linea" }, fecha, horas, h("label", { class: "en-linea" }, todoDia, "Todo el día"))),
+      nueva ? h("div", { class: "fila" }, h("span", { class: "ico" }, "↻"), h("div", {}, repetir, fin_rep, personalizar)) : null,
+      h("div", { class: "fila" }, h("span", { class: "ico" }, "⚡"), instr.nodo),
+      h("div", { class: "fila" }, h("span", { class: "ico" }, "●"), area),
+      h("div", { class: "fila" }, h("span", { class: "ico" }, "≡"), notas),
+      h("details", { class: "fila" }, h("summary", {}, "Datos de la acción (viajan a n8n)"), params))));
+  dlg.showModal();
   titulo.focus();
 }
 
-// ---------- Series ----------
-let instrSerie;
-function abrirSerie() {
-  const f = $("form-serie");
-  f.reset();
-  f.inicio.value = est.hoy;
-  f.area.replaceChildren(...selectorArea(null).children);
-  instrSerie = editorInstruccion(null);
-  $("instruccion-serie").replaceChildren(instrSerie.nodo);
-  $("error-serie").textContent = "";
-  $("dialogo-serie").showModal();
+// =====================================================================
+// FLUJOS: lienzo de nodos
+// =====================================================================
+const CAJA_W = 230;
+const CAJA_H = 64;
+const lz = { grafo: null, x: 40, y: 40, z: 1, seleccion: null, ajustado: false };
+
+async function cargarLienzo() {
+  await cargarFlujos();
+  lz.grafo = await agenda("GET", "/grafo");
+  colocarSinPosicion();
+  pintarLienzo();
+  if (!lz.ajustado) ajustar();
 }
-$("cancelar-serie").addEventListener("click", () => $("dialogo-serie").close());
-$("form-serie").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const f = e.target;
-  try {
-    const partes = [`FREQ=${f.freq.value}`];
-    if (Number(f.intervalo.value) > 1) partes.push(`INTERVAL=${Number(f.intervalo.value)}`);
-    const dias = [...f.querySelectorAll("[name=dia]:checked")].map((x) => x.value);
-    if (f.freq.value === "WEEKLY" && dias.length) partes.push(`BYDAY=${dias.join(",")}`);
-    if (f.veces.value) partes.push(`COUNT=${Number(f.veces.value)}`);
-    if (!f.veces.value && !f.fin.value) throw new Error("Pon cuántas veces o hasta qué día.");
-    const tramos = f.tramos.value.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
-      const m = /^(\d+)\s*-\s*(\d+)\s*:\s*(.*)$/.exec(l);
-      if (!m) throw new Error(`Tramo mal escrito: «${l}». Ejemplo: 1-2: {"sitio": "A"}`);
-      return { desde: Number(m[1]), hasta: Number(m[2]), params: leerJson(m[3], `tramo ${m[1]}-${m[2]}`) };
-    });
-    const r = await agenda("POST", "/series", {
-      titulo: f.titulo.value, regla: partes.join(";"), inicio: f.inicio.value, fin: f.fin.value || null,
-      hora: f.hora.value || null, area: f.area.value || null, tramos, instruccion: instrSerie.leer(),
-    });
-    $("dialogo-serie").close();
-    avisar(`Serie creada: ${r.acciones.length} acciones.`);
-    est.ancla = f.inicio.value;
-    await cargar();
-  } catch (err) {
-    $("error-serie").textContent = err.message;
+
+/** Las cajas sin posición se ordenan solas: acciones por niveles de unión y fecha; flujos a la derecha. */
+function colocarSinPosicion() {
+  const g = lz.grafo;
+  const pos = g.posiciones;
+  const nivel = new Map();
+  const nivelDe = (id, vistos = new Set()) => {
+    if (nivel.has(id)) return nivel.get(id);
+    if (vistos.has(id)) return 0;
+    vistos.add(id);
+    const entradas = g.vinculos.filter((v) => v.to === id);
+    const n = entradas.length ? 1 + Math.max(...entradas.map((v) => nivelDe(v.from, vistos))) : 0;
+    nivel.set(id, n);
+    return n;
+  };
+  const columnas = new Map();
+  for (const a of [...g.acciones].sort((x, y) => x.fecha.localeCompare(y.fecha))) {
+    if (pos[a.id]) continue;
+    const n = nivelDe(a.id);
+    const fila = columnas.get(n) ?? Object.values(pos).filter((p) => Math.abs(p.x - (40 + n * 300)) < 10).length;
+    pos[a.id] = { x: 40 + n * 300, y: 40 + fila * 100 };
+    columnas.set(n, fila + 1);
   }
+  const maxNivel = Math.max(0, ...[...nivel.values()]);
+  let fila = 0;
+  for (const f of g.flujos) {
+    if (pos[f.id]) continue;
+    pos[f.id] = { x: 40 + (maxNivel + 1) * 300 + 40, y: 40 + fila++ * 100 };
+  }
+}
+
+function aplicarVista() {
+  $("mundo").style.transform = `translate(${lz.x}px, ${lz.y}px) scale(${lz.z})`;
+  $("lienzo").style.backgroundSize = `${20 * lz.z}px ${20 * lz.z}px`;
+  $("lienzo").style.backgroundPosition = `${lz.x}px ${lz.y}px`;
+}
+function ajustar() {
+  const pos = Object.values(lz.grafo.posiciones);
+  const caja = $("lienzo").getBoundingClientRect();
+  if (!pos.length || !caja.width) return aplicarVista();
+  const minX = Math.min(...pos.map((p) => p.x));
+  const minY = Math.min(...pos.map((p) => p.y));
+  const maxX = Math.max(...pos.map((p) => p.x)) + CAJA_W;
+  const maxY = Math.max(...pos.map((p) => p.y)) + CAJA_H;
+  lz.z = Math.max(0.3, Math.min(1.2, Math.min((caja.width - 80) / (maxX - minX), (caja.height - 80) / (maxY - minY))));
+  lz.x = (caja.width - (maxX - minX) * lz.z) / 2 - minX * lz.z;
+  lz.y = (caja.height - (maxY - minY) * lz.z) / 2 - minY * lz.z;
+  lz.ajustado = true;
+  aplicarVista();
+}
+function zoomEn(factor, cx, cy) {
+  const z = Math.max(0.25, Math.min(2, lz.z * factor));
+  lz.x = cx - ((cx - lz.x) * z) / lz.z;
+  lz.y = cy - ((cy - lz.y) * z) / lz.z;
+  lz.z = z;
+  aplicarVista();
+}
+$("zoom-mas").addEventListener("click", () => { const r = $("lienzo").getBoundingClientRect(); zoomEn(1.2, r.width / 2, r.height / 2); });
+$("zoom-menos").addEventListener("click", () => { const r = $("lienzo").getBoundingClientRect(); zoomEn(1 / 1.2, r.width / 2, r.height / 2); });
+$("zoom-ajustar").addEventListener("click", ajustar);
+$("lienzo").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  const r = $("lienzo").getBoundingClientRect();
+  // Ctrl/⌘ + rueda (o pellizcar en el trackpad) acerca y aleja; la rueda sola mueve el lienzo.
+  if (e.ctrlKey || e.metaKey) {
+    zoomEn(e.deltaY < 0 ? 1.1 : 1 / 1.1, e.clientX - r.left, e.clientY - r.top);
+  } else {
+    lz.x -= e.deltaX;
+    lz.y -= e.deltaY;
+    aplicarVista();
+  }
+}, { passive: false });
+// Arrastrar el fondo mueve el lienzo.
+$("lienzo").addEventListener("pointerdown", (e) => {
+  if (e.target !== $("lienzo") && e.target !== $("mundo") && e.target !== $("cables") && e.target.id !== "cajas") return;
+  const x0 = lz.x;
+  const y0 = lz.y;
+  $("lienzo").classList.add("moviendo");
+  arrastrar(e, {
+    alMover(ev, dx, dy) { lz.x = x0 + dx; lz.y = y0 + dy; aplicarVista(); },
+    alSoltar(ev, movido) {
+      $("lienzo").classList.remove("moviendo");
+      if (!movido) seleccionar(null);
+    },
+  });
 });
 
-// ---------- Registro ----------
+/** Un sitio libre cerca del centro de lo que se ve, para una caja nueva. */
+function huecoLibre() {
+  const r = $("lienzo").getBoundingClientRect();
+  const c = aMundo(r.left + r.width / 2, r.top + r.height / 2);
+  const ocupado = (x, y) => Object.values(lz.grafo.posiciones).some((p) => Math.abs(p.x - x) < CAJA_W + 20 && Math.abs(p.y - y) < CAJA_H + 20);
+  let x = Math.round((c.x - CAJA_W / 2) / 10) * 10;
+  let y = Math.round((c.y - CAJA_H / 2) / 10) * 10;
+  for (let i = 0; i < 40 && ocupado(x, y); i++) y += CAJA_H + 30;
+  return { x, y };
+}
+
+/** Punto del mundo bajo el puntero. */
+function aMundo(cx, cy) {
+  const r = $("lienzo").getBoundingClientRect();
+  return { x: (cx - r.left - lz.x) / lz.z, y: (cy - r.top - lz.y) / lz.z };
+}
+const salida = (id) => ({ x: lz.grafo.posiciones[id].x + CAJA_W, y: lz.grafo.posiciones[id].y + CAJA_H / 2 });
+const entrada = (id) => ({ x: lz.grafo.posiciones[id].x, y: lz.grafo.posiciones[id].y + CAJA_H / 2 });
+
+/** Uniones que se dibujan: vínculos entre acciones y "acción → flujo" (su instrucción). */
+function cablesDelGrafo() {
+  const g = lz.grafo;
+  const hay = (id) => Boolean(g.posiciones[id]);
+  const cables = g.vinculos.filter((v) => hay(v.from) && hay(v.to)).map((v) => ({
+    clave: `v:${v.id}`, tipo: v.tipo, desde: v.from, hasta: v.to, vinculo: v,
+    texto: v.tipo === "flujo" ? (v.instruccion ? `⚡ ${nombreFlujo(v.instruccion.flujoId)} · ${textoDisparador(v.instruccion.disparador)}` : "flujo (sin elegir)")
+      : v.tipo === "depende-de" ? "depende de" : "rastro",
+  }));
+  for (const a of g.acciones) {
+    if (a.instruccion && hay(a.id) && hay(a.instruccion.flujoId)) {
+      cables.push({ clave: `i:${a.id}`, tipo: "instruccion", desde: a.id, hasta: a.instruccion.flujoId, accion: a, texto: textoDisparador(a.instruccion.disparador) });
+    }
+  }
+  return cables;
+}
+
+function pintarLienzo() {
+  const g = lz.grafo;
+  const cables = cablesDelGrafo();
+  const svg = $("cables");
+  const NS = "http://www.w3.org/2000/svg";
+  const s = (tag, attrs) => {
+    const e = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+    return e;
+  };
+  svg.replaceChildren(s("defs", {}));
+  svg.firstChild.innerHTML = '<marker id="punta" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8a8a"/></marker>';
+  const etiquetas = [];
+  for (const c of cables) {
+    const a = salida(c.desde);
+    const b = entrada(c.hasta);
+    const d = curva(a.x, a.y, b.x, b.y);
+    const elegido = lz.seleccion?.clave === c.clave;
+    svg.append(s("path", { d, class: "toque", "data-clave": c.clave }));
+    svg.append(s("path", { d, class: `cable ${c.tipo}${elegido ? " elegido" : ""}`, "marker-end": "url(#punta)" }));
+    etiquetas.push(h("button", {
+      class: `etiqueta-cable ${c.tipo}${elegido ? " elegido" : ""}`,
+      style: { left: `${(a.x + b.x) / 2}px`, top: `${(a.y + b.y) / 2}px` },
+      onclick: () => seleccionar({ ...c }),
+    }, c.texto));
+  }
+  for (const p of svg.querySelectorAll(".toque")) {
+    p.addEventListener("click", () => seleccionar(cables.find((c) => c.clave === p.dataset.clave)));
+  }
+  const cajas = [
+    ...g.acciones.filter((a) => g.posiciones[a.id]).map(cajaAccion),
+    ...g.flujos.filter((f) => g.posiciones[f.id]).map(cajaFlujo),
+  ];
+  llenar($("cajas"), ...cajas, ...etiquetas);
+  $("lienzo-vacio").hidden = cajas.length > 0;
+  aplicarVista();
+}
+
+function caja(id, clase, icono, titulo, sub, conSalida) {
+  const p = lz.grafo.posiciones[id];
+  const el = h("div", {
+    class: `caja ${clase}${lz.seleccion?.id === id ? " elegida" : ""}`,
+    style: { left: `${p.x}px`, top: `${p.y}px`, width: `${CAJA_W}px`, height: `${CAJA_H}px` },
+    dataset: { id },
+  },
+  h("span", { class: "puerto entrada", title: "Entrada" }),
+  h("span", { class: "icono-caja" }, icono),
+  h("div", { class: "textos-caja" }, h("b", {}, titulo), h("small", {}, sub)),
+  conSalida ? h("span", { class: "puerto salida", title: "Arrastra para unir" }) : null);
+  // Mover la caja.
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.classList.contains("salida")) return;
+    e.stopPropagation();
+    const x0 = p.x;
+    const y0 = p.y;
+    arrastrar(e, {
+      alMover(ev, dx, dy) {
+        p.x = Math.round((x0 + dx / lz.z) / 10) * 10;
+        p.y = Math.round((y0 + dy / lz.z) / 10) * 10;
+        pintarLienzo();
+      },
+      alSoltar: intentar(async (ev, movido) => {
+        if (!movido) return seleccionar({ id, clave: `n:${id}`, caja: clase });
+        await agenda("PUT", "/lienzo", { [id]: p });
+      }),
+    });
+  });
+  // Tirar un cable desde la salida.
+  el.querySelector(".salida")?.addEventListener("pointerdown", (e) => {
+    e.stopPropagation();
+    const NS = "http://www.w3.org/2000/svg";
+    const temp = document.createElementNS(NS, "path");
+    temp.setAttribute("class", "cable temporal");
+    $("cables").append(temp);
+    const a = salida(id);
+    arrastrar(e, {
+      alMover(ev) {
+        const b = aMundo(ev.clientX, ev.clientY);
+        temp.setAttribute("d", curva(a.x, a.y, b.x, b.y));
+        for (const c of document.querySelectorAll(".caja.destino")) c.classList.remove("destino");
+        document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => n.classList?.contains("caja") && n.dataset.id !== id)?.classList.add("destino");
+      },
+      alSoltar: intentar(async (ev) => {
+        temp.remove();
+        for (const c of document.querySelectorAll(".caja.destino")) c.classList.remove("destino");
+        const otra = document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => n.classList?.contains("caja") && n.dataset.id !== id);
+        if (otra) await conectar(id, otra.dataset.id, ev);
+      }),
+    });
+  });
+  return el;
+}
+
+function cajaAccion(a) {
+  return caja(a.id, `accion estado-${a.estado}`, "◆", a.titulo,
+    `${textoCorto(a.fecha)}${a.hora ? " " + a.hora : ""} · ${NOMBRE_ESTADO[a.estado]}${insigniaDe(a) ? " · " + insigniaDe(a) : ""}`, true);
+}
+function cajaFlujo(f) {
+  const ok = /^https?:\/\//i.test(f.webhookUrl) || (est.n8n && f.webhookUrl !== undefined);
+  return caja(f.id, "flujo", "⚡", f.nombre, `n8n · ${f.webhookUrl ? (ok ? "webhook" : "sin N8N_URL") : "sin webhook"}`, false);
+}
+
+async function conectar(desdeId, hastaId, ev) {
+  const g = lz.grafo;
+  const flujo = g.flujos.find((f) => f.id === hastaId);
+  const accion = g.acciones.find((a) => a.id === desdeId);
+  if (flujo) {
+    const instruccion = { flujoId: flujo.id, payload: accion.instruccion?.payload ?? {}, disparador: accion.instruccion?.disparador ?? { tipo: "dia-destino" } };
+    await agenda("PUT", `/acciones/${desdeId}`, { instruccion });
+    avisar(`«${accion.titulo}» lanzará ${flujo.nombre}.`);
+    await cargarLienzo();
+    return seleccionar({ clave: `i:${desdeId}`, tipo: "instruccion", desde: desdeId, hasta: flujo.id });
+  }
+  // Acción → acción: elegir qué tipo de unión.
+  const menu = h("div", { class: "menu-union", style: { left: `${ev.clientX}px`, top: `${ev.clientY}px` } },
+    h("b", {}, "¿Qué hace esta unión?"),
+    h("button", { onclick: () => elegir("flujo") }, h("strong", {}, "⚡ Flujo"), h("small", {}, "Al resolver la primera, se arma el flujo de la segunda")),
+    h("button", { onclick: () => elegir("depende-de") }, h("strong", {}, "⇢ Depende de"), h("small", {}, "Si mueves la primera, la segunda se mueve igual")),
+    h("button", { onclick: () => elegir("movida-desde") }, h("strong", {}, "⋯ Solo rastro"), h("small", {}, "Recuerda de dónde viene; no hace nada")));
+  const fuera = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener("pointerdown", fuera); } };
+  setTimeout(() => document.addEventListener("pointerdown", fuera));
+  document.body.append(menu);
+  const elegir = intentar(async (tipo) => {
+    menu.remove();
+    document.removeEventListener("pointerdown", fuera);
+    const instruccion = tipo === "flujo" && est.flujos.length === 1
+      ? { flujoId: est.flujos[0].id, payload: {}, disparador: { tipo: "dia-destino" } } : null;
+    const v = await agenda("POST", "/vinculos", { from: desdeId, to: hastaId, tipo, instruccion });
+    await cargarLienzo();
+    seleccionar(cablesDelGrafo().find((c) => c.clave === `v:${v.id}`));
+  });
+}
+
+// ---------- Inspector (panel derecho del lienzo) ----------
+function seleccionar(sel) {
+  lz.seleccion = sel;
+  pintarLienzo();
+  const ins = $("inspector");
+  if (!sel) { ins.hidden = true; return; }
+  ins.hidden = false;
+  const cerrar = h("button", { class: "icono", title: "Cerrar", onclick: () => seleccionar(null) }, "✕");
+  const g = lz.grafo;
+
+  if (sel.clave?.startsWith("n:") && sel.caja === "flujo") return inspectorFlujo(g.flujos.find((f) => f.id === sel.id), cerrar);
+  if (sel.clave?.startsWith("n:")) {
+    const a = g.acciones.find((x) => x.id === sel.id);
+    const unida = g.vinculos.some((v) => v.from === a.id || v.to === a.id) || a.instruccion;
+    llenar(ins,
+      h("div", { class: "ins-cab" }, h("span", { class: "chip", style: { background: colorDe(a.estado) } }, NOMBRE_ESTADO[a.estado]), h("span", { class: "hueco" }), cerrar),
+      h("h2", {}, a.titulo),
+      h("p", { class: "suave" }, `${textoFecha(a.fecha)} · ${textoHoras(a)}`),
+      a.ultimoError ? h("p", { class: "ficha-error" }, a.ultimoError) : null,
+      h("p", { class: "nota" }, "Arrastra desde el punto de la derecha hasta un flujo (⚡) para que lo lance, o hasta otra acción para unirlas."),
+      h("div", { class: "ficha-botones" },
+        h("button", { class: "boton", onclick: intentar(async () => {
+          est.ancla = a.fecha;
+          est.mesMini = a.fecha.slice(0, 7);
+          await irA("calendario");
+        }) }, "Ver en el calendario"),
+        h("button", { class: "boton", onclick: () => abrirEditor(a) }, "Editar"),
+        unida ? null : h("button", { class: "boton discreto", onclick: intentar(async () => {
+          await agenda("PUT", "/lienzo", { [a.id]: null });
+          seleccionar(null);
+          await cargarLienzo();
+        }) }, "Quitar del lienzo")));
+    return;
+  }
+
+  // Un cable.
+  const desde = g.acciones.find((x) => x.id === sel.desde);
+  const hastaA = g.acciones.find((x) => x.id === sel.hasta);
+  const hastaF = g.flujos.find((x) => x.id === sel.hasta);
+  const cab = h("div", { class: "ins-cab" }, h("b", {}, sel.tipo === "instruccion" ? "Acción → flujo" : { flujo: "Unión de flujo", "depende-de": "Depende de", "movida-desde": "Rastro" }[sel.tipo]), h("span", { class: "hueco" }), cerrar);
+  const ruta = h("p", { class: "ruta" }, desde?.titulo || "?", " → ", hastaA?.titulo || (hastaF ? `⚡ ${hastaF.nombre}` : "?"));
+  if (sel.tipo === "instruccion") {
+    const instr = editorInstruccion(desde.instruccion, { conQuitar: false });
+    llenar(ins, cab, ruta,
+      h("p", { class: "nota" }, "Cuando resuelvas esta acción, el flujo quedará armado para su día."),
+      instr.nodo,
+      h("div", { class: "ficha-botones" },
+        h("button", { class: "boton peligro", onclick: intentar(async () => {
+          await agenda("PUT", `/acciones/${desde.id}`, { instruccion: null });
+          seleccionar(null);
+          await cargarLienzo();
+        }) }, "Quitar"),
+        h("span", { class: "hueco" }),
+        h("button", { class: "boton primario", onclick: intentar(async () => {
+          await agenda("PUT", `/acciones/${desde.id}`, { instruccion: instr.leer() });
+          avisar("Guardado.");
+          await cargarLienzo();
+          seleccionar(sel);
+        }) }, "Guardar")));
+    return;
+  }
+  const v = sel.vinculo || g.vinculos.find((x) => `v:${x.id}` === sel.clave);
+  const instr = v.tipo === "flujo" ? editorInstruccion(v.instruccion, { conQuitar: false }) : null;
+  llenar(ins, cab, ruta,
+    h("p", { class: "nota" }, {
+      flujo: "Al resolver la primera, la segunda queda resuelta y su flujo armado para su día.",
+      "depende-de": "Si mueves la primera, la segunda se mueve lo mismo.",
+      "movida-desde": "Solo deja el rastro; no mueve ni lanza nada.",
+    }[v.tipo]),
+    instr ? instr.nodo : null,
+    h("div", { class: "ficha-botones" },
+      h("button", { class: "boton peligro", onclick: intentar(async () => {
+        await agenda("DELETE", `/vinculos/${v.id}`);
+        seleccionar(null);
+        await cargarLienzo();
+      }) }, "Quitar unión"),
+      h("span", { class: "hueco" }),
+      instr ? h("button", { class: "boton primario", onclick: intentar(async () => {
+        await agenda("PUT", `/vinculos/${v.id}`, { instruccion: instr.leer() });
+        avisar("Guardado.");
+        await cargarLienzo();
+        seleccionar(cablesDelGrafo().find((c) => c.clave === `v:${v.id}`));
+      }) }, "Guardar") : null));
+}
+
+function inspectorFlujo(f, cerrar) {
+  const ins = $("inspector");
+  const nombre = h("input", { value: f?.nombre || "", placeholder: "publicar-linkedin", required: true });
+  const webhook = h("input", { value: f?.webhookUrl || "", placeholder: "https://tu-n8n/webhook/…" });
+  const token = h("input", { placeholder: f?.tieneToken ? "(se mantiene el actual)" : "(opcional)", autocomplete: "off" });
+  const espera = h("input", { type: "number", min: 1, max: 300, value: f ? Math.round(f.timeoutMs / 1000) : 30, class: "corto" });
+  llenar(ins,
+    h("div", { class: "ins-cab" }, h("b", {}, f ? "Flujo de n8n" : "Nuevo flujo de n8n"), h("span", { class: "hueco" }), cerrar),
+    h("form", { class: "form-ins", onsubmit: (e) => {
+      e.preventDefault();
+      intentar(async () => {
+        const cuerpo = { nombre: nombre.value, webhookUrl: webhook.value, timeoutMs: Number(espera.value) * 1000 };
+        if (token.value || !f) cuerpo.token = token.value;
+        const g = f ? await agenda("PUT", `/flujos/${f.id}`, cuerpo) : await agenda("POST", "/flujos", cuerpo);
+        if (!f) {
+          await agenda("PUT", "/lienzo", { [g.id]: huecoLibre() });
+        }
+        avisar("Flujo guardado.");
+        await cargarLienzo();
+        seleccionar({ id: g.id, clave: `n:${g.id}`, caja: "flujo" });
+      })();
+    } },
+    h("label", {}, "Nombre", nombre),
+    h("label", {}, "Webhook de n8n", webhook),
+    h("p", { class: "nota" }, "URL completa, o solo /webhook/… si Flow tiene N8N_URL."),
+    h("label", {}, "Token (cabecera X-Agenda-Token)", token),
+    h("label", { class: "en-linea" }, "Espera máxima ", espera, " s"),
+    h("div", { class: "ficha-botones" },
+      f ? h("button", { type: "button", class: "boton peligro", onclick: intentar(async () => {
+        if (!confirm(`¿Borrar el flujo «${f.nombre}»?`)) return;
+        await agenda("DELETE", `/flujos/${f.id}`);
+        seleccionar(null);
+        await cargarLienzo();
+      }) }, "Borrar") : null,
+      h("span", { class: "hueco" }),
+      h("button", { type: "submit", class: "boton primario" }, "Guardar"))));
+  ins.hidden = false;
+  nombre.focus();
+}
+
+$("nuevo-flujo").addEventListener("click", () => {
+  lz.seleccion = null;
+  pintarLienzo();
+  inspectorFlujo(null, h("button", { class: "icono", title: "Cerrar", onclick: () => seleccionar(null) }, "✕"));
+});
+
+// Buscar una acción para ponerla en el lienzo.
+let temporizadorBusqueda;
+$("buscar-accion").addEventListener("input", () => {
+  clearTimeout(temporizadorBusqueda);
+  temporizadorBusqueda = setTimeout(intentar(async () => {
+    const lista = await agenda("GET", `/buscar?q=${encodeURIComponent($("buscar-accion").value)}`);
+    const caja = $("resultados-busqueda");
+    caja.hidden = false;
+    llenar(caja, ...(lista.length ? lista.map((a) => h("button", { onclick: intentar(async () => {
+      await agenda("POST", `/acciones/${a.id}/a-lienzo`, huecoLibre());
+      caja.hidden = true;
+      $("buscar-accion").value = "";
+      await cargarLienzo();
+    }) }, h("i", { style: { background: colorDe(a.estado) } }), `${textoCorto(a.fecha)} · ${a.titulo}`))
+      : [h("p", { class: "nota" }, "No hay acciones con ese nombre.")]));
+  }), 200);
+});
+$("buscar-accion").addEventListener("focus", () => $("buscar-accion").dispatchEvent(new Event("input")));
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest(".buscador")) $("resultados-busqueda").hidden = true;
+});
+
+// =====================================================================
+// REGISTRO
+// =====================================================================
 const NOMBRE_EJ = {
   programada: "Programada", lanzada: "Lanzándose", ok: "Hecha", error: "Error",
-  timeout: "Sin respuesta", parcial: "Parcial", perdida: "Perdida (Flow estaba apagado)", cancelada: "Cancelada",
+  timeout: "Sin respuesta", parcial: "Parcial", perdida: "Perdida (Flow apagado)", cancelada: "Cancelada",
 };
 async function pintarRegistro() {
   const lista = await agenda("GET", "/ejecuciones");
+  contarAvisos();
   const cont = $("registro");
   if (!lista.length) {
-    llenar(cont, h("p", { class: "nota" }, "Todavía no hay flujos armados. Se arman al resolver una acción que tenga flujo."));
+    llenar(cont, h("p", { class: "vacio" }, "Aún no hay flujos armados. Se arman al resolver una acción unida a un flujo."));
     return;
   }
-  const accion = (texto, ruta, peligro = false) => h("button", { class: `boton mini${peligro ? " peligro" : ""}`, onclick: intentar(async () => {
+  const boton = (texto, ruta, peligro = false) => h("button", { class: `boton mini${peligro ? " peligro" : ""}`, onclick: intentar(async () => {
     const ej = await agenda("POST", ruta);
     if (ej.estado && ej.estado !== "cancelada") avisar(ej.estado === "ok" ? "El flujo ha ido bien." : `${NOMBRE_EJ[ej.estado]}. ${ej.error || ""}`, ej.estado !== "ok");
     await pintarRegistro();
   }) }, texto);
   llenar(cont, h("table", {},
     h("thead", {}, h("tr", {}, ...["Cuándo", "Acción", "Flujo", "Estado", "Detalle", ""].map((t) => h("th", {}, t)))),
-    h("tbody", {}, ...lista.map((e) => h("tr", { class: `ej-${e.estado}` },
-      h("td", {}, e.programadaPara?.replace("T", " ") || "a mano", e.intentos > 1 ? h("div", { class: "nota" }, `${e.intentos} intentos`) : null),
+    h("tbody", {}, ...lista.map((e) => h("tr", {},
+      h("td", { class: "cuando" }, e.programadaPara?.replace("T", " ") || "a mano", e.intentos > 1 ? h("div", { class: "nota" }, `${e.intentos} intentos`) : null),
       h("td", {}, h("button", { class: "enlace", onclick: intentar(async () => {
-        document.querySelector("[data-vista=calendario]").click();
-        if (e.fecha) est.ancla = e.fecha;
-        await abrir(e.accionId);
+        if (e.fecha) { est.ancla = e.fecha; est.mesMini = e.fecha.slice(0, 7); }
+        await irA("calendario");
       }) }, e.titulo)),
-      h("td", {}, e.flujo),
+      h("td", {}, `⚡ ${e.flujo}`),
       h("td", {}, h("span", { class: `estado-ej ${e.estado}` }, NOMBRE_EJ[e.estado] || e.estado)),
       h("td", { class: "detalle" }, e.error || (e.terminada ? `terminó ${e.terminada.replace("T", " ")}` : "")),
       h("td", { class: "botones-ej" },
-        ["programada", "perdida"].includes(e.estado) ? accion("Lanzar ahora", `/ejecuciones/${e.id}/lanzar`) : null,
-        ["error", "timeout", "parcial"].includes(e.estado) ? accion("Reintentar", `/ejecuciones/${e.id}/lanzar`) : null,
-        ["programada", "perdida", "error", "timeout", "parcial"].includes(e.estado) ? accion("Descartar", `/ejecuciones/${e.id}/descartar`, true) : null),
-    ))),
+        ["programada", "perdida"].includes(e.estado) ? boton("Lanzar ahora", `/ejecuciones/${e.id}/lanzar`) : null,
+        ["error", "timeout", "parcial"].includes(e.estado) ? boton("Reintentar", `/ejecuciones/${e.id}/lanzar`) : null,
+        ["programada", "perdida", "error", "timeout", "parcial"].includes(e.estado) ? boton("Descartar", `/ejecuciones/${e.id}/descartar`, true) : null)))),
   ));
 }
-$("refrescar-registro").addEventListener("click", intentar(pintarRegistro));
-
-// ---------- Flujos ----------
-async function pintarFlujos() {
-  await cargarFlujos();
-  const cont = $("flujos");
-  llenar(cont, ...(est.flujos.length ? est.flujos.map((f) => h("div", { class: "tarjeta flujo" },
-    h("b", {}, f.nombre),
-    h("div", { class: "nota" }, f.webhookUrl || "(sin webhook)", " · ", f.tieneToken ? "con token" : "sin token", ` · espera ${Math.round(f.timeoutMs / 1000)} s`),
-    h("div", { class: "fila-botones" },
-      h("button", { class: "boton mini", onclick: () => editarFlujo(f) }, "Editar"),
-      h("button", { class: "boton mini peligro", onclick: intentar(async () => {
-        if (!confirm(`¿Borrar el flujo «${f.nombre}»?`)) return;
-        await agenda("DELETE", `/flujos/${f.id}`);
-        await pintarFlujos();
-      }) }, "Borrar")))) : [h("p", { class: "nota" }, "Aún no hay flujos.")]));
-}
-function editarFlujo(f) {
-  const form = $("form-flujo");
-  form.flujoId.value = f?.id || "";
-  form.nombre.value = f?.nombre || "";
-  form.webhookUrl.value = f?.webhookUrl || "";
-  form.token.value = "";
-  form.token.placeholder = f?.tieneToken ? "(se mantiene el actual)" : "(opcional)";
-  form.timeout.value = f ? Math.round(f.timeoutMs / 1000) : 30;
-  $("titulo-form-flujo").textContent = f ? `Editar «${f.nombre}»` : "Nuevo flujo";
-  $("cancelar-flujo").hidden = !f;
-  if (f) form.nombre.focus();
-}
-$("cancelar-flujo").addEventListener("click", () => editarFlujo(null));
-$("form-flujo").addEventListener("submit", intentar(async (e) => {
-  e.preventDefault();
-  const form = e.target;
-  const cuerpo = { nombre: form.nombre.value, webhookUrl: form.webhookUrl.value, timeoutMs: Number(form.timeout.value) * 1000 };
-  if (form.token.value || !form.flujoId.value) cuerpo.token = form.token.value;
-  if (form.flujoId.value) await agenda("PUT", `/flujos/${form.flujoId.value}`, cuerpo);
-  else await agenda("POST", "/flujos", cuerpo);
-  avisar("Flujo guardado.");
-  editarFlujo(null);
-  await pintarFlujos();
-}));
 
 // ---------- Arranque ----------
 arrancar().catch(() => {});
-// Refresca cada minuto (el reloj del servidor puede haber lanzado algo).
-setInterval(() => {
-  // Solo la rejilla: el panel no se repinta para no perder lo que estés escribiendo.
-  if (!$("pantalla-agenda").hidden && !$("vista-calendario").hidden) cargar(false).catch(() => {});
+// Cada minuto: la línea de "ahora" y lo que haya lanzado el reloj del servidor.
+setInterval(async () => {
+  if ($("pantalla-agenda").hidden || est.vista !== "calendario" || !$("ficha").hidden || $("editor").open) return;
+  try {
+    est.ahora = (await agenda("GET", "/estado")).ahora;
+    await cargar();
+  } catch { /* sin conexión: se reintenta en el siguiente minuto */ }
 }, 60_000);

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 
-const VACIO = () => ({ version: 1, acciones: [], vinculos: [], series: [], flujos: [], ejecuciones: [] });
+const VACIO = () => ({ version: 1, acciones: [], vinculos: [], series: [], flujos: [], ejecuciones: [], lienzo: {} });
 
 export function crearAlmacen(ruta = null) {
   let datos = VACIO();

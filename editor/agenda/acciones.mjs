@@ -15,6 +15,12 @@ function objeto(x, nombre) {
 function texto(x, max) {
   return typeof x === "string" ? x.slice(0, max) : "";
 }
+/** Duración del bloque en el calendario (minutos, de 15 en 15; 60 por defecto). */
+function minutos(x) {
+  const n = Number.parseInt(x ?? 60, 10);
+  if (!Number.isFinite(n)) return 60;
+  return Math.max(15, Math.min(24 * 60, Math.round(n / 15) * 15));
+}
 function buscar(d, id) {
   const a = d.acciones.find((x) => x.id === id);
   if (!a) throw new ErrorAgenda("No existe esa acción.", 404);
@@ -35,12 +41,14 @@ export function insertarAccion(d, input, ahora = null) {
   const area = input.area || null;
   if (area && !AREAS.includes(area)) throw new ErrorAgenda("Área desconocida.", 400);
   const duracionDias = Math.max(1, Math.min(366, Number.parseInt(input.duracionDias ?? 1, 10) || 1));
+  const duracionMin = minutos(input.duracionMin);
   const accion = {
     id: nuevoId("t"),
     titulo,
     fecha: input.fecha,
     hora,
     duracionDias,
+    duracionMin,
     estado: "pendiente",
     planeado: normalizarFecha(input.fecha, hora),
     resueltoEl: null,
@@ -236,6 +244,7 @@ export function editarAccion(db, id, cambios, ahora) {
     }
     if (c.contexto !== undefined) a.contexto = objeto(c.contexto, "contexto");
     if (c.params !== undefined) a.params = objeto(c.params, "params");
+    if (c.duracionMin !== undefined) a.duracionMin = minutos(c.duracionMin);
     if (c.duracionDias !== undefined) a.duracionDias = Math.max(1, Math.min(366, Number.parseInt(c.duracionDias, 10) || 1));
     if (c.instruccion !== undefined) {
       a.instruccion = validarInstruccion(c.instruccion, d.flujos);

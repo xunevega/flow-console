@@ -20,7 +20,9 @@ import { ejecutar, construirPayload, descartarEjecucion } from "../agenda/execut
 import { crearApp } from "../server.mjs";
 import {
   colorDe, insigniaDe, agruparPorSemana, accionesDelPanel, rastroDe, COLOR_AREA, COLOR_ESTADO,
+  colocarEnDia, diasVisibles, textoHoras,
 } from "../public/agenda-derivar.js";
+import { editarVinculo } from "../agenda/vinculos.mjs";
 
 const relativo = (offsetMinutos) => ({ tipo: "relativo", offsetMinutos });
 
@@ -504,5 +506,67 @@ describe("pantalla", () => {
   test("rastro movida-desde", () => {
     assert.deepEqual(rastroDe({ resueltoEl: "2026-12-11T18:00", planeado: "2026-12-15T09:00" }), { resueltaEl: "2026-12-11", tocaba: "2026-12-15" });
     assert.equal(rastroDe({ resueltoEl: "2026-12-15T18:00", planeado: "2026-12-15T09:00" }), null);
+  });
+  test("bloques solapados se reparten en columnas, como en un calendario", () => {
+    const b = colocarEnDia([
+      { hora: "09:00", duracionMin: 60 }, { hora: "09:30", duracionMin: 60 }, { hora: "10:30" }, { hora: null },
+    ]);
+    assert.deepEqual(b.map((x) => [x.inicio, x.col, x.cols]), [[540, 0, 2], [570, 1, 2], [630, 0, 1]]);
+  });
+  test("días visibles: día, semana de lunes y mes de 6 semanas", () => {
+    assert.deepEqual(diasVisibles("dia", "2026-12-09"), ["2026-12-09"]);
+    assert.equal(diasVisibles("semana", "2026-12-09")[0], "2026-12-07");
+    const mes = diasVisibles("mes", "2026-12-20");
+    assert.equal(mes.length, 42);
+    assert.equal(mes[0], "2026-11-30");
+  });
+  test("texto de horas del bloque", () => {
+    assert.equal(textoHoras({ hora: "09:00", duracionMin: 90 }), "09:00 – 10:30");
+    assert.equal(textoHoras({ hora: null }), "Todo el día");
+  });
+});
+
+describe("calendario y lienzo", () => {
+  test("la duración del bloque va de 15 en 15 y por defecto es una hora", () => {
+    const db = crearAlmacen();
+    assert.equal(crearAccion(db, { titulo: "x", fecha: "2026-12-15", hora: "09:00" }).duracionMin, 60);
+    const a = crearAccion(db, { titulo: "x", fecha: "2026-12-15", hora: "09:00", duracionMin: 50 });
+    assert.equal(a.duracionMin, 45);
+    assert.equal(editarAccion(db, a.id, { duracionMin: 120 }, "2026-12-09T10:00").duracionMin, 120);
+  });
+  test("cambiar la instrucción de una unión rearma el flujo del destino", () => {
+    const db = crearAlmacen();
+    const f = crearFlujo(db, { nombre: "x", webhookUrl: "https://n8n.test/x" });
+    const a = crearAccion(db, { titulo: "A", fecha: "2026-12-11" });
+    const b = crearAccion(db, { titulo: "B", fecha: "2026-12-15", hora: "14:00" });
+    const v = crearVinculo(db, { from: a.id, to: b.id, tipo: "flujo", instruccion: { flujoId: f.id, payload: {}, disparador: { tipo: "dia-destino" } } });
+    resolverAccion(db, a.id, "2026-12-11T18:00");
+    editarVinculo(db, v.id, { instruccion: { flujoId: f.id, payload: { ref: "1.jpg" }, disparador: relativo(-120) } });
+    const ej = ejecucionDe(db, b.id);
+    assert.equal(ej.programadaPara, "2026-12-15T12:00");
+    assert.equal(ej.instruccion.payload.ref, "1.jpg");
+    assert.equal(obtenerAccion(db, b.id).programadaPara, "2026-12-15T12:00");
+  });
+  test("API del lienzo: grafo, posiciones y buscar", async () => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "flow-lienzo-"));
+    const app = crearApp({ clave: "secreta", dataDir, agenda: { ahora: () => "2026-12-11T18:00" } });
+    const srv = await new Promise((ok) => { const s = app.listen(0, () => ok(s)); });
+    const base = `http://127.0.0.1:${srv.address().port}/api`;
+    try {
+      const r = await fetch(base + "/entrar", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ clave: "secreta" }) });
+      const hd = { cookie: r.headers.get("set-cookie").split(";")[0], "content-type": "application/json" };
+      const pedir = async (m, ruta, cuerpo) => (await fetch(base + "/agenda" + ruta, { method: m, headers: hd, body: cuerpo && JSON.stringify(cuerpo) })).json();
+      const sola = await pedir("POST", "/acciones", { titulo: "Suelta", fecha: "2026-12-15" });
+      const f = await pedir("POST", "/flujos", { nombre: "publicar", webhookUrl: "https://n8n.test/p" });
+      assert.equal((await pedir("GET", "/grafo")).acciones.length, 0);
+      assert.equal((await pedir("GET", "/buscar?q=suel")).length, 1);
+      await pedir("POST", `/acciones/${sola.id}/a-lienzo`, { x: 100, y: 50 });
+      await pedir("PUT", "/lienzo", { [f.id]: { x: 500, y: 50 }, inventado: { x: 1, y: 1 } });
+      const g = await pedir("GET", "/grafo");
+      assert.equal(g.acciones.length, 1);
+      assert.deepEqual(g.posiciones, { [sola.id]: { x: 100, y: 50 }, [f.id]: { x: 500, y: 50 } });
+      await pedir("PUT", "/lienzo", { [sola.id]: null });
+      assert.equal((await pedir("GET", "/grafo")).acciones.length, 0);
+    } finally { srv.close(); }
   });
 });

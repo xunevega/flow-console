@@ -95,3 +95,63 @@ export function textoDisparador(d) {
   if (d.tipo === "manual") return "solo a mano";
   return textoDesfase(d.offsetMinutos);
 }
+
+// ---------- Rejilla de horas (día y semana) ----------
+export const aMinutos = (hora) => (hora ? Number(hora.slice(0, 2)) * 60 + Number(hora.slice(3, 5)) : null);
+export const aHora = (min) => {
+  const m = Math.max(0, Math.min(24 * 60 - 1, Math.round(min)));
+  return `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+};
+export const redondear15 = (min) => Math.round(min / 15) * 15;
+export const duracionDe = (a) => a.duracionMin || 60;
+
+/** "09:00 – 10:30" */
+export function textoHoras(a) {
+  if (!a.hora) return "Todo el día";
+  const ini = aMinutos(a.hora);
+  return `${a.hora} – ${aHora(Math.min(ini + duracionDe(a), 24 * 60 - 1))}`;
+}
+
+/**
+ * Reparte los bloques de un día en columnas cuando se solapan (como Google Calendar).
+ * Devuelve [{ accion, inicio, fin, col, cols }] con minutos desde las 00:00.
+ */
+export function colocarEnDia(acciones) {
+  const bloques = acciones
+    .filter((a) => a.hora)
+    .map((a) => {
+      const inicio = aMinutos(a.hora);
+      return { accion: a, inicio, fin: Math.min(24 * 60, inicio + Math.max(duracionDe(a), 20)), col: 0, cols: 1 };
+    })
+    .sort((x, y) => x.inicio - y.inicio || y.fin - x.fin);
+  let grupo = [];
+  let finGrupo = -1;
+  const cerrar = () => {
+    const n = Math.max(0, ...grupo.map((b) => b.col)) + 1;
+    for (const b of grupo) b.cols = n;
+    grupo = [];
+  };
+  for (const b of bloques) {
+    if (b.inicio >= finGrupo && grupo.length) cerrar();
+    const ocupadas = new Set(grupo.filter((o) => o.fin > b.inicio).map((o) => o.col));
+    while (ocupadas.has(b.col)) b.col++;
+    grupo.push(b);
+    finGrupo = Math.max(finGrupo, b.fin);
+  }
+  if (grupo.length) cerrar();
+  return bloques;
+}
+
+/** Días que se ven: 1 (día), 7 (semana, de lunes) o 42 (mes, 6 semanas). */
+export function diasVisibles(escala, ancla) {
+  if (escala === "dia") return [ancla];
+  if (escala === "semana") return Array.from({ length: 7 }, (_, i) => sumarDias(lunesDe(ancla), i));
+  const inicio = lunesDe(ancla.slice(0, 8) + "01");
+  return Array.from({ length: 42 }, (_, i) => sumarDias(inicio, i));
+}
+
+/** Curva de una unión en el lienzo (de la salida de una caja a la entrada de otra), como en n8n. */
+export function curva(x1, y1, x2, y2) {
+  const dx = Math.max(60, Math.abs(x2 - x1) / 2);
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
