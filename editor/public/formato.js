@@ -1,7 +1,5 @@
 // Formato compatible con LinkedIn.
 // - limpiarHtml: deja solo lo que el editor de artículos de LinkedIn entiende.
-// - aPublicacion: convierte el artículo en texto para una publicación normal (los posts no admiten
-//   formato, así que negritas y cursivas se escriben con letras Unicode, como explica linkedhelper).
 
 const MAPA = {
   B: "strong", STRONG: "strong", I: "em", EM: "em", U: "u", S: "s", STRIKE: "s", DEL: "s",
@@ -97,84 +95,6 @@ export function limpiarHtml(html) {
   }
   cerrar();
   return salida;
-}
-
-// ---------- Texto para publicación ----------
-const BASES = {
-  b: { A: 0x1d5d4, a: 0x1d5ee, d: 0x1d7ec },
-  i: { A: 0x1d608, a: 0x1d622, d: null },
-  bi: { A: 0x1d63c, a: 0x1d656, d: 0x1d7ec },
-};
-
-export function estilizar(texto, est = {}) {
-  const clave = est.b && est.i ? "bi" : est.b ? "b" : est.i ? "i" : null;
-  if (!clave && !est.u && !est.s) return texto;
-  let out = "";
-  for (const ch of texto.normalize("NFD")) {
-    const c = ch.codePointAt(0);
-    let r = ch;
-    if (clave) {
-      const base = BASES[clave];
-      if (c >= 65 && c <= 90) r = String.fromCodePoint(base.A + c - 65);
-      else if (c >= 97 && c <= 122) r = String.fromCodePoint(base.a + c - 97);
-      else if (c >= 48 && c <= 57 && base.d) r = String.fromCodePoint(base.d + c - 48);
-    }
-    const esMarca = c >= 0x300 && c <= 0x36f;
-    if (!esMarca && ch.trim()) {
-      if (est.u) r += "̲";
-      if (est.s) r += "̶";
-    }
-    out += r;
-  }
-  return out;
-}
-
-function enLinea(n, est) {
-  if (n.nodeType === 3) return estilizar(n.nodeValue.replace(/\s+/g, " "), est);
-  if (n.nodeType !== 1) return "";
-  const t = n.tagName;
-  if (t === "BR") return "\n";
-  if (t === "IMG") return "";
-  if (t === "UL" || t === "OL") return "\n" + lista(n, est, "   ");
-  const e = { ...est };
-  if (t === "STRONG" || t === "B") e.b = true;
-  if (t === "EM" || t === "I") e.i = true;
-  if (t === "U") e.u = true;
-  if (t === "S") e.s = true;
-  const dentro = [...n.childNodes].map((c) => enLinea(c, e)).join("");
-  if (t === "A") {
-    const href = n.getAttribute("href") || "";
-    const visible = n.textContent.trim();
-    if (href && visible !== href && visible.replace(/^https?:\/\//, "") !== href.replace(/^https?:\/\//, "")) return `${dentro} (${href})`;
-  }
-  return dentro;
-}
-
-function lista(n, est, sangria = "") {
-  let i = 0;
-  return [...n.children]
-    .filter((li) => li.tagName === "LI")
-    .map((li) => `${sangria}${n.tagName === "OL" ? `${++i}.` : sangria ? "◦" : "•"} ${[...li.childNodes].map((c) => enLinea(c, est)).join("").trim()}`)
-    .join("\n");
-}
-
-export function aPublicacion(titulo, html, hashtags = []) {
-  const doc = new DOMParser().parseFromString(`<body>${html || ""}</body>`, "text/html");
-  const parrafos = [];
-  if (titulo?.trim()) parrafos.push(estilizar(titulo.trim(), { b: true }));
-  for (const n of doc.body.childNodes) {
-    const t = n.nodeType === 1 ? n.tagName : "#";
-    let p = "";
-    if (t === "H2" || t === "H3") p = enLinea(n, { b: true });
-    else if (t === "UL" || t === "OL") p = lista(n, {});
-    else if (t === "BLOCKQUOTE") p = `“${enLinea(n, { i: true }).trim()}”`;
-    else if (t === "HR") p = "⸻";
-    else p = enLinea(n, {});
-    p = p.split("\n").map((l) => l.replace(/[ \t]+$/g, "")).join("\n").trim();
-    if (p) parrafos.push(p);
-  }
-  if (hashtags.length) parrafos.push(hashtags.map((h) => "#" + h).join(" "));
-  return parrafos.join("\n\n").replace(/\n{3,}/g, "\n\n");
 }
 
 export function normalizarHashtag(t) {

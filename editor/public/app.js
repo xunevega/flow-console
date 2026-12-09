@@ -1,5 +1,5 @@
 // Flow · editor de artículos de LinkedIn. Sin dependencias ni paso de compilación.
-import { limpiarHtml, aPublicacion, normalizarHashtag } from "/formato.js";
+import { limpiarHtml, normalizarHashtag } from "/formato.js";
 
 const $ = (id) => document.getElementById(id);
 const el = {
@@ -218,6 +218,7 @@ async function abrirArticulo(id) {
   pintarPortada();
   pintarHashtags();
   pintarPublicado();
+  pintarTrabajo();
   ajustarAlturaTitulo();
   actualizarContadores();
   cambiosPendientes = false;
@@ -236,7 +237,9 @@ async function arrancarEditor() {
     await api("POST", "/api/articulos");
     lista = await cargarLista();
   }
-  estadoLinkedin();
+  estadoRobot().then(() => {
+    if (robot.trabajo && ["preparando", "publicando"].includes(robot.trabajo.estado)) vigilarTrabajo();
+  });
   const ultimo = localStorage.getItem("flow-ultimo");
   const id = lista.some((a) => a.id === ultimo) ? ultimo : lista[0].id;
   await abrirArticulo(id);
@@ -269,15 +272,6 @@ function actualizarContadores() {
   el.contCuerpo.textContent = texto.length.toLocaleString("es-ES");
   el.contPalabras.textContent = palabras.toLocaleString("es-ES");
   el.lectura.textContent = Math.max(palabras ? 1 : 0, Math.round(palabras / 200));
-  if (articulo) {
-    const n = [...textoPost()].length;
-    $("contador-post").textContent = n.toLocaleString("es-ES");
-    $("contador-post").parentElement.classList.toggle("error", n > 3000);
-  }
-}
-
-function textoPost() {
-  return aPublicacion(el.titulo.value, limpiarHtml(el.cuerpo.innerHTML), articulo?.hashtags || []);
 }
 
 // ---------- Cuerpo y formato ----------
@@ -732,90 +726,9 @@ function escapar(t) {
   return String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 }
 
-async function copiar(html, texto) {
-  try {
-    if (html && window.ClipboardItem) {
-      await navigator.clipboard.write([
-        new ClipboardItem({
-          "text/html": new Blob([html], { type: "text/html" }),
-          "text/plain": new Blob([texto], { type: "text/plain" }),
-        }),
-      ]);
-    } else {
-      await navigator.clipboard.writeText(texto);
-    }
-    return true;
-  } catch {
-    // Plan B para navegadores sin permiso de portapapeles.
-    const caja = document.createElement("div");
-    caja.contentEditable = "true";
-    caja.style.cssText = "position:fixed;left:-9999px;top:0";
-    if (html) caja.innerHTML = html;
-    else caja.textContent = texto;
-    document.body.append(caja);
-    const r = document.createRange();
-    r.selectNodeContents(caja);
-    getSelection().removeAllRanges();
-    getSelection().addRange(r);
-    const ok = document.execCommand("copy");
-    caja.remove();
-    return ok;
-  }
-}
-
-function htmlParaLinkedIn() {
-  const caja = document.createElement("div");
-  caja.innerHTML = limpiarHtml(el.cuerpo.innerHTML);
-  for (const img of caja.querySelectorAll("img")) img.src = new URL(img.getAttribute("src"), location.origin).href;
-  return caja.innerHTML;
-}
-
-$("copiar-titulo").addEventListener("click", async () => {
-  if (await copiar(null, el.titulo.value.trim())) avisar("Título copiado.");
-});
-
-$("copiar-articulo").addEventListener("click", async () => {
-  await guardarYa();
-  const ok = await copiar(htmlParaLinkedIn(), el.cuerpo.innerText);
-  avisar(ok ? "Texto del artículo copiado. Pégalo en el cuerpo del artículo en LinkedIn." : "No se ha podido copiar.");
-});
-
-$("copiar-post").addEventListener("click", async () => {
-  const texto = textoPost();
-  const ok = await copiar(null, texto);
-  if (!ok) return avisar("No se ha podido copiar.");
-  const n = [...texto].length;
-  avisar(n > 3000
-    ? `Copiado, pero tiene ${n} caracteres: una publicación admite 3000. Recórtala o publícala como artículo.`
-    : `Publicación copiada (${n} de 3000 caracteres).`);
-});
-
-$("descargar-portada").addEventListener("click", () => {
-  if (!articulo.portada) return avisar("Todavía no hay portada.");
-  const a = document.createElement("a");
-  a.href = articulo.portada;
-  const base = (el.titulo.value.trim() || "portada").normalize("NFD").replace(/[̀-ͯ]/g, "")
-    .toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60);
-  a.download = `${base || "portada"}-1920x1080.jpg`;
-  document.body.append(a);
-  a.click();
-  a.remove();
-});
-
-// ---------- Publicar como post ----------
-async function estadoLinkedin() {
-  const p = $("estado-linkedin"), conectar = $("conectar-linkedin"), publicar = $("publicar-post");
-  try {
-    const e = await api("GET", "/api/linkedin");
-    conectar.hidden = !e.configurada || e.conectado;
-    publicar.hidden = !e.conectado;
-    if (!e.configurada) p.textContent = "Falta poner en el servidor los datos de tu app de LinkedIn (LINKEDIN_CLIENT_ID y LINKEDIN_CLIENT_SECRET).";
-    else if (!e.conectado) p.textContent = "LinkedIn todavía no está conectado. Conéctalo una vez y ya podrás publicar desde aquí.";
-    else p.textContent = `Conectado a LinkedIn${e.nombre ? ` como ${e.nombre}` : ""}${e.dias !== null ? ` (la conexión caduca en ${e.dias} días)` : ""}.`;
-  } catch (err) {
-    if (!(err instanceof SinSesion)) p.textContent = "No se ha podido comprobar la conexión con LinkedIn.";
-  }
-}
+// ---------- Publicar en LinkedIn (robot del servidor) ----------
+let robot = { conectado: false, trabajo: null };
+let sondeoTrabajo = null;
 
 function pintarPublicado() {
   const caja = $("publicado");
@@ -823,50 +736,233 @@ function pintarPublicado() {
   caja.hidden = !pub;
   if (!pub) return;
   const fecha = new Date(pub.fecha).toLocaleString("es-ES", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
-  caja.innerHTML = `Publicado en LinkedIn el ${escapar(fecha)}. ` + (pub.url ? `<a href="${escapar(pub.url)}" target="_blank" rel="noopener">Ver el post</a>` : "");
+  caja.innerHTML = `Publicado en LinkedIn el ${escapar(fecha)}. ` + (pub.url ? `<a href="${escapar(pub.url)}" target="_blank" rel="noopener">Ver el artículo</a>` : "");
 }
 
-$("publicar-post").addEventListener("click", async () => {
-  await guardarYa();
-  const texto = textoPost();
-  const n = [...texto].length;
-  if (!texto.trim()) return avisar("El post está vacío.");
-  if (n > 3000) return avisar(`El post tiene ${n} caracteres y LinkedIn admite 3000. Recórtalo o publícalo como artículo.`);
-  const conPortada = !!articulo.portada;
-  if (!confirm(`Se va a publicar ahora en tu perfil de LinkedIn: ${n} caracteres${conPortada ? " y la portada" : ", sin imagen"}. ¿Publicar?`)) return;
-  const boton = $("publicar-post");
-  boton.disabled = true;
-  boton.textContent = "Publicando…";
+async function estadoRobot() {
   try {
-    let r;
+    robot = await api("GET", "/api/robot");
+  } catch (err) {
+    if (!(err instanceof SinSesion)) $("estado-robot").textContent = "No se ha podido comprobar el robot.";
+    return;
+  }
+  $("estado-robot").textContent = robot.conectado
+    ? "LinkedIn: has entrado desde Flow. Listo para publicar."
+    : "LinkedIn: todavía no has entrado desde Flow. Pulsa «Entrar en LinkedIn» (solo la primera vez o si LinkedIn cierra la sesión).";
+  pintarTrabajo();
+}
+
+function pintarTrabajo() {
+  const t = robot.trabajo;
+  const caja = $("trabajo");
+  const boton = $("publicar-linkedin");
+  const ocupado = t && (["preparando", "publicando"].includes(t.estado) || (t.estado === "listo" && !t.revisar));
+  boton.disabled = !!ocupado;
+  boton.textContent = ocupado ? "Publicando…" : "Publicar en LinkedIn";
+  if (!t || (articulo && t.articuloId !== articulo.id && !ocupado)) {
+    caja.hidden = true;
+    return;
+  }
+  caja.hidden = false;
+  caja.classList.toggle("mal", t.estado === "error");
+  const sobre = articulo && t.articuloId !== articulo.id ? ` (con «${escapar(t.titulo)}»)` : "";
+  if (t.estado === "preparando" || (t.estado === "listo" && !t.revisar)) caja.innerHTML = `Publicando en LinkedIn${sobre}: <strong>${escapar(t.paso)}</strong>…`;
+  else if (t.estado === "publicando") caja.innerHTML = `Publicando${sobre}: <strong>${escapar(t.paso)}</strong>…`;
+  else if (t.estado === "listo") caja.innerHTML = `Está todo listo en LinkedIn y esperando tu confirmación.<br><button class="boton primario" data-accion="revisar">Revisar y publicar</button>`;
+  else if (t.estado === "publicado") caja.innerHTML = `¡Publicado!${t.url ? ` <a href="${escapar(t.url)}" target="_blank" rel="noopener">Ver el artículo en LinkedIn</a>` : ""}`;
+  else if (t.estado === "error") {
+    caja.innerHTML = `No se ha podido terminar. Paso: ${escapar(t.error)}.` +
+      `<br>${t.hayCaptura ? '<button class="boton" data-accion="captura">Ver qué pasó</button>' : ""}` +
+      `<button class="boton" data-accion="directo">Ver en directo</button>`;
+  }
+}
+
+$("trabajo").addEventListener("click", (e) => {
+  const accion = e.target.dataset?.accion;
+  if (accion === "revisar") abrirRevision(true);
+  if (accion === "captura") abrirRevision(false);
+  if (accion === "directo") abrirDirecto(false);
+});
+
+function vigilarTrabajo() {
+  clearInterval(sondeoTrabajo);
+  sondeoTrabajo = setInterval(async () => {
+    await estadoRobot();
+    const t = robot.trabajo;
+    if (!t || !(["preparando", "publicando"].includes(t.estado) || (t.estado === "listo" && !t.revisar))) {
+      clearInterval(sondeoTrabajo);
+      if (t?.estado === "listo") abrirRevision(true);
+      if (t?.estado === "publicado") {
+        await abrirArticulo(articulo.id).catch(() => {});
+        avisar("¡Artículo publicado en LinkedIn!");
+      }
+    }
+  }, 2000);
+}
+
+$("publicar-linkedin").addEventListener("click", async () => {
+  await guardarYa();
+  if (!el.titulo.value.trim()) return avisar("Ponle un título antes de publicar.");
+  if (!robot.conectado) {
+    avisar("Primero entra en LinkedIn (solo hace falta una vez).");
+    return abrirDirecto(true);
+  }
+  if (!confirm(`¿Publicar «${el.titulo.value.trim()}» en LinkedIn ahora?`)) return;
+  const empezar = async (otraVez) => api("POST", `/api/articulos/${articulo.id}/linkedin`, { otraVez });
+  try {
     try {
-      r = await api("POST", `/api/articulos/${articulo.id}/publicar`, { texto });
+      await empezar(false);
     } catch (err) {
       if (!/ya se publicó/.test(err.message)) throw err;
-      if (!confirm("Este artículo ya se publicó antes. ¿Publicarlo otra vez como un post nuevo?")) return;
-      r = await api("POST", `/api/articulos/${articulo.id}/publicar`, { texto, otraVez: true });
+      if (!confirm("Este artículo ya se publicó en LinkedIn. ¿Publicarlo otra vez como un artículo nuevo?")) return;
+      await empezar(true);
     }
-    articulo.publicado = r.publicado;
-    pintarPublicado();
-    avisar("¡Publicado en LinkedIn!");
+    avisar("Publicando en LinkedIn… tarda un minuto.");
+    await estadoRobot();
+    vigilarTrabajo();
   } catch (err) {
-    if (!(err instanceof SinSesion)) {
-      avisar("No se ha publicado: " + err.message);
-      estadoLinkedin().then(() => ($("estado-linkedin").textContent += ` Último intento: no se ha publicado (${err.message}).`));
-    }
-  } finally {
-    boton.disabled = false;
-    boton.textContent = "Publicar ahora en LinkedIn";
+    if (!(err instanceof SinSesion)) avisar(err.message);
   }
 });
 
-// Vuelta de LinkedIn tras conectar.
-{
-  const q = new URLSearchParams(location.search);
-  if (q.has("linkedin")) avisar("LinkedIn conectado. Ya puedes publicar.");
-  if (q.has("linkedin_error")) avisar("No se ha podido conectar LinkedIn: " + q.get("linkedin_error"));
-  if (q.has("linkedin") || q.has("linkedin_error")) history.replaceState(null, "", "/");
+// Revisión: la captura de cómo quedó en LinkedIn y el botón para publicar.
+function abrirRevision(paraPublicar) {
+  const d = $("revision");
+  $("captura-trabajo").src = "/api/robot/trabajo/captura?t=" + Date.now();
+  $("revision-titulo").textContent = paraPublicar ? "Revisa antes de publicar" : "Qué pasó en LinkedIn";
+  $("revision-ayuda").textContent = paraPublicar
+    ? "Así lo ha dejado Flow en LinkedIn, en el último paso. Si algo no está bien, pulsa «Ver en directo» y arréglalo allí antes de publicar."
+    : "Esta es la pantalla de LinkedIn cuando se paró. Puedes arreglarlo en directo o publicarlo a mano.";
+  $("revision-publicar").hidden = !paraPublicar;
+  if (!d.open) d.showModal();
 }
+$("revision-cancelar").addEventListener("click", async () => {
+  $("revision").close();
+  if (robot.trabajo?.estado === "listo" || robot.trabajo?.estado === "error") {
+    await api("POST", "/api/robot/trabajo/olvidar").catch(() => {});
+    await estadoRobot();
+    avisar("No se ha publicado. El borrador queda en tus artículos de LinkedIn.");
+  }
+});
+$("revision-directo").addEventListener("click", () => {
+  $("revision").close();
+  abrirDirecto(false);
+});
+$("revision-publicar").addEventListener("click", async () => {
+  const b = $("revision-publicar");
+  b.disabled = true;
+  b.textContent = "Publicando…";
+  try {
+    const r = await api("POST", "/api/robot/trabajo/publicar");
+    $("revision").close();
+    await abrirArticulo(articulo.id).catch(() => {});
+    avisar("¡Artículo publicado en LinkedIn!" + (r.url ? "" : " (LinkedIn no ha dado el enlace)"));
+  } catch (err) {
+    if (!(err instanceof SinSesion)) {
+      $("revision").close();
+      avisar("No se ha publicado: " + err.message);
+    }
+  } finally {
+    b.disabled = false;
+    b.textContent = "Publicar ya";
+    estadoRobot();
+  }
+});
+
+// ---------- LinkedIn en directo ----------
+let refresco = null;
+let pendienteTexto = "";
+let temporizadorTexto = null;
+
+async function abrirDirecto(irALogin) {
+  const d = $("directo");
+  $("aviso-directo").textContent = "Abriendo el navegador del servidor…";
+  if (!d.open) d.showModal();
+  try {
+    if (irALogin || !robot.abierto) await api("POST", "/api/robot/abrir");
+    $("aviso-directo").textContent = "";
+  } catch (err) {
+    $("aviso-directo").textContent = err.message;
+  }
+  $("caja-pantalla").focus();
+  refrescarPantalla();
+}
+
+function refrescarPantalla() {
+  clearTimeout(refresco);
+  if (!$("directo").open) return;
+  const img = new Image();
+  img.onload = () => {
+    $("pantalla").src = img.src;
+    refresco = setTimeout(refrescarPantalla, 700);
+  };
+  img.onerror = () => (refresco = setTimeout(refrescarPantalla, 2000));
+  img.src = "/api/robot/pantalla?t=" + Date.now();
+}
+
+async function accionRobot(a) {
+  try {
+    await api("POST", "/api/robot/accion", a);
+  } catch (err) {
+    if (!(err instanceof SinSesion)) $("aviso-directo").textContent = err.message;
+  }
+  clearTimeout(refresco);
+  refresco = setTimeout(refrescarPantalla, 250);
+}
+
+function enviarTexto() {
+  if (!pendienteTexto) return;
+  const texto = pendienteTexto;
+  pendienteTexto = "";
+  accionRobot({ tipo: "texto", texto });
+}
+
+$("pantalla").addEventListener("click", (e) => {
+  const r = e.target.getBoundingClientRect();
+  enviarTexto();
+  accionRobot({ tipo: "clic", x: Math.round(((e.clientX - r.left) / r.width) * 1280), y: Math.round(((e.clientY - r.top) / r.height) * 860) });
+  $("caja-pantalla").focus();
+});
+$("caja-pantalla").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  accionRobot({ tipo: "rueda", dy: e.deltaY });
+}, { passive: false });
+$("caja-pantalla").addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey) {
+    if (e.key.toLowerCase() === "v") return; // pegar: lo recoge el evento paste
+    return;
+  }
+  const especiales = ["Enter", "Backspace", "Delete", "Tab", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"];
+  if (especiales.includes(e.key)) {
+    e.preventDefault();
+    enviarTexto();
+    accionRobot({ tipo: "tecla", tecla: e.key === "Tab" && e.shiftKey ? "Shift+Tab" : e.key });
+  } else if (e.key.length === 1) {
+    e.preventDefault();
+    pendienteTexto += e.key;
+    clearTimeout(temporizadorTexto);
+    temporizadorTexto = setTimeout(enviarTexto, 250);
+  }
+});
+$("caja-pantalla").addEventListener("paste", (e) => {
+  e.preventDefault();
+  const t = e.clipboardData.getData("text/plain");
+  if (t) {
+    enviarTexto();
+    accionRobot({ tipo: "texto", texto: t });
+  }
+});
+$("directo-atras").addEventListener("click", () => accionRobot({ tipo: "atras" }));
+$("cerrar-directo").addEventListener("click", async () => {
+  enviarTexto();
+  $("directo").close();
+});
+$("directo").addEventListener("close", async () => {
+  clearTimeout(refresco);
+  await estadoRobot();
+  if (robot.trabajo?.estado === "listo") abrirRevision(true);
+});
+$("entrar-linkedin").addEventListener("click", () => abrirDirecto(true));
 
 // ---------- Arranque ----------
 (async () => {

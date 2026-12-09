@@ -7,11 +7,11 @@ import fs from "node:fs/promises";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { crearLinkedin } from "./linkedin.mjs";
+import { crearRobot } from "./robot.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
-export function crearApp({ clave, dataDir, linkedin: confLinkedin = {} }) {
+export function crearApp({ clave, dataDir, robot: confRobot = {} }) {
   if (!clave) throw new Error("Falta la variable CLAVE (la contraseña para entrar).");
   const dirImagenes = path.join(dataDir, "imagenes");
   const ficheroArticulos = path.join(dataDir, "articulos.json");
@@ -33,7 +33,7 @@ export function crearApp({ clave, dataDir, linkedin: confLinkedin = {} }) {
     return Date.now() - Number(t) < DURACION;
   };
 
-  const linkedin = crearLinkedin({ ...confLinkedin, dataDir, secreto });
+  const robot = crearRobot({ dataDir, ...confRobot });
 
   // Escrituras en serie para que dos guardados seguidos no se pisen.
   let cola = Promise.resolve();
@@ -96,21 +96,6 @@ export function crearApp({ clave, dataDir, linkedin: confLinkedin = {} }) {
   app.use("/imagenes", express.static(dirImagenes, { maxAge: "365d", immutable: true, index: false }));
   app.use(express.static(path.join(aqui, "public"), { index: "index.html" }));
 
-  // Conectar LinkedIn (una vez; la conexión dura unos dos meses y se renueva sola si LinkedIn lo permite).
-  app.get("/oauth/linkedin/start", async (req, res) => {
-    if (!sesionValida(req)) return res.redirect("/");
-    if (!(await linkedin.estado()).configurada) return res.status(503).send("Faltan LINKEDIN_CLIENT_ID y LINKEDIN_CLIENT_SECRET en el servidor.");
-    res.redirect(linkedin.urlConectar(req));
-  });
-  app.get("/oauth/linkedin/callback", async (req, res) => {
-    try {
-      await linkedin.completarConexion(req);
-      res.redirect("/?linkedin=conectado");
-    } catch (e) {
-      res.redirect("/?linkedin_error=" + encodeURIComponent(e.message));
-    }
-  });
-
   // Todo lo que sigue necesita haber entrado con la clave.
   app.use("/api", (req, res, next) => {
     if (!sesionValida(req)) return res.status(401).json({ error: "Hay que entrar con la clave." });
@@ -170,42 +155,91 @@ export function crearApp({ clave, dataDir, linkedin: confLinkedin = {} }) {
     }).catch(next),
   );
 
-  app.get("/api/linkedin", async (req, res) => res.json(await linkedin.estado()));
-  app.post("/api/linkedin/desconectar", async (req, res) => {
-    await linkedin.desconectar();
-    res.json({ ok: true });
+  // ---------- Robot de LinkedIn ----------
+  const alPublicar = (t) =>
+    enSerie(async () => {
+      const lista = await leerArticulos();
+      const a = lista.find((x) => x.id === t.articuloId);
+      if (a) {
+        a.publicado = { url: t.url, fecha: new Date().toISOString() };
+        await escribirArticulos(lista);
+      }
+    });
+  const responderError = (res, e, status = 400) => res.status(status).json({ error: e.message });
+
+  app.get("/api/robot", async (req, res) => res.json(await robot.estado()));
+
+  // Ventana en directo: abrir LinkedIn, ver la pantalla, hacer clic y escribir.
+  app.post("/api/robot/abrir", async (req, res) => {
+    try {
+      await robot.irA();
+      res.json(await robot.estado());
+    } catch (e) {
+      console.error(e);
+      responderError(res, new Error("No se ha podido abrir el navegador del servidor: " + e.message), 500);
+    }
+  });
+  app.get("/api/robot/pantalla", async (req, res) => {
+    try {
+      res.set("Cache-Control", "no-store").type("image/jpeg").send(await robot.captura());
+    } catch (e) {
+      responderError(res, e, 500);
+    }
+  });
+  app.post("/api/robot/accion", express.json({ limit: "20kb" }), async (req, res) => {
+    try {
+      await robot.accion(req.body || {});
+      res.json({ ok: true });
+    } catch (e) {
+      responderError(res, e);
+    }
+  });
+  app.post("/api/robot/cerrar", async (req, res) => {
+    await robot.cerrar();
+    res.json(await robot.estado());
   });
 
-  // Publica el artículo como post: el texto que manda el navegador y la portada como imagen.
-  // Si ya se publicó, pide confirmación explícita (otraVez) para no duplicarlo por error.
-  app.post("/api/articulos/:id/publicar", express.json({ limit: "200kb" }), async (req, res, next) => {
+  // Publicar: 1) preparar (lo deja todo listo en LinkedIn), 2) confirmar (pulsa Publicar).
+  app.post("/api/articulos/:id/linkedin", express.json({ limit: "10kb" }), async (req, res) => {
     try {
       const a = (await leerArticulos()).find((x) => x.id === req.params.id);
       if (!a) return res.status(404).json({ error: "No existe ese artículo." });
+      if (!a.titulo?.trim()) return responderError(res, new Error("Ponle un título antes de publicar."));
+      if (!textoPlano(a.cuerpo)) return responderError(res, new Error("El artículo no tiene texto."));
       if (a.publicado && !req.body?.otraVez) return res.status(409).json({ error: "Este artículo ya se publicó.", publicado: a.publicado });
-      const imagen = req.body?.conPortada !== false && a.portada ? path.join(dirImagenes, path.basename(a.portada)) : null;
-      let r;
-      try {
-        r = await linkedin.publicar({ texto: req.body?.texto, imagen });
-      } catch (e) {
-        console.error("Publicar en LinkedIn:", e);
-        const msg = e.message === "fetch failed" || e.name === "TimeoutError"
-          ? "No se ha podido contactar con LinkedIn. Prueba otra vez en un rato."
-          : e.message;
-        return res.status(502).json({ error: msg });
-      }
-      const publicado = { url: r.url, urn: r.urn, fecha: new Date().toISOString() };
-      await enSerie(async () => {
-        const lista = await leerArticulos();
-        const b = lista.find((x) => x.id === req.params.id);
-        if (b) {
-          b.publicado = publicado;
-          await escribirArticulos(lista);
-        }
+      const origen = `${req.protocol}://${req.get("host")}`;
+      const trabajo = await robot.preparar({
+        id: a.id,
+        titulo: a.titulo.trim(),
+        texto: textoPlano(a.cuerpo),
+        html: a.cuerpo.replace(/src="\/imagenes\//g, `src="${origen}/imagenes/`),
+        portada: a.portada ? path.join(dirImagenes, path.basename(a.portada)) : null,
+        hashtags: a.hashtags || [],
+        alPublicar: req.body?.revisar ? null : alPublicar,
       });
-      res.json({ ok: true, publicado });
+      res.json(trabajo);
     } catch (e) {
-      next(e);
+      responderError(res, e);
+    }
+  });
+  app.get("/api/robot/trabajo/captura", (req, res) => {
+    const c = robot.capturaTrabajo();
+    if (!c) return res.status(404).end();
+    res.set("Cache-Control", "no-store").type("image/jpeg").send(c);
+  });
+  app.post("/api/robot/trabajo/publicar", async (req, res) => {
+    try {
+      res.json(await robot.confirmar(alPublicar));
+    } catch (e) {
+      responderError(res, e);
+    }
+  });
+  app.post("/api/robot/trabajo/olvidar", (req, res) => {
+    try {
+      robot.olvidarTrabajo();
+      res.json({ ok: true });
+    } catch (e) {
+      responderError(res, e);
     }
   });
 
@@ -233,6 +267,18 @@ export function crearApp({ clave, dataDir, linkedin: confLinkedin = {} }) {
   return app;
 }
 
+// Texto plano del artículo (para comprobar que el texto entró entero en LinkedIn).
+export function textoPlano(html) {
+  return String(html || "")
+    .replace(/<(br|hr)\s*\/?>/gi, "\n")
+    .replace(/<\/(p|h2|h3|li|blockquote)>/gi, "\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&")
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n\s*\n+/g, "\n")
+    .trim();
+}
+
 function leerCookies(req) {
   const out = {};
   for (const parte of (req.headers.cookie || "").split(";")) {
@@ -248,11 +294,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const app = crearApp({
     clave: process.env.CLAVE,
     dataDir,
-    linkedin: {
-      clientId: process.env.LINKEDIN_CLIENT_ID,
-      clientSecret: process.env.LINKEDIN_CLIENT_SECRET,
-      redirectUri: process.env.LINKEDIN_REDIRECT_URI,
-      apiVersion: process.env.LINKEDIN_API_VERSION,
+    robot: {
+      linkedinUrl: process.env.ROBOT_LINKEDIN_URL || undefined, // solo para pruebas
+      ejecutable: process.env.ROBOT_CHROMIUM || undefined,
     },
   });
   const puerto = Number(process.env.PORT) || 3000;

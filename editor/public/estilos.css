@@ -154,4 +154,13 @@ a.boton { text-decoration: none; display: inline-block; }
 .publicar .nota:last-child { margin-top: 8px; }
 .nota.error { color: var(--rojo); font-weight: 600; }
 
-.a-mano summary { cursor: pointer; font-weight: 600; font-size: 15px; margin-bottom: 8px; }
+.trabajo { background: #f3f6f9; border-radius: 8px; padding: 10px 12px; font-size: 14px; margin-top: 10px; }
+.trabajo.mal { background: #fdecea; color: var(--rojo); }
+.trabajo .boton { margin: 8px 8px 0 0; }
+.a-mano summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.caja-pantalla { outline: 0; border: 2px solid var(--linea); border-radius: 6px; overflow: hidden; background: #fff; }
+.caja-pantalla:focus { border-color: var(--azul); }
+.caja-pantalla img { display: block; width: 100%; max-width: calc((100vh - 240px) * 1280 / 860); margin: 0 auto; cursor: pointer; user-select: none; }
+.captura-trabajo { display: block; width: 100%; max-width: calc((100vh - 240px) * 1280 / 860); margin: 0 auto; border: 1px solid var(--linea); border-radius: 6px; }
+.acciones-dialogo .hueco { flex: 1; }
+.acciones-dialogo { margin-top: 10px; align-items: center; }

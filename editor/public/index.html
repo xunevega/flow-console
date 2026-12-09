@@ -84,37 +84,18 @@
           <small>Recomendado: entre 3 y 5.</small>
         </section>
 
-        <!-- Publicar como post (sale solo) -->
+        <!-- Publicar el artículo en LinkedIn con el robot del servidor -->
         <section class="publicar">
           <h2>Publicar en LinkedIn</h2>
-          <p class="nota">Flow lo publica en tu perfil por la vía oficial de LinkedIn: título, texto (con negritas y cursivas), portada y hashtags. LinkedIn solo deja publicar así hasta 3000 caracteres; si te pasas, recórtalo o publícalo a mano como artículo.</p>
-          <p id="estado-linkedin" class="estado-linkedin"></p>
+          <p id="estado-robot" class="estado-linkedin">Comprobando la sesión de LinkedIn…</p>
           <div class="acciones-publicar">
-            <a id="conectar-linkedin" class="boton" href="/oauth/linkedin/start" hidden>Conectar LinkedIn</a>
-            <button id="publicar-post" class="boton primario" hidden>Publicar ahora en LinkedIn</button>
-            <button id="copiar-post" class="boton">Copiar texto del post</button>
+            <button id="publicar-linkedin" class="boton primario">Publicar en LinkedIn</button>
+            <button id="entrar-linkedin" class="boton">Entrar en LinkedIn</button>
           </div>
+          <div id="trabajo" class="trabajo" hidden></div>
           <p id="publicado" class="publicado" hidden></p>
-          <p class="nota"><span id="contador-post">0</span> / 3000 caracteres</p>
+          <p class="nota">Flow publica el artículo en LinkedIn tal cual lo ves aquí: portada, título, texto con imágenes y hashtags.</p>
         </section>
-
-        <!-- Artículo (a mano: LinkedIn no deja publicarlos desde fuera) -->
-        <details class="publicar a-mano">
-          <summary>Publicarlo a mano como artículo largo</summary>
-          <p class="nota">LinkedIn no deja que ninguna aplicación publique artículos; solo se pueden pegar a mano. Así se hace:</p>
-          <ol class="pasos">
-            <li>Entra en linkedin.com desde el ordenador y pulsa <em>Escribir artículo</em> (debajo de «Crear publicación»).</li>
-            <li><strong>Descargar portada</strong> y súbela como imagen de portada del artículo.</li>
-            <li><strong>Copiar título</strong> y pégalo en el título.</li>
-            <li><strong>Copiar artículo</strong> y pégalo en el cuerpo: mantiene títulos, negritas, listas, citas y enlaces. Si alguna imagen del texto no aparece, súbela en su sitio desde LinkedIn.</li>
-            <li>Pulsa <em>Siguiente</em>, añade los hashtags en el texto de presentación y publica.</li>
-          </ol>
-          <div class="acciones-publicar">
-            <button id="descargar-portada" class="boton">Descargar portada</button>
-            <button id="copiar-titulo" class="boton">Copiar título</button>
-            <button id="copiar-articulo" class="boton primario">Copiar artículo</button>
-          </div>
-        </details>
 
         <section class="publicar">
           <button id="borrar" class="boton peligro">Borrar este borrador</button>
@@ -133,6 +114,34 @@
     <div class="acciones-dialogo">
       <button id="cancelar-encuadre" class="boton">Cancelar</button>
       <button id="guardar-encuadre" class="boton primario">Usar esta portada</button>
+    </div>
+  </dialog>
+
+  <!-- LinkedIn en directo (navegador del servidor) -->
+  <dialog id="directo" class="encuadre directo">
+    <h2>LinkedIn en el servidor de Flow</h2>
+    <p class="ayuda">Úsalo como si fuera tu navegador: haz clic en la imagen y escribe con el teclado (también puedes pegar). Flow no guarda tu contraseña, solo la sesión. Si LinkedIn te pide un código, escríbelo aquí.</p>
+    <div id="caja-pantalla" class="caja-pantalla" tabindex="0">
+      <img id="pantalla" alt="Pantalla del navegador del servidor" draggable="false" />
+    </div>
+    <p id="aviso-directo" class="aviso"></p>
+    <div class="acciones-dialogo">
+      <button id="directo-atras" class="boton">← Atrás</button>
+      <span class="hueco"></span>
+      <button id="cerrar-directo" class="boton primario">Hecho</button>
+    </div>
+  </dialog>
+
+  <!-- Revisión antes de publicar -->
+  <dialog id="revision" class="encuadre">
+    <h2 id="revision-titulo">Revisa antes de publicar</h2>
+    <p id="revision-ayuda" class="ayuda">Así lo ha dejado Flow en LinkedIn. Si algo no está bien, pulsa «Ver en directo» y arréglalo allí.</p>
+    <img id="captura-trabajo" class="captura-trabajo" alt="Captura de LinkedIn" />
+    <div class="acciones-dialogo">
+      <button id="revision-cancelar" class="boton">Cancelar</button>
+      <button id="revision-directo" class="boton">Ver en directo</button>
+      <span class="hueco"></span>
+      <button id="revision-publicar" class="boton primario">Publicar ya</button>
     </div>
   </dialog>
 

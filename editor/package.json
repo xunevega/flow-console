@@ -4,12 +4,15 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Flow sencillo: una clave para entrar y un editor de artículos de LinkedIn.",
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "node server.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "express": "^5.2.1"
+    "express": "^5.2.1",
+    "playwright": "1.65.2"
   }
 }
