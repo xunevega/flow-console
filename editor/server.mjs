@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { crearRobot } from "./robot.mjs";
 import { crearAgenda } from "./agenda/rutas.mjs";
 import { crearRedes } from "./redes/rutas.mjs";
+import { crearN8n, RUTA_N8N } from "./n8n.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
@@ -65,6 +66,13 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   });
 
   app.get("/salud", (req, res) => res.json({ ok: true }));
+
+  // ---------- n8n dentro de Flow (tercera pantalla) ----------
+  // Va antes de cualquier lector de cuerpos: las peticiones pasan a n8n tal cual.
+  const n8n = crearN8n({ destino: entorno.N8N_INTERNO, sesionValida });
+  app.locals.n8n = n8n;
+  app.use(RUTA_N8N, n8n.middleware);
+  app.get("/n8n", (req, res) => res.sendFile(path.join(aqui, "public", "n8n.html")));
 
   // Intentos fallidos por IP: tras 5 seguidos, 1 minuto de espera.
   const fallos = new Map();
@@ -322,6 +330,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const puerto = Number(process.env.PORT) || 3000;
   const servidor = app.listen(puerto, () => console.log(`Flow en http://localhost:${puerto} (datos en ${dataDir})`));
   servidor.requestTimeout = 0; // subir un vídeo grande puede tardar más de los 5 minutos por defecto
+  servidor.on("upgrade", (req, socket, head) => {
+    if (!app.locals.n8n.upgrade(req, socket, head)) socket.destroy();
+  });
   app.locals.agenda.arrancarReloj();
   if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }

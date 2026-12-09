@@ -132,7 +132,6 @@ async function arrancar() {
   est.ancla ??= est.hoy;
   est.mesMini ??= est.hoy.slice(0, 7);
   est.n8n = e.n8n;
-  if (e.n8nUrl) Object.assign($("enlace-n8n"), { href: e.n8nUrl, hidden: false, title: "Abrir n8n (los flujos de verdad)" });
   await cargarFlujos();
   await cargar();
   contarAvisos();
