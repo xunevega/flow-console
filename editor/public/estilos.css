@@ -146,3 +146,10 @@ body { margin: 0; }
   .estado { position: absolute; left: 10px; bottom: -18px; font-size: 11px; }
   .formato { top: 49px; }
 }
+
+.nota { color: var(--suave); font-size: 14px; margin: 0 0 10px; }
+.estado-linkedin { font-size: 14px; margin: 0 0 10px; }
+.publicado { background: #e8f3ec; color: #1d5c2f; padding: 8px 12px; border-radius: 8px; font-size: 14px; }
+a.boton { text-decoration: none; display: inline-block; }
+.publicar .nota:last-child { margin-top: 8px; }
+.nota.error { color: var(--rojo); font-weight: 600; }

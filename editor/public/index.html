@@ -84,22 +84,40 @@
           <small>Recomendado: entre 3 y 5.</small>
         </section>
 
-        <!-- Publicar -->
+        <!-- Publicar como post (sale solo) -->
         <section class="publicar">
-          <h2>Llevar a LinkedIn</h2>
+          <h2>Publicar en LinkedIn como post</h2>
+          <p class="nota">Sale publicado en tu perfil: el texto (con negritas y cursivas que LinkedIn sí muestra), la portada y los hashtags. Máximo 3000 caracteres.</p>
+          <p id="estado-linkedin" class="estado-linkedin"></p>
           <div class="acciones-publicar">
+            <a id="conectar-linkedin" class="boton" href="/oauth/linkedin/start" hidden>Conectar LinkedIn</a>
+            <button id="publicar-post" class="boton primario" hidden>Publicar ahora en LinkedIn</button>
+            <button id="copiar-post" class="boton">Copiar texto del post</button>
+          </div>
+          <p id="publicado" class="publicado" hidden></p>
+          <p class="nota"><span id="contador-post">0</span> / 3000 caracteres</p>
+        </section>
+
+        <!-- Artículo (a mano: LinkedIn no deja publicarlos desde fuera) -->
+        <section class="publicar">
+          <h2>Publicar como artículo (a mano)</h2>
+          <p class="nota">LinkedIn no deja que ninguna aplicación publique artículos; solo se pueden pegar a mano. Así se hace:</p>
+          <ol class="pasos">
+            <li>Entra en linkedin.com desde el ordenador y pulsa <em>Escribir artículo</em> (debajo de «Crear publicación»).</li>
+            <li><strong>Descargar portada</strong> y súbela como imagen de portada del artículo.</li>
+            <li><strong>Copiar título</strong> y pégalo en el título.</li>
+            <li><strong>Copiar artículo</strong> y pégalo en el cuerpo: mantiene títulos, negritas, listas, citas y enlaces. Si alguna imagen del texto no aparece, súbela en su sitio desde LinkedIn.</li>
+            <li>Pulsa <em>Siguiente</em>, añade los hashtags en el texto de presentación y publica.</li>
+          </ol>
+          <div class="acciones-publicar">
+            <button id="descargar-portada" class="boton">Descargar portada</button>
             <button id="copiar-titulo" class="boton">Copiar título</button>
             <button id="copiar-articulo" class="boton primario">Copiar artículo</button>
-            <button id="copiar-post" class="boton">Copiar como publicación</button>
-            <button id="descargar-portada" class="boton">Descargar portada</button>
-            <button id="borrar" class="boton peligro">Borrar artículo</button>
           </div>
-          <ol class="pasos">
-            <li>En LinkedIn: <em>Escribir artículo</em>. Sube la portada descargada.</li>
-            <li><strong>Copiar título</strong> y pégalo en el título; luego <strong>Copiar artículo</strong> y pégalo en el cuerpo (mantiene títulos, negritas, listas, citas y enlaces).</li>
-            <li>Si alguna imagen del texto no aparece al pegar, súbela en su sitio desde LinkedIn (clic derecho sobre ella aquí → guardar imagen).</li>
-            <li><strong>Copiar como publicación</strong> es para un post normal: convierte negritas y cursivas a letras especiales que LinkedIn sí muestra, y añade los hashtags.</li>
-          </ol>
+        </section>
+
+        <section class="publicar">
+          <button id="borrar" class="boton peligro">Borrar este borrador</button>
         </section>
       </article>
     </div>

@@ -7,10 +7,11 @@ import fs from "node:fs/promises";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { crearLinkedin } from "./linkedin.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
-export function crearApp({ clave, dataDir }) {
+export function crearApp({ clave, dataDir, linkedin: confLinkedin = {} }) {
   if (!clave) throw new Error("Falta la variable CLAVE (la contraseña para entrar).");
   const dirImagenes = path.join(dataDir, "imagenes");
   const ficheroArticulos = path.join(dataDir, "articulos.json");
@@ -31,6 +32,8 @@ export function crearApp({ clave, dataDir }) {
     if (!t || !firma || !iguales(firma, firmar(t))) return false;
     return Date.now() - Number(t) < DURACION;
   };
+
+  const linkedin = crearLinkedin({ ...confLinkedin, dataDir, secreto });
 
   // Escrituras en serie para que dos guardados seguidos no se pisen.
   let cola = Promise.resolve();
@@ -93,6 +96,21 @@ export function crearApp({ clave, dataDir }) {
   app.use("/imagenes", express.static(dirImagenes, { maxAge: "365d", immutable: true, index: false }));
   app.use(express.static(path.join(aqui, "public"), { index: "index.html" }));
 
+  // Conectar LinkedIn (una vez; la conexión dura unos dos meses y se renueva sola si LinkedIn lo permite).
+  app.get("/oauth/linkedin/start", async (req, res) => {
+    if (!sesionValida(req)) return res.redirect("/");
+    if (!(await linkedin.estado()).configurada) return res.status(503).send("Faltan LINKEDIN_CLIENT_ID y LINKEDIN_CLIENT_SECRET en el servidor.");
+    res.redirect(linkedin.urlConectar(req));
+  });
+  app.get("/oauth/linkedin/callback", async (req, res) => {
+    try {
+      await linkedin.completarConexion(req);
+      res.redirect("/?linkedin=conectado");
+    } catch (e) {
+      res.redirect("/?linkedin_error=" + encodeURIComponent(e.message));
+    }
+  });
+
   // Todo lo que sigue necesita haber entrado con la clave.
   app.use("/api", (req, res, next) => {
     if (!sesionValida(req)) return res.status(401).json({ error: "Hay que entrar con la clave." });
@@ -152,6 +170,45 @@ export function crearApp({ clave, dataDir }) {
     }).catch(next),
   );
 
+  app.get("/api/linkedin", async (req, res) => res.json(await linkedin.estado()));
+  app.post("/api/linkedin/desconectar", async (req, res) => {
+    await linkedin.desconectar();
+    res.json({ ok: true });
+  });
+
+  // Publica el artículo como post: el texto que manda el navegador y la portada como imagen.
+  // Si ya se publicó, pide confirmación explícita (otraVez) para no duplicarlo por error.
+  app.post("/api/articulos/:id/publicar", express.json({ limit: "200kb" }), async (req, res, next) => {
+    try {
+      const a = (await leerArticulos()).find((x) => x.id === req.params.id);
+      if (!a) return res.status(404).json({ error: "No existe ese artículo." });
+      if (a.publicado && !req.body?.otraVez) return res.status(409).json({ error: "Este artículo ya se publicó.", publicado: a.publicado });
+      const imagen = req.body?.conPortada !== false && a.portada ? path.join(dirImagenes, path.basename(a.portada)) : null;
+      let r;
+      try {
+        r = await linkedin.publicar({ texto: req.body?.texto, imagen });
+      } catch (e) {
+        console.error("Publicar en LinkedIn:", e);
+        const msg = e.message === "fetch failed" || e.name === "TimeoutError"
+          ? "No se ha podido contactar con LinkedIn. Prueba otra vez en un rato."
+          : e.message;
+        return res.status(502).json({ error: msg });
+      }
+      const publicado = { url: r.url, urn: r.urn, fecha: new Date().toISOString() };
+      await enSerie(async () => {
+        const lista = await leerArticulos();
+        const b = lista.find((x) => x.id === req.params.id);
+        if (b) {
+          b.publicado = publicado;
+          await escribirArticulos(lista);
+        }
+      });
+      res.json({ ok: true, publicado });
+    } catch (e) {
+      next(e);
+    }
+  });
+
   const TIPOS = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" };
   app.post("/api/imagenes", express.raw({ type: Object.keys(TIPOS), limit: "15mb" }), async (req, res, next) => {
     try {
@@ -188,7 +245,16 @@ function leerCookies(req) {
 // Arranque directo (node server.mjs)
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const dataDir = process.env.DATA_DIR || (existsSync("/data") ? "/data" : path.join(aqui, "datos"));
-  const app = crearApp({ clave: process.env.CLAVE, dataDir });
+  const app = crearApp({
+    clave: process.env.CLAVE,
+    dataDir,
+    linkedin: {
+      clientId: process.env.LINKEDIN_CLIENT_ID,
+      clientSecret: process.env.LINKEDIN_CLIENT_SECRET,
+      redirectUri: process.env.LINKEDIN_REDIRECT_URI,
+      apiVersion: process.env.LINKEDIN_API_VERSION,
+    },
+  });
   const puerto = Number(process.env.PORT) || 3000;
   app.listen(puerto, () => console.log(`Flow editor en http://localhost:${puerto} (datos en ${dataDir})`));
 }
