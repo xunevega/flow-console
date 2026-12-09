@@ -8,10 +8,11 @@ import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { crearRobot } from "./robot.mjs";
+import { crearAgenda } from "./agenda/rutas.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
-export function crearApp({ clave, dataDir, robot: confRobot = {} }) {
+export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAgenda = {} }) {
   if (!clave) throw new Error("Falta la variable CLAVE (la contraseña para entrar).");
   const dirImagenes = path.join(dataDir, "imagenes");
   const ficheroArticulos = path.join(dataDir, "articulos.json");
@@ -94,6 +95,8 @@ export function crearApp({ clave, dataDir, robot: confRobot = {} }) {
 
   // Las imágenes son públicas con un nombre imposible de adivinar, para poder pegarlas o enlazarlas.
   app.use("/imagenes", express.static(dirImagenes, { maxAge: "365d", immutable: true, index: false }));
+  // Cada app de Flow en su pantalla: el editor en /, la agenda en /agenda.
+  app.get("/agenda", (req, res) => res.sendFile(path.join(aqui, "public", "agenda.html")));
   app.use(express.static(path.join(aqui, "public"), { index: "index.html" }));
 
   // Todo lo que sigue necesita haber entrado con la clave.
@@ -103,6 +106,11 @@ export function crearApp({ clave, dataDir, robot: confRobot = {} }) {
   });
 
   app.get("/api/yo", (req, res) => res.json({ ok: true }));
+
+  // ---------- Agenda de acciones (segunda app de Flow) ----------
+  const agenda = crearAgenda({ dataDir, ...confAgenda });
+  app.locals.agenda = agenda;
+  app.use("/api/agenda", agenda.router);
 
   app.get("/api/articulos", async (req, res) => {
     const lista = await leerArticulos();
@@ -300,5 +308,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     },
   });
   const puerto = Number(process.env.PORT) || 3000;
-  app.listen(puerto, () => console.log(`Flow editor en http://localhost:${puerto} (datos en ${dataDir})`));
+  app.listen(puerto, () => console.log(`Flow en http://localhost:${puerto} (datos en ${dataDir})`));
+  app.locals.agenda.arrancarReloj();
+  if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }

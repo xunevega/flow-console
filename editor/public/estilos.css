@@ -164,3 +164,13 @@ a.boton { text-decoration: none; display: inline-block; }
 .captura-trabajo { display: block; width: 100%; max-width: calc((100vh - 240px) * 1280 / 860); margin: 0 auto; border: 1px solid var(--linea); border-radius: 6px; }
 .acciones-dialogo .hueco { flex: 1; }
 .acciones-dialogo { margin-top: 10px; align-items: center; }
+
+/* Menú de apps de Flow (Artículos | Agenda) */
+.apps { display: flex; gap: 2px; background: #eeedea; border-radius: 999px; padding: 3px; }
+.apps a { font-size: 14px; font-weight: 600; color: var(--suave); text-decoration: none; padding: 4px 12px; border-radius: 999px; }
+.apps a:hover { color: var(--texto); }
+.apps a[aria-current="page"] { background: #fff; color: var(--texto); box-shadow: 0 1px 2px rgba(0,0,0,.1); }
+@media (max-width: 600px) {
+  .barra .marca { display: none; }
+  .apps a { padding: 4px 8px; font-size: 13px; }
+}
