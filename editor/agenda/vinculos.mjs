@@ -1,7 +1,7 @@
 // Uniones entre acciones: "depende-de" (mover A desplaza B), "movida-desde" (solo rastro)
 // y "flujo" (A resuelve, B ejecuta; puede llevar la instrucción).
 import { nuevoId, copia, ErrorAgenda } from "./almacen.mjs";
-import { validarInstruccion } from "./disparadores.mjs";
+import { validarInstruccion, programadaParaDe } from "./disparadores.mjs";
 
 export const TIPOS_VINCULO = ["depende-de", "movida-desde", "flujo"];
 
@@ -38,5 +38,33 @@ export function borrarVinculo(db, id) {
     d.vinculos = d.vinculos.filter((v) => v.id !== id);
     if (d.vinculos.length === antes) throw new ErrorAgenda("No existe esa unión.", 404);
     return { ok: true };
+  });
+}
+
+/** Cambiar la instrucción de una unión "flujo" (el tipo y los extremos no cambian). */
+export function editarVinculo(db, id, { instruccion }) {
+  return db.cambiar((d) => {
+    const v = d.vinculos.find((x) => x.id === id);
+    if (!v) throw new ErrorAgenda("No existe esa unión.", 404);
+    if (v.tipo !== "flujo") throw new ErrorAgenda("Solo las uniones de flujo llevan instrucción.", 400);
+    v.instruccion = validarInstruccion(instruccion, d.flujos);
+    // Si el destino ya tenía el flujo armado por esta unión, se rearma con la instrucción nueva.
+    for (const e of d.ejecuciones) {
+      if (e.vinculoId === id && e.estado === "programada") {
+        const destino = d.acciones.find((a) => a.id === e.accionId);
+        if (!v.instruccion) {
+          e.estado = "cancelada";
+          if (destino) destino.programadaPara = null;
+          continue;
+        }
+        e.instruccion = copia(v.instruccion);
+        e.flujoId = v.instruccion.flujoId;
+        if (destino) {
+          e.programadaPara = programadaParaDe(destino, v.instruccion);
+          destino.programadaPara = e.programadaPara;
+        }
+      }
+    }
+    return copia(v);
   });
 }

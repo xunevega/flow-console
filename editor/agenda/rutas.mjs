@@ -7,7 +7,7 @@ import {
   crearAccion, obtenerAccion, listarAcciones, resolverAccion, moverAccion,
   cancelarAccion, reabrirAccion, editarAccion, borrarAccion,
 } from "./acciones.mjs";
-import { crearVinculo, listarVinculos, borrarVinculo } from "./vinculos.mjs";
+import { crearVinculo, listarVinculos, borrarVinculo, editarVinculo } from "./vinculos.mjs";
 import { crearSerie } from "./series.mjs";
 import { crearFlujo, editarFlujo, borrarFlujo, listarFlujos } from "./flujos.mjs";
 import { ejecutar, descartarEjecucion, ejecucionLanzable } from "./executor.mjs";
@@ -70,6 +70,7 @@ export function crearAgenda({ dataDir, ruta, ahora, fetchImpl, n8nUrl } = {}) {
     res.status(201);
     return crearVinculo(db, req.body || {});
   }));
+  r.put("/vinculos/:id", h((req) => editarVinculo(db, req.params.id, req.body || {})));
   r.delete("/vinculos/:id", h((req) => borrarVinculo(db, req.params.id)));
 
   // Series
@@ -87,6 +88,36 @@ export function crearAgenda({ dataDir, ruta, ahora, fetchImpl, n8nUrl } = {}) {
   r.put("/flujos/:id", h((req) => editarFlujo(db, req.params.id, req.body)));
   r.delete("/flujos/:id", h((req) => borrarFlujo(db, req.params.id)));
 
+  // Lienzo de nodos: posición de cada caja (acciones y flujos). Solo se guardan ids que existen.
+  r.get("/lienzo", h(() => db.datos.lienzo));
+  r.put("/lienzo", h((req) => db.cambiar((d) => {
+    const ids = new Set([...d.acciones.map((a) => a.id), ...d.flujos.map((f) => f.id)]);
+    for (const [id, p] of Object.entries(req.body || {})) {
+      if (p === null) delete d.lienzo[id];
+      else if (ids.has(id) && Number.isFinite(p?.x) && Number.isFinite(p?.y)) {
+        d.lienzo[id] = { x: Math.round(p.x), y: Math.round(p.y) };
+      }
+    }
+    for (const id of Object.keys(d.lienzo)) if (!ids.has(id)) delete d.lienzo[id];
+    return d.lienzo;
+  })));
+  // Todo lo que hay en el lienzo: acciones colocadas o unidas, flujos y uniones.
+  r.get("/grafo", h(() => {
+    const d = db.datos;
+    const enLienzo = new Set(Object.keys(d.lienzo));
+    const unidas = new Set(d.vinculos.flatMap((v) => [v.from, v.to]));
+    const acciones = d.acciones.filter((a) => enLienzo.has(a.id) || unidas.has(a.id) || a.instruccion);
+    return { acciones, vinculos: d.vinculos, flujos: listarFlujos(db), posiciones: d.lienzo };
+  }));
+  r.get("/buscar", h((req) => {
+    const q = String(req.query.q || "").toLowerCase().trim();
+    return db.datos.acciones
+      .filter((a) => a.estado !== "cancelada" && (!q || a.titulo.toLowerCase().includes(q)))
+      .sort((x, y) => y.fecha.localeCompare(x.fecha))
+      .slice(0, 30)
+      .map(({ id, titulo, fecha, hora, estado }) => ({ id, titulo, fecha, hora, estado }));
+  }));
+
   // Registro de ejecuciones
   r.get("/ejecuciones", h(() => {
     const d = db.datos;
@@ -98,6 +129,14 @@ export function crearAgenda({ dataDir, ruta, ahora, fetchImpl, n8nUrl } = {}) {
     }));
   }));
   r.post("/ejecuciones/:id/lanzar", h((req) => lanzar(req.params.id)));
+  r.post("/acciones/:id/a-lienzo", h((req) => {
+    const p = req.body || {};
+    return db.cambiar((d) => {
+      if (!d.acciones.some((a) => a.id === req.params.id)) throw new ErrorAgenda("No existe esa acción.", 404);
+      d.lienzo[req.params.id] = { x: Math.round(Number(p.x) || 0), y: Math.round(Number(p.y) || 0) };
+      return d.lienzo[req.params.id];
+    });
+  }));
   r.post("/ejecuciones/:id/descartar", h((req) => descartarEjecucion(db, req.params.id, reloj())));
 
   return {
