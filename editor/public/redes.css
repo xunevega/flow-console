@@ -1,11 +1,52 @@
-/* Pestañas de redes (LinkedIn | Instagram | Pinterest | YouTube | Blog) */
-.pestanas { display: flex; gap: 4px; justify-content: center; flex-wrap: wrap; padding: 14px 16px 0; }
-.pestanas a {
-  font-size: 15px; font-weight: 600; color: var(--suave); text-decoration: none;
-  padding: 7px 16px; border-radius: 999px; border: 1px solid transparent;
+/* Pantalla «Publicaciones» y barra de cada pieza */
+:root { --c-linkedin: #0a66c2; --c-instagram: #d62976; --c-pinterest: #e60023; --c-youtube: #ff0033; --c-blog: #0f766e; }
+.panel-todas { max-width: 1040px; margin: 0 auto; padding: 24px 16px 80px; }
+.todas-cabecera { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; justify-content: space-between; }
+.todas-cabecera h1 { margin: 0; font-size: 28px; }
+.nuevas { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.nuevas > span { font-size: 14px; color: var(--suave); margin-right: 2px; }
+.nuevas .boton { display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px 6px 6px; border-color: var(--linea); }
+.icono-red { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; color: #fff; font-size: 11px; font-weight: 800; }
+.icono-linkedin { background: var(--c-linkedin); } .icono-instagram { background: var(--c-instagram); }
+.icono-pinterest { background: var(--c-pinterest); } .icono-youtube { background: var(--c-youtube); } .icono-blog { background: var(--c-blog); }
+.conexiones { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 14px 0 6px; font-size: 13px; min-height: 18px; }
+.conexion.ok { color: #1d5c2f; }
+.conexion.no { color: #9a6700; }
+.filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 12px 0; border-bottom: 1px solid var(--linea); padding-bottom: 10px; }
+.filtros a, .filtros button { font: inherit; font-size: 14px; font-weight: 600; color: var(--suave); text-decoration: none; padding: 5px 12px; border-radius: 999px; border: 0; background: transparent; cursor: pointer; }
+.filtros a:hover, .filtros button:hover { color: var(--texto); background: #e9e7e2; }
+.filtros .activo { background: var(--texto); color: #fff; }
+.filtros .activo:hover { background: var(--texto); color: #fff; }
+.lista-pubs { display: grid; gap: 8px; }
+.fila-pub { display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,.06); padding: 8px 14px 8px 8px; }
+.fila-pub:hover { box-shadow: 0 2px 8px rgba(0,0,0,.12); }
+.fila-enlace { flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; color: inherit; text-decoration: none; }
+.mini { flex: none; width: 88px; height: 60px; border-radius: 6px; overflow: hidden; background: #f0efec; display: grid; place-items: center; }
+.mini img { width: 100%; height: 100%; object-fit: cover; }
+.sin-imagen { width: 100%; height: 100%; display: grid; place-items: center; color: #fff; font-weight: 800; font-size: 20px; opacity: .85; }
+.fila-texto { min-width: 0; display: grid; gap: 2px; }
+.fila-texto strong { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fila-texto small { color: var(--suave); font-size: 12px; }
+.insignia { justify-self: start; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .03em; padding: 2px 8px; border-radius: 999px; color: #fff; background: var(--suave); }
+.insignia-linkedin { background: var(--c-linkedin); } .insignia-instagram { background: var(--c-instagram); }
+.insignia-pinterest { background: var(--c-pinterest); } .insignia-youtube { background: var(--c-youtube); } .insignia-blog { background: var(--c-blog); }
+.fila-estado { flex: none; display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.estado-pub { color: var(--suave); background: #f0efec; padding: 3px 10px; border-radius: 999px; font-weight: 600; }
+.estado-pub.publicada { color: #1d5c2f; background: #e8f3ec; }
+.fila-estado .ver { color: var(--azul); font-weight: 600; text-decoration: none; }
+.filtro-estado { display: flex; gap: 4px; }
+@media (max-width: 600px) { .filtros .hueco { display: block; flex-basis: 100%; height: 0; } }
+.vacia-lista { text-align: center; color: var(--suave); padding: 40px 0; }
+@media (max-width: 600px) {
+  .fila-pub { flex-wrap: wrap; }
+  .mini { width: 64px; height: 48px; }
+  .fila-estado { width: 100%; justify-content: flex-end; }
 }
-.pestanas a:hover { color: var(--texto); background: #e9e7e2; }
-.pestanas a[aria-current] { background: var(--texto); color: #fff; }
+.barra-pieza { max-width: 1040px; margin: 0 auto; padding: 14px 16px 0; display: flex; align-items: center; gap: 12px; }
+.barra-pieza .volver { font-weight: 600; color: var(--texto); text-decoration: none; padding: 6px 12px; border-radius: 999px; background: #e9e7e2; font-size: 14px; }
+.barra-pieza .volver:hover { background: #dcd9d2; }
+#panel-linkedin.contenedor { padding-top: 12px; }
+.panel-red { padding-top: 12px; }
 .controles { display: contents; }
 
 .panel-red { max-width: 1040px; margin: 0 auto; padding: 16px 16px 80px; }

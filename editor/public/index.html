@@ -25,29 +25,29 @@
     <header class="barra">
       <strong class="marca">Flow</strong>
       <nav class="apps" aria-label="Aplicaciones">
-        <a href="/" aria-current="page">Artículos</a>
+        <a href="/#todas" aria-current="page">Publicaciones</a>
         <a href="/agenda">Agenda</a>
       </nav>
       <span id="controles-linkedin" class="controles">
         <select id="lista-articulos" aria-label="Artículos"></select>
         <button id="nuevo" class="boton">+ Nuevo</button>
-        <span id="estado" class="estado"></span>
       </span>
       <span class="hueco"></span>
       <button id="salir" class="boton discreto">Salir</button>
     </header>
 
-    <nav id="pestanas" class="pestanas" aria-label="Dónde publicar">
-      <a href="#linkedin" data-red="linkedin">LinkedIn</a>
-      <a href="#instagram" data-red="instagram">Instagram</a>
-      <a href="#pinterest" data-red="pinterest">Pinterest</a>
-      <a href="#youtube" data-red="youtube">YouTube</a>
-      <a href="#blog" data-red="blog">Blog</a>
-    </nav>
+    <section id="panel-todas" class="panel-todas" hidden></section>
+
+    <div id="barra-pieza" class="barra-pieza" hidden>
+      <a href="#todas" class="volver">← Publicaciones</a>
+      <span id="insignia-pieza" class="insignia"></span>
+      <span id="estado" class="estado"></span>
+      <span id="estado-pieza" class="estado"></span>
+    </div>
 
     <div id="panel-red" class="panel-red" hidden></div>
 
-    <div id="panel-linkedin" class="contenedor">
+    <div id="panel-linkedin" class="contenedor" hidden>
       <article class="hoja">
         <!-- Portada -->
         <div id="portada" class="portada vacia">
