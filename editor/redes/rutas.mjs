@@ -49,6 +49,10 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
     }),
   };
 
+  // En el registro de arranque, qué redes tienen sus claves (solo sí/no, nunca los valores).
+  const hay = (...v) => (v.every((x) => String(x || "").trim()) ? "sí" : "no");
+  if (!entorno.NODE_TEST_CONTEXT) console.log(`[redes] claves → instagram: ${hay(entorno.INSTAGRAM_ACCESS_TOKEN)}, pinterest: ${hay(entorno.PINTEREST_ACCESS_TOKEN)} (app: ${hay(entorno.PINTEREST_APP_ID, entorno.PINTEREST_APP_SECRET)}), youtube: ${hay(entorno.GOOGLE_CLIENT_ID, entorno.GOOGLE_CLIENT_SECRET, entorno.YOUTUBE_REFRESH_TOKEN)}, blog: ${hay(entorno.AETERNAL_BLOG_API_TOKEN || entorno.BLOG_API_TOKEN)}`);
+
   async function leer() {
     try {
       return JSON.parse(await fsp.readFile(fichero, "utf8"));
