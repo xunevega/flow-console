@@ -124,7 +124,10 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
     const lista = await leerArticulos();
     res.json(
       lista
-        .map(({ id, titulo, actualizado }) => ({ id, titulo, actualizado }))
+        .map(({ id, titulo, actualizado, portada, publicado, cuerpo }) => ({
+          id, titulo, actualizado, imagen: portada || "", publicado: publicado || null,
+          vacio: !titulo?.trim() && !textoPlano(cuerpo || "") && !portada,
+        }))
         .sort((a, b) => b.actualizado.localeCompare(a.actualizado)),
     );
   });

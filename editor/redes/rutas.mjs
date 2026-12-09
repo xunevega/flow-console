@@ -103,9 +103,9 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
           if (req.query.error) throw new Error(String(req.query.error_description || req.query.error));
           await redes[red].completarConexion(String(req.query.code || ""), vuelta(req, red));
           cacheEstado.delete(red);
-          res.redirect(`/?conectado=${red}#${red}`);
+          res.redirect(`/?conectado=${red}#todas`);
         } catch (e) {
-          res.redirect(`/?error=${encodeURIComponent(e.message)}#${red}`);
+          res.redirect(`/?error=${encodeURIComponent(e.message)}#todas`);
         }
       });
     }
@@ -151,7 +151,11 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
 
   router.get("/:red/publicaciones", redValida, async (req, res) => {
     const lista = (await leer()).filter((p) => p.red === req.params.red);
-    res.json(lista.map(({ id, titulo, texto, actualizado, publicado }) => ({ id, titulo: titulo || String(texto || "").replace(/<[^>]+>/g, " ").trim().slice(0, 60), actualizado, publicado: Boolean(publicado) }))
+    res.json(lista.map(({ id, titulo, texto, actualizado, publicado, imagen, miniatura, video, formato }) => ({
+      id, titulo: titulo || String(texto || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 80), actualizado,
+      publicado: publicado || null, imagen: imagen || miniatura || "", video: Boolean(video), formato,
+      vacio: !titulo?.trim() && !String(texto || "").replace(/<[^>]+>/g, "").trim() && !imagen && !miniatura && !video,
+    }))
       .sort((a, b) => b.actualizado.localeCompare(a.actualizado)));
   });
 

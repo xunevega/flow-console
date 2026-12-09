@@ -287,7 +287,7 @@ const q = (sel) => panel.querySelector(sel);
 const qa = (sel) => [...panel.querySelectorAll(sel)];
 
 function ponerEstado(t, mal = false) {
-  const e = q(".red-estado");
+  const e = $("estado-pieza");
   if (!e) return;
   e.textContent = t;
   e.classList.toggle("mal", mal);
@@ -332,57 +332,168 @@ window.addEventListener("beforeunload", (e) => {
   }
 });
 
-// ---------- Pestañas ----------
-function redDeHash() {
-  const r = location.hash.slice(1).split("?")[0];
-  return REDES.includes(r) ? r : "linkedin";
+// ---------- Navegación: #todas (lista) o #red/id (editor de una pieza) ----------
+function rutaDeHash() {
+  const [red, id] = location.hash.slice(1).split("?")[0].split("/");
+  if (REDES.includes(red) && id) return { vista: "pieza", red, id };
+  return { vista: "todas", filtro: REDES.includes(red) ? red : "" };
 }
 
-async function mostrar(red) {
-  if (red === redActual) return;
+async function irA(ruta) {
   await guardarYa();
   clearTimeout(sondeo);
-  redActual = red;
   const mio = ++turno;
-  for (const a of document.querySelectorAll("#pestanas a")) a.toggleAttribute("aria-current", a.dataset.red === red);
-  const li = red === "linkedin";
+  const todas = ruta.vista === "todas";
+  const li = !todas && ruta.red === "linkedin";
+  $("panel-todas").hidden = !todas;
+  $("barra-pieza").hidden = todas;
   $("panel-linkedin").hidden = !li;
-  $("controles-linkedin").hidden = !li;
-  panel.hidden = li;
+  $("controles-linkedin").hidden = true;
+  $("estado").hidden = !li;
+  $("estado-pieza").hidden = li;
+  $("estado-pieza").textContent = "";
+  panel.hidden = todas || li;
+  window.scrollTo(0, 0);
+  if (todas) {
+    redActual = null;
+    pub = null;
+    document.title = "Flow · Publicaciones";
+    return pintarTodas(ruta.filtro, mio);
+  }
+  const red = ruta.red;
   document.title = `Flow · ${TITULO[red]}`;
-  if (li) return;
+  $("insignia-pieza").textContent = TITULO[red];
+  $("insignia-pieza").className = `insignia insignia-${red}`;
+  redActual = red;
+  if (li) {
+    pub = null;
+    window.dispatchEvent(new CustomEvent("flow:abrir-articulo", { detail: { id: ruta.id } }));
+    return;
+  }
   pub = null;
   panel.className = `panel-red red-${red}`;
   panel.innerHTML = `
-    <div class="red-barra">
-      <select class="red-lista" aria-label="Borradores de ${TITULO[red]}"></select>
-      <button type="button" class="boton" data-accion="nuevo">+ Nuevo</button>
-      <span class="estado red-estado"></span>
-    </div>
     <div class="red-conexion">Comprobando la conexión con ${TITULO[red]}…</div>
     <div class="red-editor">${PLANTILLA[red]()}</div>
     <section class="red-publicar">
       <div class="acciones-publicar"><button type="button" class="boton primario boton-${red}" data-accion="publicar">Publicar en ${TITULO[red]}</button></div>
       <div class="trabajo" hidden></div>
       <p class="publicado" hidden></p>
-      <button type="button" class="boton peligro" data-accion="borrar">Borrar este borrador</button>
+      <button type="button" class="boton peligro" data-accion="borrar">Borrar</button>
     </section>`;
   conectarEditor(red);
   pedirEstados().then(() => mio === turno && pintarConexion());
   try {
-    let lista = await api("GET", `/api/redes/${red}/publicaciones`);
-    if (!lista.length) {
-      await api("POST", `/api/redes/${red}/publicaciones`);
-      lista = await api("GET", `/api/redes/${red}/publicaciones`);
-    }
-    if (mio !== turno) return;
-    const ultimo = localStorage.getItem(`flow-ultimo-${red}`);
-    pintarLista(lista, lista.some((p) => p.id === ultimo) ? ultimo : lista[0].id);
-    await abrir(q(".red-lista").value, mio);
+    await abrir(ruta.id, mio);
   } catch (e) {
-    if (mio === turno) avisar(`No se pueden cargar los borradores de ${TITULO[red]}: ${e.message}`);
+    if (mio !== turno) return;
+    avisar(e.status === 404 ? "Esa publicación ya no existe." : `No se puede abrir: ${e.message}`);
+    location.hash = "#todas";
   }
 }
+
+// ---------- Pantalla «Publicaciones»: todas las piezas de todas las redes ----------
+const ICONO = { linkedin: "in", instagram: "◎", pinterest: "P", youtube: "▶", blog: "✎" };
+let filtroEstado = "";
+
+function fechaCorta(iso) {
+  const d = new Date(iso);
+  const hoy = new Date();
+  const mismoDia = d.toDateString() === hoy.toDateString();
+  return mismoDia
+    ? "hoy, " + d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })
+    : d.toLocaleDateString("es-ES", { day: "numeric", month: "short", ...(d.getFullYear() !== hoy.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+async function pintarTodas(filtro, mio) {
+  const caja = $("panel-todas");
+  caja.innerHTML = `
+    <div class="todas-cabecera">
+      <h1>Publicaciones</h1>
+      <div class="nuevas"><span>Nueva en</span>
+        ${REDES.map((r) => `<button type="button" class="boton nueva-${r}" data-nueva="${r}"><b class="icono-red icono-${r}">${ICONO[r]}</b> ${TITULO[r]}</button>`).join("")}
+      </div>
+    </div>
+    <div class="conexiones" data-conexiones></div>
+    <div class="filtros">
+      <a href="#todas" class="${filtro ? "" : "activo"}">Todas</a>
+      ${REDES.map((r) => `<a href="#${r}" class="${filtro === r ? "activo" : ""}">${TITULO[r]}</a>`).join("")}
+      <span class="hueco"></span>
+      <span class="filtro-estado"><button type="button" data-estado="" class="${filtroEstado ? "" : "activo"}">Todo</button>
+      <button type="button" data-estado="borrador" class="${filtroEstado === "borrador" ? "activo" : ""}">Borradores</button>
+      <button type="button" data-estado="publicado" class="${filtroEstado === "publicado" ? "activo" : ""}">Publicadas</button></span>
+    </div>
+    <div class="lista-pubs" data-lista><p class="nota">Cargando…</p></div>`;
+  pintarConexiones(mio);
+  const listas = await Promise.all(
+    REDES.map((r) =>
+      api("GET", r === "linkedin" ? "/api/articulos" : `/api/redes/${r}/publicaciones`)
+        .then((l) => l.map((p) => ({ ...p, red: r })))
+        .catch(() => []),
+    ),
+  );
+  if (mio !== turno) return;
+  let todas = listas.flat().filter((p) => !p.vacio);
+  if (filtro) todas = todas.filter((p) => p.red === filtro);
+  if (filtroEstado) todas = todas.filter((p) => (filtroEstado === "publicado") === Boolean(p.publicado));
+  todas.sort((a, b) => String(b.actualizado).localeCompare(String(a.actualizado)));
+  const lista = caja.querySelector("[data-lista]");
+  if (!todas.length) {
+    lista.innerHTML = `<p class="vacia-lista">Aún no hay nada aquí. Empieza con «Nueva en…» de arriba.</p>`;
+    return;
+  }
+  lista.innerHTML = todas.map((p) => {
+    const titulo = (p.titulo || "").trim() || "Sin título";
+    const miniatura = p.imagen
+      ? `<img src="${escapar(p.imagen)}" alt="" loading="lazy" />`
+      : `<span class="sin-imagen icono-${p.red}">${p.video ? "▶" : ICONO[p.red]}</span>`;
+    const estado = p.publicado
+      ? `<span class="estado-pub publicada">Publicada ${escapar(fechaCorta(p.publicado.fecha))}</span>${p.publicado.url ? `<a class="ver" href="${escapar(p.publicado.url)}" target="_blank" rel="noopener" title="Ver en ${TITULO[p.red]}">Ver ↗</a>` : ""}`
+      : `<span class="estado-pub">Borrador</span>`;
+    return `<div class="fila-pub">
+      <a class="fila-enlace" href="#${p.red}/${escapar(p.id)}">
+        <span class="mini">${miniatura}</span>
+        <span class="fila-texto"><span class="insignia insignia-${p.red}">${TITULO[p.red]}${p.formato === "reel" && p.red === "instagram" ? " · Reel" : ""}</span>
+        <strong>${escapar(titulo)}</strong>
+        <small>Editada ${escapar(fechaCorta(p.actualizado))}</small></span>
+      </a>
+      <span class="fila-estado">${estado}</span>
+    </div>`;
+  }).join("");
+}
+
+async function pintarConexiones(mio) {
+  const [e, robot] = await Promise.all([pedirEstados(), api("GET", "/api/robot").catch(() => null)]);
+  if (mio !== turno) return;
+  const caja = $("panel-todas").querySelector("[data-conexiones]");
+  if (!caja) return;
+  const lista = { linkedin: { conectado: Boolean(robot?.conectado) }, ...(e || {}) };
+  caja.innerHTML = REDES.map((r) => {
+    const ok = lista[r]?.conectado;
+    return `<span class="conexion ${ok ? "ok" : "no"}" title="${escapar(lista[r]?.detalle || "")}">${ok ? "●" : "○"} ${TITULO[r]}${ok ? "" : " · sin conectar"}</span>`;
+  }).join("");
+}
+
+$("panel-todas").addEventListener("click", async (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (b.dataset.nueva) {
+    const red = b.dataset.nueva;
+    b.disabled = true;
+    try {
+      const p = await api("POST", red === "linkedin" ? "/api/articulos" : `/api/redes/${red}/publicaciones`);
+      location.hash = `#${red}/${p.id}`;
+    } catch (err) {
+      avisar("No se ha podido crear: " + err.message);
+    } finally {
+      b.disabled = false;
+    }
+  }
+  if ("estado" in b.dataset) {
+    filtroEstado = b.dataset.estado;
+    irA(rutaDeHash());
+  }
+});
 
 function pedirEstados(fresco = false) {
   if (estados && !fresco) return Promise.resolve(estados);
@@ -395,27 +506,7 @@ function pedirEstados(fresco = false) {
   return cargandoEstados;
 }
 
-function nombrePub(p) {
-  const t = (p.titulo || "").trim() || "Sin título";
-  return (p.publicado ? "✓ " : "") + t;
-}
-function pintarLista(lista, elegido) {
-  const s = q(".red-lista");
-  s.innerHTML = "";
-  for (const p of lista) {
-    const o = document.createElement("option");
-    o.value = p.id;
-    o.textContent = nombrePub(p);
-    s.append(o);
-  }
-  s.value = elegido;
-}
-function refrescarNombreEnLista() {
-  const o = q(`.red-lista option[value="${pub?.id}"]`);
-  if (!o) return;
-  const texto = pub.red === "blog" ? pub.titulo : pub.titulo || String(pub.texto || "").slice(0, 60);
-  o.textContent = nombrePub({ titulo: texto, publicado: pub.publicado });
-}
+function refrescarNombreEnLista() {}
 
 // ---------- Conexión ----------
 function pintarConexion() {
@@ -885,10 +976,6 @@ function conectarEditor(red) {
       pub[c.dataset.campo] = c.value;
       marcarCambio();
     }
-    if (e.target.matches(".red-lista")) {
-      await guardarYa();
-      await abrir(e.target.value);
-    }
     if (e.target.matches("[data-bloque]")) {
       recuperarSeleccionBlog();
       document.execCommand("formatBlock", false, e.target.value);
@@ -899,27 +986,14 @@ function conectarEditor(red) {
     const b = e.target.closest("button, a");
     if (!pub) return;
     const accion = b?.dataset.accion;
-    if (accion === "nuevo") {
-      await guardarYa();
-      const p = await api("POST", `/api/redes/${red}/publicaciones`);
-      const lista = await api("GET", `/api/redes/${red}/publicaciones`);
-      pintarLista(lista, p.id);
-      await abrir(p.id);
-      return;
-    }
     if (accion === "borrar") {
-      if (!confirm("¿Borrar este borrador? No se puede deshacer.")) return;
+      if (!confirm(`¿Borrar esta publicación de Flow? No se puede deshacer.${pub.publicado ? ` (En ${TITULO[red]} sigue publicada.)` : ""}`)) return;
       clearTimeout(temporizadorGuardar);
       pendiente = false;
       await api("DELETE", `/api/redes/${red}/publicaciones/${pub.id}`);
-      let lista = await api("GET", `/api/redes/${red}/publicaciones`);
-      if (!lista.length) {
-        await api("POST", `/api/redes/${red}/publicaciones`);
-        lista = await api("GET", `/api/redes/${red}/publicaciones`);
-      }
-      pintarLista(lista, lista[0].id);
-      await abrir(lista[0].id);
-      avisar("Borrador borrado.");
+      pub = null;
+      avisar("Borrada.");
+      location.hash = "#todas";
       return;
     }
     if (accion === "publicar") return publicar();
@@ -1054,19 +1128,12 @@ if (params.has("conectado") || params.has("error")) {
   history.replaceState(null, "", "/" + location.hash);
 }
 
-for (const a of document.querySelectorAll("#pestanas a")) {
-  a.addEventListener("click", (e) => {
-    e.preventDefault();
-    history.replaceState(null, "", a.dataset.red === "linkedin" ? "/" : "#" + a.dataset.red);
-    mostrar(a.dataset.red);
-  });
-}
-window.addEventListener("hashchange", () => mostrar(redDeHash()));
+window.addEventListener("hashchange", () => irA(rutaDeHash()));
 
 // La pantalla aparece cuando app.js ha comprobado la clave.
 const editor = $("pantalla-editor");
 const alAparecer = () => {
-  if (!editor.hidden) mostrar(redDeHash());
+  if (!editor.hidden) irA(rutaDeHash());
 };
 new MutationObserver(alAparecer).observe(editor, { attributes: true, attributeFilter: ["hidden"] });
 alAparecer();

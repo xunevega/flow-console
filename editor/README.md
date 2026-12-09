@@ -2,7 +2,8 @@
 
 Una clave para entrar y, de momento, dos apps, cada una en su pantalla (se cambia con el menú de arriba):
 
-- **Artículos** (`/`): una pestaña por sitio donde publicar: LinkedIn, Instagram, Pinterest, YouTube y el blog.
+- **Publicaciones** (`/`): todas las piezas de todas las redes (LinkedIn, Instagram, Pinterest, YouTube y blog) en
+  una lista con su red, su estado y la fecha; desde ahí se crea una nueva o se entra en el editor de cada una (`#red/id`).
 - **Agenda** (`/agenda`): la agenda de acciones con flujos de n8n (ver más abajo).
 
 ## Artículos
@@ -26,7 +27,7 @@ Sin base de datos: los artículos van en `articulos.json` y las imágenes en `im
 
 ## Instagram, Pinterest, YouTube y blog
 
-Pestañas junto a LinkedIn (`/#instagram`, `/#pinterest`, `/#youtube`, `/#blog`). Cada una tiene su pantalla,
+Se abren desde la lista de Publicaciones (`/#instagram/<id>`, …). Cada red tiene su pantalla,
 parecida a la de publicar de esa red, sus borradores y su botón de publicar. Código en `redes/` y `public/redes.*`.
 Datos en `DATA_DIR/publicaciones.json`; vídeos en `DATA_DIR/videos/` (públicos con nombre imposible de adivinar).
 

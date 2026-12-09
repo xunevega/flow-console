@@ -195,6 +195,7 @@ $("borrar").addEventListener("click", async () => {
   }
   await abrirArticulo(lista[0].id);
   avisar("Artículo borrado.");
+  location.hash = "#todas";
 });
 
 async function abrirArticulo(id) {
@@ -240,10 +241,31 @@ async function arrancarEditor() {
   estadoRobot().then(() => {
     if (robot.trabajo && ["preparando", "publicando"].includes(robot.trabajo.estado)) vigilarTrabajo();
   });
+  const pedido = /^#linkedin\/([\w-]+)/.exec(location.hash)?.[1];
   const ultimo = localStorage.getItem("flow-ultimo");
-  const id = lista.some((a) => a.id === ultimo) ? ultimo : lista[0].id;
+  const id = lista.some((a) => a.id === pedido) ? pedido : lista.some((a) => a.id === ultimo) ? ultimo : lista[0].id;
   await abrirArticulo(id);
+  editorListo();
 }
+
+// La pantalla «Publicaciones» (redes.js) pide abrir un artículo concreto.
+let editorListo;
+const esperaEditor = new Promise((ok) => (editorListo = ok));
+window.addEventListener("flow:abrir-articulo", async (e) => {
+  await esperaEditor;
+  const id = e.detail?.id;
+  if (!id || articulo?.id === id) return;
+  try {
+    await guardarYa();
+    await cargarLista(id);
+    await abrirArticulo(id);
+  } catch (err) {
+    if (!(err instanceof SinSesion)) {
+      avisar("No se puede abrir ese artículo: " + err.message);
+      location.hash = "#todas";
+    }
+  }
+});
 
 // ---------- Título ----------
 function ajustarAlturaTitulo() {
