@@ -120,3 +120,6 @@
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 20px); background: #1d1d1b; color: #fff; padding: 10px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: .2s; pointer-events: none; z-index: 50; }
 .toast.visible { opacity: 1; transform: translate(-50%, 0); }
 .toast.mal { background: var(--rojo); }
+.clave-n8n .pasos { margin: 6px 0 10px; padding-left: 20px; font-size: 14px; display: grid; gap: 4px; }
+.fila-clave { display: flex; gap: 8px; }
+.fila-clave input { flex: 1; }

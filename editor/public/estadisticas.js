@@ -305,9 +305,34 @@ function seccionAgenda(d) {
           tile(num(n.mal), "fallaron", n.mal ? "mal" : ""),
         ),
         n.fallosPorFlujo.length ? h("div", {}, h("h4", {}, "Flujos que más fallan"), h("ul", { class: "acciones" }, n.fallosPorFlujo.map((f) => h("li", {}, `${f.flujo} · `, h("b", {}, f.veces), f.veces === 1 ? " vez" : " veces")))) : null,
-      ] : h("p", { class: "tenue detalle" }, n?.detalle || "Sin datos de n8n.", " Lo que lanza la Agenda sí se cuenta a la izquierda."),
+      ] : n?.pideClave ? formClaveN8n() : h("p", { class: "tenue detalle" }, n?.detalle || "Sin datos de n8n.", " Lo que lanza la Agenda sí se cuenta a la izquierda."),
       h("p", {}, h("a", { href: "/n8n" }, "Abrir n8n →")),
     ),
+  );
+}
+
+/** Pegar la clave de la API de n8n (se crea dentro de n8n: Ajustes → n8n API → Crear una clave). */
+function formClaveN8n() {
+  return h("form", { class: "clave-n8n", onsubmit: async (e) => {
+    e.preventDefault();
+    const boton = e.target.querySelector("button");
+    boton.disabled = true;
+    try {
+      await api("PUT", "/api/estadisticas/n8n-clave", { clave: e.target.clave.value });
+      avisar("Clave de n8n guardada.");
+      cargar(false);
+    } catch (err) {
+      avisar(err.message, true);
+      boton.disabled = false;
+    }
+  } },
+    h("p", { class: "tenue" }, "Para ver todas las ejecuciones de n8n (no solo las de la Agenda), n8n pide una clave que solo se crea desde dentro de n8n, con tu usuario:"),
+    h("ol", { class: "pasos" },
+      h("li", {}, "Abre ", h("a", { href: "/n8n", target: "_blank" }, "n8n"), " y entra en ", h("b", {}, "Settings → n8n API"), "."),
+      h("li", {}, "Pulsa ", h("b", {}, "Create an API key"), ", ponle de nombre «Flow» y copia la clave."),
+      h("li", {}, "Pégala aquí:"),
+    ),
+    h("div", { class: "fila-clave" }, h("input", { name: "clave", type: "password", autocomplete: "off", placeholder: "Clave de la API de n8n", required: true }), h("button", { class: "boton primario" }, "Guardar")),
   );
 }
 
