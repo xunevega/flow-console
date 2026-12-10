@@ -117,6 +117,7 @@ const est = {
   mesMini: null,
   acciones: [],
   flujos: [],
+  vinculos: [],
   n8n: true,
   scrollHoras: 7.5 * HORA_PX,
 };
@@ -179,7 +180,10 @@ function rango() {
 
 async function cargar() {
   const { desde, hasta } = rango();
-  est.acciones = await agenda("GET", `/acciones?desde=${desde}&hasta=${hasta}&lectura=${est.lectura}`);
+  [est.acciones, est.vinculos] = await Promise.all([
+    agenda("GET", `/acciones?desde=${desde}&hasta=${hasta}&lectura=${est.lectura}`),
+    agenda("GET", "/vinculos"),
+  ]);
   pintar();
 }
 
@@ -196,6 +200,7 @@ function pintar() {
   pintarMini();
   if (est.escala === "mes") pintarMes(dias);
   else pintarHoras(dias);
+  pintarFlechas();
 }
 
 // Día en que se pinta una acción y su hora, según la lectura.
@@ -279,7 +284,16 @@ function contenidoEvento(a, conHora) {
     h("span", { class: "titulo-ev" }, a.titulo || "(sin título)"),
     conHora && a.hora ? h("span", { class: "hora-ev" }, textoHoras(a)) : null,
     insignia ? h("span", { class: "insignia" }, insignia) : null,
+    iconoUniones(a),
   ];
+}
+
+/** Como el icono de dependencias de ClickUp: ⚡ si alguna unión lanza n8n, ⇢ si solo hay otras. */
+function iconoUniones(a) {
+  const l = unionesDe(a.id);
+  if (!l.length) return null;
+  const n8n = l.some((v) => v.tipo === "flujo");
+  return h("span", { class: "dep", title: `${l.length} ${l.length === 1 ? "unión" : "uniones"}${n8n ? " (con flujo de n8n)" : ""}` }, n8n ? "⚡" : "⇢");
 }
 
 function etiqueta(a) {
@@ -289,7 +303,8 @@ function etiqueta(a) {
     title: `${a.titulo} · ${NOMBRE_ESTADO[a.estado]}`,
   },
   a.hora && est.escala === "mes" ? h("span", { class: "hora-ev" }, a.hora) : null,
-  ...contenidoEvento(a, false));
+  ...contenidoEvento(a, false), conector(a));
+  el.dataset.accion = a.id;
   activarEvento(el, a);
   return el;
 }
@@ -297,7 +312,7 @@ function etiqueta(a) {
 /** Clic = ficha; arrastrar = mover a otro día u hora. */
 function activarEvento(el, a) {
   el.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || e.target.classList.contains("tirador")) return;
+    if (e.button !== 0 || e.target.classList.contains("tirador") || e.target.classList.contains("conector")) return;
     e.stopPropagation();
     const rect = el.getBoundingClientRect();
     const agarre = e.clientY - rect.top;
@@ -392,7 +407,7 @@ function pintarHoras(dias) {
   cal.className = `cal horas dias-${dias.length}`;
   llenar(cal, cabecera, todoElDia, scroll);
   scroll.scrollTop = est.scrollHoras;
-  scroll.addEventListener("scroll", () => { est.scrollHoras = scroll.scrollTop; });
+  scroll.addEventListener("scroll", () => { est.scrollHoras = scroll.scrollTop; pintarFlechas(); });
 }
 
 function bloque({ accion: a, inicio, fin, col, cols }) {
@@ -424,7 +439,8 @@ function bloque({ accion: a, inicio, fin, col, cols }) {
       }),
     });
   });
-  el.append(tirador);
+  el.append(tirador, conector(a));
+  el.dataset.accion = a.id;
   activarEvento(el, a);
   return el;
 }
@@ -554,8 +570,15 @@ async function abrirFicha(a, ancla) {
     r ? h("p", { class: "ficha-linea" }, `Resuelta el ${textoCorto(r.resueltaEl)}, antes de su día.`) : null,
     x.ultimoError ? h("p", { class: "ficha-error" }, x.ultimoError) : null,
     x.instruccion ? h("p", { class: "ficha-linea" }, `⚡ ${nombreFlujo(x.instruccion.flujoId)} · ${textoDisparador(x.instruccion.disparador)}`) : null,
-    ...entradas.map((v) => h("p", { class: "ficha-linea suave" }, `← ${v.otra.titulo}${v.tipo === "flujo" && v.instruccion ? ` · ⚡ ${nombreFlujo(v.instruccion.flujoId)}` : ` · ${v.tipo}`}`)),
-    ...salidas.map((v) => h("p", { class: "ficha-linea suave" }, `→ ${v.otra.titulo} · ${v.tipo}`)),
+    ...[...entradas, ...salidas].map((v) => {
+      const entra = v.to === x.id;
+      const regla = v.tipo === "flujo" && v.instruccion ? `⚡ ${nombreFlujo(v.instruccion.flujoId)} · ${textoDisparador(v.instruccion.disparador)}` : NOMBRE_UNION[v.tipo];
+      return h("button", {
+        class: "ficha-linea suave linea-union",
+        title: "Ver o cambiar esta unión",
+        onclick: (ev) => abrirUnion(v, entra ? v.otra.titulo : x.titulo, entra ? x.titulo : v.otra.titulo, ev.clientX, ev.clientY),
+      }, `${entra ? "←" : "→"} ${v.otra.titulo} · ${regla}`);
+    }),
     x.notas ? h("p", { class: "ficha-notas" }, x.notas.length > 240 ? x.notas.slice(0, 240) + "…" : x.notas) : null,
     h("div", { class: "ficha-botones" }, ...botones));
   colocarFicha(ancla);
@@ -607,6 +630,172 @@ function crearRapido(base, ancla, alCerrar) {
   colocarFicha(ancla);
   titulo.focus();
 }
+
+// =====================================================================
+// UNIONES entre acciones (en el calendario, como dependencias de ClickUp, y en el lienzo)
+// =====================================================================
+const NOMBRE_UNION = { flujo: "⚡ Flujo de n8n", "depende-de": "⇢ Depende de", "movida-desde": "⋯ Rastro" };
+const NOTA_UNION = {
+  flujo: "Al resolver la primera, la segunda queda resuelta y su flujo de n8n se lanza según esta regla.",
+  "depende-de": "Si mueves la primera, la segunda se mueve lo mismo.",
+  "movida-desde": "Solo deja el rastro; no mueve ni lanza nada.",
+};
+const NS_SVG = "http://www.w3.org/2000/svg";
+function sv(tag, attrs = {}) {
+  const e = document.createElementNS(NS_SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+
+/** Menú «¿qué regla lleva esta unión?» junto al puntero. Devuelve el tipo elegido o null. */
+function elegirUnion(x, y) {
+  return new Promise((ok) => {
+    const fin = (tipo) => {
+      menu.remove();
+      document.removeEventListener("pointerdown", fuera);
+      ok(tipo);
+    };
+    const menu = h("div", { class: "menu-union", style: { left: `${Math.min(x, innerWidth - 320)}px`, top: `${Math.min(y, innerHeight - 220)}px` } },
+      h("b", {}, "¿Qué regla lleva esta unión?"),
+      h("button", { onclick: () => fin("flujo") }, h("strong", {}, NOMBRE_UNION.flujo), h("small", {}, "Al resolver la primera, se lanza el flujo de n8n de la segunda")),
+      h("button", { onclick: () => fin("depende-de") }, h("strong", {}, NOMBRE_UNION["depende-de"]), h("small", {}, "Si mueves la primera, la segunda se mueve igual")),
+      h("button", { onclick: () => fin("movida-desde") }, h("strong", {}, NOMBRE_UNION["movida-desde"]), h("small", {}, "Recuerda de dónde viene; no hace nada")));
+    const fuera = (e) => { if (!menu.contains(e.target)) fin(null); };
+    setTimeout(() => document.addEventListener("pointerdown", fuera));
+    document.body.append(menu);
+  });
+}
+
+function crearUnion(desdeId, hastaId, tipo) {
+  const instruccion = tipo === "flujo" && est.flujos.length === 1
+    ? { flujoId: est.flujos[0].id, payload: {}, disparador: { tipo: "dia-destino" } } : null;
+  return agenda("POST", "/vinculos", { from: desdeId, to: hastaId, tipo, instruccion });
+}
+
+/** Contenido del panel de una unión: qué hace, su regla de n8n (si es de flujo), guardar y quitar. */
+function panelUnion(v, desde, hasta, { cerrar, alCambiar }) {
+  const instr = v.tipo === "flujo" ? editorInstruccion(v.instruccion, { conQuitar: false }) : null;
+  return [
+    h("div", { class: "ins-cab" }, h("b", {}, NOMBRE_UNION[v.tipo]), h("span", { class: "hueco" }), cerrar),
+    h("p", { class: "ruta" }, desde, " → ", hasta),
+    h("p", { class: "nota" }, NOTA_UNION[v.tipo]),
+    v.tipo === "flujo" && !est.flujos.length ? h("p", { class: "nota" }, "Aún no hay flujos de n8n: añádelos en la pestaña Flujos.") : null,
+    instr ? instr.nodo : null,
+    h("div", { class: "ficha-botones" },
+      h("button", { class: "boton peligro", onclick: intentar(async () => {
+        await agenda("DELETE", `/vinculos/${v.id}`);
+        avisar("Unión quitada.");
+        await alCambiar(null);
+      }) }, "Quitar unión"),
+      h("span", { class: "hueco" }),
+      instr ? h("button", { class: "boton primario", onclick: intentar(async () => {
+        const nuevo = await agenda("PUT", `/vinculos/${v.id}`, { instruccion: instr.leer() });
+        avisar("Guardado.");
+        await alCambiar(nuevo);
+      }) }, "Guardar") : null),
+  ];
+}
+
+/** La unión en la ficha flotante del calendario, junto al punto (x, y). */
+function abrirUnion(v, desde, hasta, x, y) {
+  cerrarFicha();
+  const f = $("ficha");
+  llenar(f, ...panelUnion(v, desde, hasta, {
+    cerrar: h("button", { class: "icono", title: "Cerrar", onclick: cerrarFicha }, "✕"),
+    alCambiar: async () => { cerrarFicha(); await cargar(); },
+  }));
+  const ancla = { getBoundingClientRect: () => ({ left: x, right: x, top: y, bottom: y }) };
+  f.classList.add("union");
+  f.onchange = () => colocarFicha(ancla); // al elegir flujo crece: que no se salga de la pantalla
+  alCerrarFicha = () => { f.classList.remove("union"); f.onchange = null; };
+  colocarFicha(ancla);
+}
+
+const tituloDe = (id) => est.acciones.find((a) => a.id === id)?.titulo || "otra acción";
+const unionesDe = (id) => est.vinculos.filter((v) => v.from === id || v.to === id);
+
+/** Punto a la derecha de cada acción del calendario: arrastrarlo hasta otra acción las une. */
+function conector(a) {
+  const c = h("span", { class: "conector", title: "Arrastra hasta otra acción para unirlas" });
+  c.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    e.preventDefault();
+    cerrarFicha();
+    const svg = $("flechas");
+    const caja = $("cal").getBoundingClientRect();
+    const r = c.getBoundingClientRect();
+    const x1 = r.left + r.width / 2 - caja.left;
+    const y1 = r.top + r.height / 2 - caja.top;
+    const linea = sv("path", { class: "flecha temporal", "marker-end": "url(#punta-cal)" });
+    svg?.append(linea);
+    svg?.classList.add("uniendo");
+    let sobre = null;
+    arrastrar(e, {
+      alMover(ev) {
+        const otro = document.elementsFromPoint(ev.clientX, ev.clientY).find((n) => n.dataset?.accion && n.dataset.accion !== a.id) || null;
+        if (otro !== sobre) {
+          sobre?.classList.remove("destino-union");
+          sobre = otro;
+          sobre?.classList.add("destino-union");
+        }
+        linea.setAttribute("d", curva(x1, y1, ev.clientX - caja.left, ev.clientY - caja.top));
+      },
+      alSoltar: intentar(async (ev) => {
+        linea.remove();
+        svg?.classList.remove("uniendo");
+        sobre?.classList.remove("destino-union");
+        if (!sobre) return;
+        const hastaId = sobre.dataset.accion;
+        const tipo = await elegirUnion(ev.clientX, ev.clientY);
+        if (!tipo) return;
+        const v = await crearUnion(a.id, hastaId, tipo);
+        const [desde, hasta] = [tituloDe(a.id), tituloDe(hastaId)];
+        await cargar();
+        if (tipo === "flujo") abrirUnion(v, desde, hasta, ev.clientX, ev.clientY);
+        else avisar(`Unidas: ${desde} → ${hasta}.`);
+      }),
+    });
+  });
+  return c;
+}
+
+/** Flechas entre las acciones unidas que se ven en el calendario. */
+function pintarFlechas() {
+  const cal = $("cal");
+  let svg = $("flechas");
+  if (!svg || svg.parentNode !== cal) {
+    svg = sv("svg", { id: "flechas", class: "flechas" });
+    cal.append(svg);
+  }
+  svg.replaceChildren(sv("defs"));
+  svg.firstChild.innerHTML = ["", "-flujo"].map((s) =>
+    `<marker id="punta-cal${s}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" class="punta${s}"/></marker>`).join("");
+  const caja = cal.getBoundingClientRect();
+  const scroll = cal.querySelector(".scroll-horas")?.getBoundingClientRect();
+  const nodo = (id) => cal.querySelector(`[data-accion="${id}"]`);
+  const punto = (n, lado) => {
+    const r = n.getBoundingClientRect();
+    // Si el bloque queda fuera de la parte visible de las horas, la flecha apunta al borde.
+    const [arriba, abajo] = n.classList.contains("bloque") && scroll ? [scroll.top + 3, scroll.bottom - 3] : [caja.top, caja.bottom];
+    const y = Math.max(arriba, Math.min(abajo, r.top + Math.min(r.height / 2, 12)));
+    return { x: (lado === "salida" ? r.right : r.left) - caja.left, y: y - caja.top };
+  };
+  for (const v of est.vinculos) {
+    const A = nodo(v.from);
+    const B = nodo(v.to);
+    if (!A || !B) continue;
+    const a = punto(A, "salida");
+    const b = punto(B, "entrada");
+    const d = curva(a.x, a.y, b.x, b.y);
+    const toque = sv("path", { d, class: "toque" });
+    toque.addEventListener("click", (ev) => abrirUnion(v, tituloDe(v.from), tituloDe(v.to), ev.clientX, ev.clientY));
+    toque.append(sv("title"));
+    toque.firstChild.textContent = `${NOMBRE_UNION[v.tipo]}: ${tituloDe(v.from)} → ${tituloDe(v.to)}`;
+    svg.append(sv("path", { d, class: "halo" }), sv("path", { d, class: `flecha ${v.tipo}`, "marker-end": `url(#punta-cal${v.tipo === "flujo" ? "-flujo" : ""})` }), toque);
+  }
+}
+addEventListener("resize", () => { if (est.vista === "calendario" && $("cal").firstChild) pintarFlechas(); });
 
 // =====================================================================
 // EDITOR COMPLETO (crear con repetición, editar, flujo)
@@ -1041,24 +1230,12 @@ async function conectar(desdeId, hastaId, ev) {
     await cargarLienzo();
     return seleccionar({ clave: `i:${desdeId}`, tipo: "instruccion", desde: desdeId, hasta: flujo.id });
   }
-  // Acción → acción: elegir qué tipo de unión.
-  const menu = h("div", { class: "menu-union", style: { left: `${ev.clientX}px`, top: `${ev.clientY}px` } },
-    h("b", {}, "¿Qué hace esta unión?"),
-    h("button", { onclick: () => elegir("flujo") }, h("strong", {}, "⚡ Flujo"), h("small", {}, "Al resolver la primera, se arma el flujo de la segunda")),
-    h("button", { onclick: () => elegir("depende-de") }, h("strong", {}, "⇢ Depende de"), h("small", {}, "Si mueves la primera, la segunda se mueve igual")),
-    h("button", { onclick: () => elegir("movida-desde") }, h("strong", {}, "⋯ Solo rastro"), h("small", {}, "Recuerda de dónde viene; no hace nada")));
-  const fuera = (e) => { if (!menu.contains(e.target)) { menu.remove(); document.removeEventListener("pointerdown", fuera); } };
-  setTimeout(() => document.addEventListener("pointerdown", fuera));
-  document.body.append(menu);
-  const elegir = intentar(async (tipo) => {
-    menu.remove();
-    document.removeEventListener("pointerdown", fuera);
-    const instruccion = tipo === "flujo" && est.flujos.length === 1
-      ? { flujoId: est.flujos[0].id, payload: {}, disparador: { tipo: "dia-destino" } } : null;
-    const v = await agenda("POST", "/vinculos", { from: desdeId, to: hastaId, tipo, instruccion });
-    await cargarLienzo();
-    seleccionar(cablesDelGrafo().find((c) => c.clave === `v:${v.id}`));
-  });
+  // Acción → acción: elegir qué regla lleva la unión.
+  const tipo = await elegirUnion(ev.clientX, ev.clientY);
+  if (!tipo) return;
+  const v = await crearUnion(desdeId, hastaId, tipo);
+  await cargarLienzo();
+  seleccionar(cablesDelGrafo().find((c) => c.clave === `v:${v.id}`));
 }
 
 // ---------- Inspector (panel derecho del lienzo) ----------
@@ -1123,27 +1300,13 @@ function seleccionar(sel) {
     return;
   }
   const v = sel.vinculo || g.vinculos.find((x) => `v:${x.id}` === sel.clave);
-  const instr = v.tipo === "flujo" ? editorInstruccion(v.instruccion, { conQuitar: false }) : null;
-  llenar(ins, cab, ruta,
-    h("p", { class: "nota" }, {
-      flujo: "Al resolver la primera, la segunda queda resuelta y su flujo armado para su día.",
-      "depende-de": "Si mueves la primera, la segunda se mueve lo mismo.",
-      "movida-desde": "Solo deja el rastro; no mueve ni lanza nada.",
-    }[v.tipo]),
-    instr ? instr.nodo : null,
-    h("div", { class: "ficha-botones" },
-      h("button", { class: "boton peligro", onclick: intentar(async () => {
-        await agenda("DELETE", `/vinculos/${v.id}`);
-        seleccionar(null);
-        await cargarLienzo();
-      }) }, "Quitar unión"),
-      h("span", { class: "hueco" }),
-      instr ? h("button", { class: "boton primario", onclick: intentar(async () => {
-        await agenda("PUT", `/vinculos/${v.id}`, { instruccion: instr.leer() });
-        avisar("Guardado.");
-        await cargarLienzo();
-        seleccionar(cablesDelGrafo().find((c) => c.clave === `v:${v.id}`));
-      }) }, "Guardar") : null));
+  llenar(ins, ...panelUnion(v, desde?.titulo || "?", hastaA?.titulo || "?", {
+    cerrar,
+    alCambiar: async (nuevo) => {
+      await cargarLienzo();
+      seleccionar(nuevo ? cablesDelGrafo().find((c) => c.clave === `v:${nuevo.id}`) : null);
+    },
+  }));
 }
 
 function inspectorFlujo(f, cerrar) {
