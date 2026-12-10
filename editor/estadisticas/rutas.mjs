@@ -56,10 +56,10 @@ const textoPlano = (html) => String(html || "").replace(/<[^>]+>/g, " ").replace
 export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entorno = {}, fetchImpl = fetch, hoy = () => hoyEn(entorno.AGENDA_ZONA || "Europe/Madrid") }) {
   const almacen = ficheroJson(dataDir, "estadisticas.json");
   const web = crearWeb({ entorno, fetchImpl });
-  const n8n = crearN8nEstadisticas({ entorno, fetchImpl });
+  const n8n = crearN8nEstadisticas({ dataDir, entorno, fetchImpl });
   // En el registro de arranque, qué fuentes de estadísticas tienen claves (solo sí/no, nunca los valores).
   const si = (x) => (x ? "sí" : "no");
-  if (!entorno.NODE_TEST_CONTEXT) console.log(`[estadísticas] claves → umami: ${si(web.configurado.umami)}, google analytics: ${si(web.configurado.ga4)}, search console: ${si(web.configurado.searchConsole)}, n8n api: ${si(n8n.configurado)}`);
+  if (!entorno.NODE_TEST_CONTEXT) n8n.cargada.then(() => console.log(`[estadísticas] claves → umami: ${si(web.configurado.umami)}, google analytics: ${si(web.configurado.ga4)}, search console: ${si(web.configurado.searchConsole)}, n8n api: ${si(n8n.configurado)}`));
   const leerPropio = async () => ({ objetivos: {}, manual: {}, historial: {}, ...((await almacen.leer()) || {}) });
   let cola = Promise.resolve();
   const enSerie = (fn) => (cola = cola.then(fn, fn));
@@ -147,7 +147,7 @@ export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entor
     try {
       return await fn();
     } catch (e) {
-      return { estado: sinConectar(e) ? "sin_conectar" : "error", detalle: String(e.message || e).slice(0, 400) };
+      return { estado: sinConectar(e) ? "sin_conectar" : "error", detalle: String(e.message || e).slice(0, 400), ...(e.pideClave ? { pideClave: true } : {}) };
     }
   }
   const unir = (actual, anterior) => {
@@ -319,6 +319,16 @@ export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entor
       res.json({ ok: true });
     }).catch(next),
   );
+
+  router.put("/n8n-clave", express.json({ limit: "10kb" }), async (req, res) => {
+    try {
+      await n8n.guardarClave(req.body?.clave);
+      cache.clear();
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ error: e.message });
+    }
+  });
 
   router.put("/objetivos", express.json({ limit: "10kb" }), (req, res, next) =>
     enSerie(async () => {

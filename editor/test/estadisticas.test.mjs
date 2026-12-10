@@ -228,3 +228,31 @@ test("Instagram: cifras de la cuenta por tramos y estadísticas de cada publicac
     cerrar();
   }
 });
+
+test("n8n: la clave de su API se pega en Estadísticas, se comprueba y se guarda", async () => {
+  const fetchImpl = async (url, op = {}) => {
+    const u = String(url);
+    const k = op.headers?.["X-N8N-API-KEY"];
+    if (u.startsWith("http://n8n.interno/api/v1/")) {
+      if (k !== "buena-clave-de-n8n-1234567890") return json({ message: "unauthorized" }, 401);
+      if (u.includes("/workflows")) return json({ data: [{ id: "1", name: "Publicar", active: true }] });
+      if (u.includes("/executions")) return json({ data: [{ id: "a", workflowId: "1", status: "success", startedAt: new Date().toISOString() }] });
+    }
+    throw new Error("inesperado " + u);
+  };
+  const { api, dataDir, cerrar } = await arrancar(fetchImpl, { N8N_INTERNO: "http://n8n.interno" });
+  try {
+    const antes = (await api("GET", "/api/estadisticas?periodo=7")).cuerpo;
+    assert.equal(antes.n8n.estado, "sin_conectar");
+    assert.equal(antes.n8n.pideClave, true);
+    assert.equal((await api("PUT", "/api/estadisticas/n8n-clave", { clave: "corta" })).status, 400);
+    const mala = await api("PUT", "/api/estadisticas/n8n-clave", { clave: "mala-clave-de-n8n-1234567890" });
+    assert.match(mala.cuerpo.error, /no acepta esa clave/);
+    assert.equal((await api("PUT", "/api/estadisticas/n8n-clave", { clave: " buena-clave-de-n8n-1234567890 " })).status, 200);
+    const despues = (await api("GET", "/api/estadisticas?periodo=7")).cuerpo;
+    assert.deepEqual([despues.n8n.estado, despues.n8n.ejecuciones, despues.n8n.bien], ["ok", 1, 1]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dataDir, "n8n-api.json"), "utf8")).clave, "buena-clave-de-n8n-1234567890");
+  } finally {
+    cerrar();
+  }
+});
