@@ -64,6 +64,22 @@ crea el flujo en n8n al arrancar si no existe; si no, se puede descargar en `/ap
 Ajustes en `/api/republicar/ajustes` (`modo`: `publicar` o `preparar`). Lo que se publica a mano
 directamente en linkedin.com no se detecta: LinkedIn no deja leer los artículos.
 
+## Newsletter de cada mes
+
+Pantalla `/newsletter` (menú «Newsletter»). El día 1 de cada mes, desde las 9:00 de Madrid, Flow junta
+todo lo publicado el mes anterior y lo maqueta como correo («Notas de taller», con los colores de la web):
+
+- Artículos de LinkedIn publicados desde Flow; si también están en el blog, son una sola pieza que dice «LinkedIn y blog» y enlaza al blog.
+- Lo publicado desde Flow en Instagram, Pinterest, YouTube y el blog.
+- Las entradas de `aeternal-flow.es/blog.php` que no salieron de Flow (se leen de la portada del blog).
+
+La primera pieza marcada con imagen (artículo, blog o vídeo) sale destacada; el resto va en «Artículos»
+y «En redes». En la pantalla se marca qué piezas van, se cambia el orden, se retocan asunto, entrada,
+títulos y resúmenes, y se ve el correo tal cual. «Pasar a Brevo» lo deja como **borrador** en la lista
+de Brevo (si ya estaba, lo actualiza). Flow nunca lo envía: se envía desde Brevo → Campañas.
+
+Si un artículo ya salió como newsletter suelta (Republicar), aparece desmarcado. Datos en `DATA_DIR/boletines.json`.
+
 ## Agenda de acciones
 
 Un calendario donde cada acción se puede **resolver antes de su día** y dejar un **flujo de n8n armado**
@@ -141,7 +157,8 @@ npm test
 | `SEARCH_CONSOLE_SITE_URL`, `SEARCH_CONSOLE_REFRESH_TOKEN` | Estadísticas: búsquedas en Google. |
 | `N8N_API_KEY` | Estadísticas y Republicar (crear el flujo): clave de la API de n8n (en n8n, Ajustes → n8n API). |
 | `PUBLIC_URL` | Republicar: dirección pública de Flow (para las imágenes y para que n8n llame a Flow). En Railway sale sola de `RAILWAY_PUBLIC_DOMAIN`. |
-| `BREVO_API_KEY`, `BREVO_LIST_NAME`, `NEWSLETTER_REMITENTE`, `NEWSLETTER_NOMBRE` | Republicar: newsletter con Brevo (como Flow 2). |
+| `BREVO_API_KEY`, `BREVO_LIST_NAME`, `NEWSLETTER_REMITENTE`, `NEWSLETTER_NOMBRE` | Newsletter con Brevo (como Flow 2): la suelta de Republicar y la de cada mes. |
+| `BLOG_WEB` | Opcional: web del blog que lee la newsletter de cada mes (por defecto `https://aeternal-flow.es`). |
 | `REPUBLICAR_TOKEN` | Opcional: token con el que n8n llama a Flow. Si no, se deriva de la `CLAVE`. |
 | `ROBOT_CHROMIUM` | Solo en local: ruta a un Chromium si no usas el de Playwright. |
 | `ROBOT_LINKEDIN_URL` | Solo para pruebas: un LinkedIn simulado. |
