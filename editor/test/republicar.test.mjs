@@ -229,7 +229,11 @@ test("newsletter: el artículo entero maquetado, a la lista de Brevo, una sola v
   const { api, cerrar } = await arrancar(fetchImpl, { N8N_INTERNO: "http://n8n.interno:5678", PUBLIC_URL: "https://flow.ejemplo", BREVO_API_KEY: "brevo-k" });
   try {
     const { id, portada } = await articuloListo(api);
+    // Por defecto la newsletter suelta no va: hay que marcarla en el artículo.
     await api("POST", `/api/republicar/${id}`);
+    const sin = await api("POST", `/api/republicar/${id}/newsletter`, {}, { cabeceras: { "x-flow-token": token } });
+    assert.equal(sin.cuerpo.estado, "saltado");
+    await api("PUT", `/api/articulos/${id}`, { republicarEn: ["blog", "newsletter"] });
     const n = await api("POST", `/api/republicar/${id}/newsletter`, { enlace: "https://aeternal-flow.es/blog/x" }, { cabeceras: { "x-flow-token": token } });
     assert.equal(n.cuerpo.estado, "publicado");
     const campana = brevo.find((b) => b.u.endsWith("/emailCampaigns")).cuerpo;

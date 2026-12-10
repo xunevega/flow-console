@@ -12,6 +12,7 @@ import { ficheroJson, pedir } from "./redes/comun.mjs";
 import { cortarEnPalabra } from "./redes/blog.mjs";
 import { crearNewsletter } from "./newsletter.mjs";
 
+// La newsletter suelta va desmarcada salvo que se marque (el resumen mensual ya recoge lo publicado).
 export const REDES_REPUBLICAR = ["blog", "pinterest", "instagram", "youtube", "newsletter"];
 const DESPUES_DEL_BLOG = ["pinterest", "instagram", "youtube", "newsletter"];
 export const WEBHOOK = "republicar-articulo";
@@ -138,7 +139,7 @@ export function crearRepublicar({ dataDir, redes, leerArticulos, cambiarArticulo
 
   async function leerAjustes() {
     const a = (await ajustes.leer()) || {};
-    return { activo: a.activo !== false, modo: a.modo === "preparar" ? "preparar" : "publicar", redes: REDES_REPUBLICAR.filter((r) => a.redes?.[r] !== false) };
+    return { activo: a.activo !== false, modo: a.modo === "preparar" ? "preparar" : "publicar", redes: REDES_REPUBLICAR.filter((r) => (r === "newsletter" ? a.redes?.[r] === true : a.redes?.[r] !== false)) };
   }
 
   const anotar = (articuloId, red, resultado) =>
