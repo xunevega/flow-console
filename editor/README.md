@@ -42,6 +42,25 @@ Datos en `DATA_DIR/publicaciones.json`; vídeos en `DATA_DIR/videos/` (públicos
 - **Blog** de aeternal-flow.es: la API PHP del hosting (`publicar.php`) que usaba Flow 2. Imagen destacada 16:9,
   categoría, título, resumen y texto con formato e imágenes. Token en `AETERNAL_BLOG_API_TOKEN`.
 
+## Republicar en el resto de sitios
+
+Al publicar un artículo en LinkedIn desde Flow, Flow lo lleva también a los sitios marcados en el
+editor («Y después, en el resto de sitios»), adaptado a cada uno:
+
+- **Blog**: el artículo entero con sus imágenes y la portada.
+- **Pinterest**: la portada como pin, con un resumen y el enlace al artículo del blog.
+- **Instagram**: la portada (16:9 cabe, admite hasta 1,91:1) o el vídeo como reel, con texto corto y hashtags.
+- **YouTube**: solo si el artículo lleva vídeo.
+
+Cómo va: Flow avisa al flujo de n8n «Republicar artículo» (webhook `republicar-articulo`), y ese
+flujo llama a `POST /api/republicar/:articuloId/:red` con la cabecera `X-Flow-Token` (va en el
+aviso). Flow crea la pieza (queda en Publicaciones) y la publica con sus claves. Si n8n no contesta,
+Flow lo hace él solo. Cada red se publica una sola vez por artículo. El resultado queda en el
+artículo (`republicado`). Si hay clave de la API de n8n (la de Estadísticas o `N8N_API_KEY`), Flow
+crea el flujo en n8n al arrancar si no existe; si no, se puede descargar en `/api/republicar/flujo.json`.
+Ajustes en `/api/republicar/ajustes` (`modo`: `publicar` o `preparar`). Lo que se publica a mano
+directamente en linkedin.com no se detecta: LinkedIn no deja leer los artículos.
+
 ## Agenda de acciones
 
 Un calendario donde cada acción se puede **resolver antes de su día** y dejar un **flujo de n8n armado**
@@ -117,7 +136,9 @@ npm test
 | `UMAMI_URL`, `UMAMI_USERNAME`, `UMAMI_PASSWORD`, `UMAMI_WEBSITE_ID` (o `UMAMI_API_KEY`) | Estadísticas: visitas a la web. |
 | `GA4_PROPERTY_ID`, `GA4_REFRESH_TOKEN` | Estadísticas: visitas por Google Analytics si no hay Umami. |
 | `SEARCH_CONSOLE_SITE_URL`, `SEARCH_CONSOLE_REFRESH_TOKEN` | Estadísticas: búsquedas en Google. |
-| `N8N_API_KEY` | Estadísticas: clave de la API de n8n (en n8n, Ajustes → n8n API). |
+| `N8N_API_KEY` | Estadísticas y Republicar (crear el flujo): clave de la API de n8n (en n8n, Ajustes → n8n API). |
+| `PUBLIC_URL` | Republicar: dirección pública de Flow (para las imágenes y para que n8n llame a Flow). En Railway sale sola de `RAILWAY_PUBLIC_DOMAIN`. |
+| `REPUBLICAR_TOKEN` | Opcional: token con el que n8n llama a Flow. Si no, se deriva de la `CLAVE`. |
 | `ROBOT_CHROMIUM` | Solo en local: ruta a un Chromium si no usas el de Playwright. |
 | `ROBOT_LINKEDIN_URL` | Solo para pruebas: un LinkedIn simulado. |
 
