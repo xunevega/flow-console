@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { crearApp } from "../server.mjs";
 import { adaptar, resumen, flujoN8n, WEBHOOK } from "../republicar.mjs";
+import { cuerpoCorreo } from "../newsletter.mjs";
 
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status });
 
@@ -63,8 +64,8 @@ test("adaptar: cada red con su formato", () => {
 test("flujo de n8n: webhook y una llamada a Flow por red", () => {
   const f = flujoN8n();
   assert.equal(f.nodes[0].parameters.path, WEBHOOK);
-  assert.deepEqual(f.nodes.map((n) => n.name), ["Artículo publicado", "Blog", "Pinterest", "Instagram", "YouTube"]);
-  assert.equal(f.connections.Blog.main[0].length, 3);
+  assert.deepEqual(f.nodes.map((n) => n.name), ["Artículo publicado", "Blog", "Pinterest", "Instagram", "YouTube", "Newsletter"]);
+  assert.equal(f.connections.Blog.main[0].length, 4);
   for (const n of f.nodes.slice(1)) assert.match(n.parameters.url, new RegExp(`/api/republicar/.+/${n.name.toLowerCase()}$`));
 });
 
@@ -146,7 +147,7 @@ test("si n8n no contesta, Flow lo publica él solo; las redes desmarcadas se sal
     assert.equal(r.cuerpo.via, "flow");
     const art = await esperar(async () => {
       const a = (await api("GET", `/api/articulos/${id}`)).cuerpo;
-      return Object.keys(a.republicado?.redes || {}).length === 4 ? a : null;
+      return Object.keys(a.republicado?.redes || {}).length === 5 ? a : null;
     });
     assert.equal(art.republicado.redes.blog.url, "https://aeternal-flow.es/blog/como");
     assert.equal(art.republicado.redes.pinterest.estado, "saltado");
@@ -200,7 +201,7 @@ test("crea el flujo en n8n con la clave de su API (y no pisa uno que ya exista)"
     assert.deepEqual((await api("GET", "/api/republicar/flujo")).cuerpo, { existe: false });
     await app.locals.republicar.asegurarFlujo();
     assert.equal(flujos[0].name, "Republicar artículo");
-    assert.equal(flujos[0].nodes.length, 5);
+    assert.equal(flujos[0].nodes.length, 6);
     assert.deepEqual((await api("GET", "/api/republicar/flujo")).cuerpo, { existe: true, activo: true, id: "w1" });
     const antes = llamadas.length;
     await app.locals.republicar.asegurarFlujo();
@@ -208,4 +209,48 @@ test("crea el flujo en n8n con la clave de su API (y no pisa uno que ya exista)"
   } finally {
     cerrar();
   }
+});
+
+test("newsletter: el artículo entero maquetado, a la lista de Brevo, una sola vez", async () => {
+  const brevo = [];
+  let token = "";
+  const fetchImpl = async (url, op = {}) => {
+    const u = String(url);
+    if (u.startsWith("http://n8n.interno")) { token = JSON.parse(op.body).token; return json({}); }
+    if (u.startsWith("https://api.brevo.com/v3/")) {
+      brevo.push({ u, metodo: op.method, cuerpo: op.body ? JSON.parse(op.body) : null });
+      assert.equal(op.headers["api-key"], "brevo-k");
+      if (u.includes("/contacts/lists")) return json({ lists: [{ id: 7, name: "Newsletter Æternal Flow" }] });
+      if (u.endsWith("/emailCampaigns")) return json({ id: 99 });
+      if (u.endsWith("/emailCampaigns/99/sendNow")) return new Response(null, { status: 204 });
+    }
+    throw new Error("inesperado " + u);
+  };
+  const { api, cerrar } = await arrancar(fetchImpl, { N8N_INTERNO: "http://n8n.interno:5678", PUBLIC_URL: "https://flow.ejemplo", BREVO_API_KEY: "brevo-k" });
+  try {
+    const { id, portada } = await articuloListo(api);
+    await api("POST", `/api/republicar/${id}`);
+    const n = await api("POST", `/api/republicar/${id}/newsletter`, { enlace: "https://aeternal-flow.es/blog/x" }, { cabeceras: { "x-flow-token": token } });
+    assert.equal(n.cuerpo.estado, "publicado");
+    const campana = brevo.find((b) => b.u.endsWith("/emailCampaigns")).cuerpo;
+    assert.equal(campana.subject, "Cómo automatizar facturas");
+    assert.deepEqual(campana.recipients.listIds, [7]);
+    assert.ok(campana.htmlContent.includes(`https://flow.ejemplo${portada}`));
+    assert.ok(campana.htmlContent.includes("Segundo párrafo &amp; más."));
+    assert.ok(campana.htmlContent.includes('href="https://aeternal-flow.es/blog/x"'));
+    assert.ok(brevo.some((b) => b.u.endsWith("/sendNow")));
+    const otra = await api("POST", `/api/republicar/${id}/newsletter`, {}, { cabeceras: { "x-flow-token": token } });
+    assert.equal(otra.cuerpo.antes, true);
+    assert.equal(brevo.filter((b) => b.u.endsWith("/emailCampaigns")).length, 1);
+  } finally {
+    cerrar();
+  }
+});
+
+test("newsletter: estilos en línea e imágenes con dirección completa", () => {
+  const h = cuerpoCorreo('<h2 class="x">Sub</h2><p>Hola <a href="https://a.b">enlace</a></p><img src="/imagenes/f.jpg">', "https://flow.ejemplo");
+  assert.match(h, /<h2 style="font:700 21px/);
+  assert.ok(!h.includes('class="x"'));
+  assert.match(h, /<img src="https:\/\/flow\.ejemplo\/imagenes\/f\.jpg" width="548" style=/);
+  assert.match(h, /<a href="https:\/\/a\.b" target="_blank" style="color:#3f5bd9">/);
 });

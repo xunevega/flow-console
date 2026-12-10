@@ -51,6 +51,9 @@ editor («Y después, en el resto de sitios»), adaptado a cada uno:
 - **Pinterest**: la portada como pin, con un resumen y el enlace al artículo del blog.
 - **Instagram**: la portada (16:9 cabe, admite hasta 1,91:1) o el vídeo como reel, con texto corto y hashtags.
 - **YouTube**: solo si el artículo lleva vídeo.
+- **Newsletter** (Brevo, lista `BREVO_LIST_NAME`, por defecto «Newsletter Æternal Flow»): el artículo entero maquetado como correo, con botón al blog.
+
+Cada artículo elige en qué sitios va (casillas en el editor): uno, varios o todos.
 
 Cómo va: Flow avisa al flujo de n8n «Republicar artículo» (webhook `republicar-articulo`), y ese
 flujo llama a `POST /api/republicar/:articuloId/:red` con la cabecera `X-Flow-Token` (va en el
@@ -138,6 +141,7 @@ npm test
 | `SEARCH_CONSOLE_SITE_URL`, `SEARCH_CONSOLE_REFRESH_TOKEN` | Estadísticas: búsquedas en Google. |
 | `N8N_API_KEY` | Estadísticas y Republicar (crear el flujo): clave de la API de n8n (en n8n, Ajustes → n8n API). |
 | `PUBLIC_URL` | Republicar: dirección pública de Flow (para las imágenes y para que n8n llame a Flow). En Railway sale sola de `RAILWAY_PUBLIC_DOMAIN`. |
+| `BREVO_API_KEY`, `BREVO_LIST_NAME`, `NEWSLETTER_REMITENTE`, `NEWSLETTER_NOMBRE` | Republicar: newsletter con Brevo (como Flow 2). |
 | `REPUBLICAR_TOKEN` | Opcional: token con el que n8n llama a Flow. Si no, se deriva de la `CLAVE`. |
 | `ROBOT_CHROMIUM` | Solo en local: ruta a un Chromium si no usas el de Playwright. |
 | `ROBOT_LINKEDIN_URL` | Solo para pruebas: un LinkedIn simulado. |

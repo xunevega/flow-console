@@ -1011,6 +1011,7 @@ const REDES_REPUBLICAR = [
   ["pinterest", "Pinterest"],
   ["instagram", "Instagram"],
   ["youtube", "YouTube"],
+  ["newsletter", "Newsletter"],
 ];
 let ajustesRepublicar = { redes: REDES_REPUBLICAR.map(([r]) => r), modo: "publicar", activo: true };
 let sondeoRepublicar = null;
@@ -1064,7 +1065,7 @@ function pintarRepublicar() {
   const caja = $("republicado");
   const rep = articulo.republicado;
   const estados = rep?.redes || {};
-  const ESTADO = { publicado: "✓ publicado", preparado: "listo para publicar en Publicaciones", saltado: "no toca", error: "✗ falló", publicando: "publicando…" };
+  const ESTADO = { publicado: "✓ publicado", preparado: "listo para revisar", saltado: "no toca", error: "✗ falló", publicando: "publicando…" };
   const filas = REDES_REPUBLICAR.filter(([r]) => estados[r] || (rep && elegidas.includes(r))).map(([r, nombre]) => {
     const e = estados[r];
     if (!e) return `<li><b>${nombre}</b>: en marcha…</li>`;

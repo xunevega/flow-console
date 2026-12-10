@@ -5,13 +5,15 @@
 //   3) Si n8n no contesta (apagado o sin el flujo), Flow hace lo mismo él solo para que no se pierda.
 // Adaptación: blog = el artículo entero; Pinterest = la portada con un resumen y enlace al blog;
 // Instagram = la portada (16:9 cabe: admite hasta 1,91:1) o el vídeo como reel, con texto corto;
-// YouTube = solo si el artículo lleva vídeo.
+// YouTube = solo si el artículo lleva vídeo; newsletter (Brevo) = el artículo entero maquetado como correo.
 import crypto from "node:crypto";
 import express from "express";
 import { ficheroJson, pedir } from "./redes/comun.mjs";
 import { cortarEnPalabra } from "./redes/blog.mjs";
+import { crearNewsletter } from "./newsletter.mjs";
 
-export const REDES_REPUBLICAR = ["blog", "pinterest", "instagram", "youtube"];
+export const REDES_REPUBLICAR = ["blog", "pinterest", "instagram", "youtube", "newsletter"];
+const DESPUES_DEL_BLOG = ["pinterest", "instagram", "youtube", "newsletter"];
 export const WEBHOOK = "republicar-articulo";
 export const NOMBRE_FLUJO = "Republicar artículo";
 
@@ -107,6 +109,7 @@ export function flujoN8n() {
       llamada("Pinterest", "pinterest", 540, 120, { cuerpo: true, minutos: 2 }),
       llamada("Instagram", "instagram", 540, 300, { cuerpo: true, minutos: 10 }),
       llamada("YouTube", "youtube", 540, 480, { cuerpo: true, minutos: 30 }),
+      llamada("Newsletter", "newsletter", 540, 660, { cuerpo: true, minutos: 2 }),
     ],
     connections: {
       "Artículo publicado": { main: [[{ node: "Blog", type: "main", index: 0 }]] },
@@ -114,6 +117,7 @@ export function flujoN8n() {
         { node: "Pinterest", type: "main", index: 0 },
         { node: "Instagram", type: "main", index: 0 },
         { node: "YouTube", type: "main", index: 0 },
+        { node: "Newsletter", type: "main", index: 0 },
       ]] },
     },
     settings: { executionOrder: "v1", timezone: "Europe/Madrid" },
@@ -128,6 +132,8 @@ export function crearRepublicar({ dataDir, redes, leerArticulos, cambiarArticulo
   const publicoFijo = sinBarra(entorno.PUBLIC_URL) || (entorno.RAILWAY_PUBLIC_DOMAIN ? `https://${entorno.RAILWAY_PUBLIC_DOMAIN}` : "");
   const basesN8n = [entorno.N8N_INTERNO, entorno.N8N_URL].map(sinBarra).filter(Boolean);
   let ultimoOrigen = "";
+  const newsletter = crearNewsletter({ entorno, fetchImpl });
+  if (!entorno.NODE_TEST_CONTEXT) console.log(`[republicar] newsletter (brevo): ${newsletter.configurado ? "sí" : "no"}`);
   const publico = () => publicoFijo || ultimoOrigen;
 
   async function leerAjustes() {
@@ -155,6 +161,7 @@ export function crearRepublicar({ dataDir, redes, leerArticulos, cambiarArticulo
     const elegidas = Array.isArray(articulo.republicarEn) ? articulo.republicarEn : conf.redes;
     if (!elegidas.includes(red)) return anotarYDevolver({ estado: "saltado", motivo: "esta red está desmarcada" });
     const donde = enlace || articulo.republicado?.redes?.blog?.url || articulo.publicado?.url || "";
+    if (red === "newsletter") return laNewsletter(articulo, donde, conf, anotarYDevolver);
     const campos = adaptar(articulo, red, { enlace: donde, tablero: red === "pinterest" ? await tableroPinterest() : "" });
     if (campos.saltar) return anotarYDevolver({ estado: "saltado", motivo: campos.saltar });
     const pieza = await redes.piezaDeArticulo(red, articuloId, campos);
@@ -176,11 +183,28 @@ export function crearRepublicar({ dataDir, redes, leerArticulos, cambiarArticulo
     }
   }
 
+  // La newsletter no es una pieza de Publicaciones: la campaña queda apuntada en el artículo.
+  async function laNewsletter(articulo, enlace, conf, devolver) {
+    const previa = articulo.newsletter;
+    if (previa?.enviada) return devolver({ estado: "publicado", campanaId: previa.campanaId, antes: true });
+    if (previa?.campanaId && conf.modo === "preparar") return devolver({ estado: "preparado", campanaId: previa.campanaId, motivo: "borrador en Brevo" });
+    const base = publico();
+    if (!base) throw new Error("Flow no sabe su dirección pública (falta PUBLIC_URL).");
+    try {
+      const enviar = conf.modo !== "preparar";
+      const r = await newsletter.publicar(articulo, { base, enlace, enviar });
+      await cambiarArticulo(articulo.id, (a) => { a.newsletter = { ...r, fecha: new Date().toISOString() }; });
+      return devolver(enviar ? { estado: "publicado", campanaId: r.campanaId } : { estado: "preparado", campanaId: r.campanaId, motivo: "borrador en Brevo" });
+    } catch (e) {
+      return devolver({ estado: "error", error: e.message });
+    }
+  }
+
   // ---------- Todas (lo mismo que hace el flujo de n8n, por si n8n no está) ----------
   async function todasAqui(articuloId) {
     const blog = await unaRed(articuloId, "blog");
     const enlace = blog.url || "";
-    return [blog, ...(await Promise.all(["pinterest", "instagram", "youtube"].map((r) => unaRed(articuloId, r, { enlace }))))];
+    return [blog, ...(await Promise.all(DESPUES_DEL_BLOG.map((r) => unaRed(articuloId, r, { enlace }))))];
   }
 
   async function avisarN8n(cuerpo) {
