@@ -27,6 +27,7 @@ export function crearPinterest({ dataDir, appId, appSecret, tokenVariable, table
   }
 
   return {
+    token, // también lo usan las estadísticas
     puedeConectar: Boolean(appId && appSecret),
     async estado() {
       try {

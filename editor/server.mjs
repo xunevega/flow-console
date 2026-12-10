@@ -11,6 +11,7 @@ import { crearRobot } from "./robot.mjs";
 import { crearAgenda } from "./agenda/rutas.mjs";
 import { crearRedes } from "./redes/rutas.mjs";
 import { crearN8n, RUTA_N8N } from "./n8n.mjs";
+import { crearEstadisticas } from "./estadisticas/rutas.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
@@ -110,6 +111,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   redes.montarOauth(app, sesionValida);
   // Cada app de Flow en su pantalla: el editor en /, la agenda en /agenda.
   app.get("/agenda", (req, res) => res.sendFile(path.join(aqui, "public", "agenda.html")));
+  app.get("/estadisticas", (req, res) => res.sendFile(path.join(aqui, "public", "estadisticas.html")));
   app.use(express.static(path.join(aqui, "public"), { index: "index.html" }));
 
   // Todo lo que sigue necesita haber entrado con la clave.
@@ -127,6 +129,11 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   const agenda = crearAgenda({ dataDir, ...confAgenda });
   app.locals.agenda = agenda;
   app.use("/api/agenda", agenda.router);
+
+  // ---------- Estadísticas (cuarta pantalla) ----------
+  const estadisticas = crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entorno, ...(fetchImpl ? { fetchImpl } : {}) });
+  app.locals.estadisticas = estadisticas;
+  app.use("/api/estadisticas", estadisticas.router);
 
   app.get("/api/articulos", async (req, res) => {
     const lista = await leerArticulos();
@@ -334,5 +341,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     if (!app.locals.n8n.upgrade(req, socket, head)) socket.destroy();
   });
   app.locals.agenda.arrancarReloj();
+  app.locals.estadisticas.arrancarFotos();
   if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }

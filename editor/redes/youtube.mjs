@@ -4,7 +4,8 @@
 import fs from "node:fs";
 import { pedir, ficheroJson } from "./comun.mjs";
 
-const SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"];
+// yt-analytics.readonly: para las estadísticas (minutos vistos, suscriptores ganados…).
+const SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"];
 
 export function crearYoutube({ dataDir, clientId, clientSecret, refreshVariable, categoria = "22", fetchImpl = fetch }) {
   const almacen = ficheroJson(dataDir, "youtube-token.json");
@@ -26,6 +27,7 @@ export function crearYoutube({ dataDir, clientId, clientSecret, refreshVariable,
   }
 
   return {
+    token, // también lo usan las estadísticas
     puedeConectar: Boolean(clientId && clientSecret),
     async estado() {
       try {

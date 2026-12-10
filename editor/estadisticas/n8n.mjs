@@ -1,0 +1,69 @@
+// n8n: cuántos flujos hay activos y cómo han ido sus ejecuciones (todas, no solo las que lanza la Agenda).
+// Usa la API pública de n8n, que pide una clave: en n8n, Ajustes → n8n API → crear clave, y ponerla en N8N_API_KEY.
+import { pedir } from "../redes/comun.mjs";
+
+export function crearN8nEstadisticas({ entorno = {}, fetchImpl = fetch }) {
+  const clave = String(entorno.N8N_API_KEY || "").trim();
+  const bases = [entorno.N8N_INTERNO, entorno.N8N_URL].map((x) => String(x || "").trim().replace(/\/+$/, "")).filter(Boolean);
+  let base = null; // la primera dirección que responde
+
+  async function get(ruta) {
+    const candidatas = base ? [base] : bases.flatMap((b) => [`${b}/api/v1`, `${b}/n8n-app/api/v1`]);
+    let ultimo;
+    for (const c of candidatas) {
+      try {
+        const { cuerpo } = await pedir(`${c}${ruta}`, { fetchImpl, timeout: 20000, headers: { "X-N8N-API-KEY": clave, Accept: "application/json" } }, "n8n");
+        base = c;
+        return cuerpo;
+      } catch (e) {
+        ultimo = e;
+        if (e.status === 401 || e.status === 403) break;
+      }
+    }
+    throw ultimo;
+  }
+
+  return {
+    configurado: Boolean(clave && bases.length),
+    async resumen({ desde, hasta }) {
+      if (!clave || !bases.length) throw Object.assign(new Error("Para ver todas las ejecuciones de n8n hace falta una clave de su API (N8N_API_KEY)."), { sinConectar: true });
+      const flujos = [];
+      let cursor = "";
+      for (let i = 0; i < 5; i++) {
+        const r = await get(`/workflows?limit=250${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        flujos.push(...(r.data || []));
+        if (!r.nextCursor) break;
+        cursor = r.nextCursor;
+      }
+      const nombre = new Map(flujos.map((f) => [String(f.id), f.name]));
+      // Las ejecuciones vienen de la más nueva a la más vieja: se para al pasar el inicio del periodo.
+      const ejecuciones = [];
+      cursor = "";
+      for (let i = 0; i < 10; i++) {
+        const r = await get(`/executions?limit=250&includeData=false${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
+        const lote = r.data || [];
+        ejecuciones.push(...lote);
+        const masVieja = lote[lote.length - 1]?.startedAt || "";
+        if (!r.nextCursor || masVieja.slice(0, 10) < desde) break;
+        cursor = r.nextCursor;
+      }
+      const del = ejecuciones.filter((e) => { const d = String(e.startedAt || "").slice(0, 10); return d >= desde && d <= hasta; });
+      const estado = (e) => e.status || (e.finished ? "success" : "error");
+      const cuenta = (s) => del.filter((e) => s.includes(estado(e))).length;
+      const fallos = del.filter((e) => ["error", "crashed"].includes(estado(e)));
+      const porFlujo = new Map();
+      for (const e of fallos) porFlujo.set(String(e.workflowId), (porFlujo.get(String(e.workflowId)) || 0) + 1);
+      return {
+        estado: "ok",
+        flujosActivos: flujos.filter((f) => f.active).length,
+        flujosTotal: flujos.length,
+        ejecuciones: del.length,
+        bien: cuenta(["success"]),
+        mal: fallos.length,
+        enCurso: cuenta(["running", "waiting", "new"]),
+        ultimosFallos: fallos.slice(0, 5).map((e) => ({ flujo: nombre.get(String(e.workflowId)) || `Flujo ${e.workflowId}`, cuando: e.startedAt })),
+        fallosPorFlujo: [...porFlujo].map(([id, veces]) => ({ flujo: nombre.get(id) || `Flujo ${id}`, veces })).sort((a, b) => b.veces - a.veces).slice(0, 5),
+      };
+    },
+  };
+}

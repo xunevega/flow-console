@@ -49,6 +49,7 @@ export function crearInstagram({ dataDir, tokenVariable = "", fetchImpl = fetch 
   }
 
   return {
+    token, // también lo usan las estadísticas
     async estado() {
       try {
         const t = await token();
