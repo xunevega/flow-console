@@ -85,6 +85,8 @@ function leerFormulario() {
     cuerpo: limpiarHtml(el.cuerpo.innerHTML),
     hashtags: articulo.hashtags,
     portada: articulo.portada,
+    video: articulo.video || "",
+    ...(Array.isArray(articulo.republicarEn) ? { republicarEn: articulo.republicarEn } : {}),
   };
 }
 
@@ -205,7 +207,7 @@ async function abrirArticulo(id) {
   try {
     const copia = JSON.parse(localStorage.getItem(claveCopia(id)) || "null");
     if (copia && copia.copia > a.actualizado) {
-      Object.assign(a, { titulo: copia.titulo, cuerpo: copia.cuerpo, hashtags: copia.hashtags, portada: copia.portada });
+      Object.assign(a, { titulo: copia.titulo, cuerpo: copia.cuerpo, hashtags: copia.hashtags, portada: copia.portada, video: copia.video ?? a.video, republicarEn: copia.republicarEn ?? a.republicarEn });
       recuperado = true;
     } else if (copia) {
       localStorage.removeItem(claveCopia(id));
@@ -220,6 +222,7 @@ async function abrirArticulo(id) {
   pintarHashtags();
   pintarPublicado();
   pintarTrabajo();
+  pintarRepublicar();
   ajustarAlturaTitulo();
   actualizarContadores();
   cambiosPendientes = false;
@@ -238,6 +241,7 @@ async function arrancarEditor() {
     await api("POST", "/api/articulos");
     lista = await cargarLista();
   }
+  cargarAjustesRepublicar();
   estadoRobot().then(() => {
     if (robot.trabajo && ["preparando", "publicando"].includes(robot.trabajo.estado)) vigilarTrabajo();
   });
@@ -817,6 +821,7 @@ function vigilarTrabajo() {
       if (t?.estado === "publicado") {
         await abrirArticulo(articulo.id).catch(() => {});
         avisar("¡Artículo publicado en LinkedIn!");
+        vigilarRepublicar();
       }
     }
   }, 2000);
@@ -879,6 +884,7 @@ $("revision-publicar").addEventListener("click", async () => {
     $("revision").close();
     await abrirArticulo(articulo.id).catch(() => {});
     avisar("¡Artículo publicado en LinkedIn!" + (r.url ? "" : " (LinkedIn no ha dado el enlace)"));
+    vigilarRepublicar();
   } catch (err) {
     if (!(err instanceof SinSesion)) {
       $("revision").close();
@@ -998,3 +1004,158 @@ $("entrar-linkedin").addEventListener("click", () => abrirDirecto(true));
     }
   }
 })();
+
+// ---------- Y después, en el resto de sitios (Republicar) ----------
+const REDES_REPUBLICAR = [
+  ["blog", "Blog"],
+  ["pinterest", "Pinterest"],
+  ["instagram", "Instagram"],
+  ["youtube", "YouTube"],
+  ["newsletter", "Newsletter"],
+];
+let ajustesRepublicar = { redes: REDES_REPUBLICAR.map(([r]) => r), modo: "publicar", activo: true };
+let sondeoRepublicar = null;
+const elegidasRepublicar = () => (Array.isArray(articulo?.republicarEn) ? articulo.republicarEn : ajustesRepublicar.redes);
+
+async function cargarAjustesRepublicar() {
+  try {
+    ajustesRepublicar = await api("GET", "/api/republicar/ajustes");
+    pintarRepublicar();
+  } catch {}
+  pintarFlujoN8n();
+}
+
+// Una línea con el estado del flujo «Republicar artículo» en n8n.
+async function pintarFlujoN8n() {
+  const p = $("flujo-n8n");
+  let f;
+  try {
+    f = await api("GET", "/api/republicar/flujo");
+  } catch {
+    return;
+  }
+  if (f.existe && f.activo) p.innerHTML = `Flujo de n8n «Republicar artículo»: activo. <a href="/n8n">Verlo en n8n</a>`;
+  else if (f.existe) p.innerHTML = `El flujo de n8n «Republicar artículo» está apagado. <button class="boton" data-accion="crear-flujo">Activarlo</button>`;
+  else if (f.existe === false) p.innerHTML = `Aún no está el flujo en n8n (mientras tanto lo hace Flow). <button class="boton" data-accion="crear-flujo">Crear el flujo en n8n</button>`;
+  else p.innerHTML = `Para ver el flujo en n8n, pega la clave de la API de n8n en <a href="/estadisticas">Estadísticas</a>, o <a href="/api/republicar/flujo.json" download>descarga el flujo</a> e impórtalo en n8n. Mientras, lo hace Flow.`;
+}
+$("flujo-n8n").addEventListener("click", async (e) => {
+  if (e.target.dataset?.accion !== "crear-flujo") return;
+  e.target.disabled = true;
+  try {
+    await api("POST", "/api/republicar/flujo", {});
+    avisar("Flujo «Republicar artículo» listo en n8n.");
+  } catch (err) {
+    if (!(err instanceof SinSesion)) avisar(err.message);
+  }
+  pintarFlujoN8n();
+});
+
+function pintarRepublicar() {
+  if (!articulo) return;
+  const elegidas = elegidasRepublicar();
+  $("republicar-redes").innerHTML = REDES_REPUBLICAR.map(([r, nombre]) =>
+    `<label class="chip-red"><input type="checkbox" data-red="${r}" ${elegidas.includes(r) ? "checked" : ""} /> ${nombre}</label>`).join("");
+  const v = $("video-articulo");
+  v.hidden = !articulo.video;
+  if (articulo.video) { if (v.getAttribute("src") !== articulo.video) v.src = articulo.video; } else v.removeAttribute("src");
+  $("quitar-video").hidden = !articulo.video;
+  $("poner-video").textContent = articulo.video ? "Cambiar vídeo" : "Añadir vídeo (opcional)";
+
+  const caja = $("republicado");
+  const rep = articulo.republicado;
+  const estados = rep?.redes || {};
+  const ESTADO = { publicado: "✓ publicado", preparado: "listo para revisar", saltado: "no toca", error: "✗ falló", publicando: "publicando…" };
+  const filas = REDES_REPUBLICAR.filter(([r]) => estados[r] || (rep && elegidas.includes(r))).map(([r, nombre]) => {
+    const e = estados[r];
+    if (!e) return `<li><b>${nombre}</b>: en marcha…</li>`;
+    const extra = e.estado === "publicado" && e.url ? ` <a href="${escapar(e.url)}" target="_blank" rel="noopener">Ver</a>`
+      : e.estado === "error" ? `: ${escapar(e.error || "")}` : e.estado === "saltado" ? ` (${escapar(e.motivo || "")})` : "";
+    return `<li class="rep-${e.estado}"><b>${nombre}</b>: ${ESTADO[e.estado] || escapar(e.estado)}${extra}</li>`;
+  });
+  const via = rep?.via === "flow" ? " (n8n no contestaba: lo ha hecho Flow)" : rep?.via === "n8n" ? " (vía el flujo de n8n)" : "";
+  caja.hidden = !articulo.publicado;
+  caja.innerHTML = rep
+    ? `<p>En el resto de sitios${via}:</p><ul>${filas.join("")}</ul><button class="boton" data-accion="republicar">Republicar ahora</button>`
+    : `<button class="boton" data-accion="republicar">Llevarlo ahora al resto de sitios</button>`;
+}
+
+$("republicar-redes").addEventListener("change", (e) => {
+  const r = e.target.dataset?.red;
+  if (!r || !articulo) return;
+  const set = new Set(elegidasRepublicar());
+  if (e.target.checked) set.add(r); else set.delete(r);
+  articulo.republicarEn = REDES_REPUBLICAR.map(([x]) => x).filter((x) => set.has(x));
+  marcarCambio();
+});
+
+$("republicado").addEventListener("click", async (e) => {
+  if (e.target.dataset?.accion !== "republicar" || !articulo) return;
+  if (!confirm("¿Llevar este artículo ahora a los sitios marcados? Lo que ya se publicó no se repite.")) return;
+  await guardarYa();
+  try {
+    const r = await api("POST", `/api/republicar/${articulo.id}`);
+    avisar(r.via === "nada" ? r.motivo : "En marcha: lo verás aquí abajo red a red.");
+    vigilarRepublicar();
+  } catch (err) {
+    if (!(err instanceof SinSesion)) avisar(err.message);
+  }
+});
+
+// Tras publicar, mira cada pocos segundos cómo va cada red (hasta 10 minutos).
+function vigilarRepublicar() {
+  clearInterval(sondeoRepublicar);
+  const id = articulo?.id;
+  const hasta = Date.now() + 10 * 60 * 1000;
+  sondeoRepublicar = setInterval(async () => {
+    if (!articulo || articulo.id !== id || Date.now() > hasta) return clearInterval(sondeoRepublicar);
+    try {
+      const a = await api("GET", `/api/articulos/${id}`);
+      articulo.republicado = a.republicado;
+      pintarRepublicar();
+      const hechas = Object.values(a.republicado?.redes || {}).filter((e) => e.estado !== "publicando").length;
+      if (a.republicado && hechas >= REDES_REPUBLICAR.length) clearInterval(sondeoRepublicar);
+    } catch {}
+  }, 3000);
+}
+
+// Vídeo del artículo (para YouTube y el reel de Instagram).
+const TIPOS_VIDEO_ARTICULO = { mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm", m4v: "video/x-m4v" };
+$("poner-video").addEventListener("click", () => $("archivo-video").click());
+$("quitar-video").addEventListener("click", () => {
+  articulo.video = "";
+  pintarRepublicar();
+  marcarCambio();
+});
+$("archivo-video").addEventListener("change", (e) => {
+  const archivo = e.target.files[0];
+  e.target.value = "";
+  if (!archivo || !articulo) return;
+  const tipo = TIPOS_VIDEO_ARTICULO[archivo.name.split(".").pop().toLowerCase()] || archivo.type;
+  if (!Object.values(TIPOS_VIDEO_ARTICULO).includes(tipo)) return avisar("Sube un vídeo MP4, MOV o WebM.");
+  const a = articulo;
+  const ayuda = $("ayuda-video");
+  const boton = $("poner-video");
+  boton.disabled = true;
+  const x = new XMLHttpRequest();
+  x.open("POST", "/api/redes/videos");
+  x.setRequestHeader("Content-Type", tipo);
+  x.upload.onprogress = (ev) => {
+    if (ev.lengthComputable) ayuda.textContent = `Subiendo ${archivo.name}… ${Math.floor((ev.loaded / ev.total) * 100)} %`;
+  };
+  x.onloadend = () => {
+    boton.disabled = false;
+    ayuda.textContent = "Si pones vídeo, va a YouTube y como reel a Instagram.";
+    let r = {};
+    try { r = JSON.parse(x.responseText); } catch {}
+    if (x.status === 401) return location.reload();
+    if (x.status !== 201) return avisar("No se ha podido subir el vídeo: " + (r.error || `error ${x.status}`));
+    a.video = r.url;
+    if (articulo === a) {
+      pintarRepublicar();
+      marcarCambio();
+      avisar("Vídeo listo.");
+    }
+  };
+  x.send(archivo);
+});

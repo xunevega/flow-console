@@ -111,6 +111,11 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
     }
   }
 
+  function piezaNueva(red, campos = {}) {
+    const ahora = new Date().toISOString();
+    return { id: crypto.randomUUID(), red, titulo: "", texto: "", hashtags: [], imagen: "", video: "", miniatura: "", enlace: "", tablero: "", privacidad: "public", formato: "foto", categoria: "", extracto: "", entradilla: "", slug: "", ...campos, creado: ahora, actualizado: ahora };
+  }
+
   // ---------- API ----------
   const router = express.Router();
   const json = express.json({ limit: "1mb" });
@@ -162,8 +167,7 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
   router.post("/:red/publicaciones", redValida, (req, res, next) =>
     enSerie(async () => {
       const lista = await leer();
-      const ahora = new Date().toISOString();
-      const p = { id: crypto.randomUUID(), red: req.params.red, titulo: "", texto: "", hashtags: [], imagen: "", video: "", miniatura: "", enlace: "", tablero: "", privacidad: "public", formato: "foto", categoria: "", extracto: "", entradilla: "", slug: "", creado: ahora, actualizado: ahora };
+      const p = piezaNueva(req.params.red);
       lista.push(p);
       await escribir(lista);
       res.status(201).json(p);
@@ -229,6 +233,31 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
     });
   }
 
+  // Publica una pieza ya guardada y apunta el resultado. Devuelve la promesa (la usa también Republicar).
+  function lanzarPublicacion(p, base) {
+    const { id, red } = p;
+    trabajos.set(id, { estado: "publicando" });
+    return publicar(p, base)
+      .then((r) =>
+        enSerie(async () => {
+          const publicado = { url: r.url || "", id: r.id ? String(r.id) : "", fecha: new Date().toISOString(), aviso: r.aviso || "" };
+          const lista = await leer();
+          const q = lista.find((x) => x.id === id);
+          if (q) {
+            q.publicado = publicado;
+            await escribir(lista);
+          }
+          trabajos.delete(id);
+          return publicado;
+        }),
+      )
+      .catch((e) => {
+        console.error(`Publicar en ${red}:`, e.message);
+        trabajos.set(id, { estado: "error", error: e.message });
+        throw e;
+      });
+  }
+
   router.post("/:red/publicaciones/:id/publicar", redValida, json, async (req, res, next) => {
     const { red, id } = req.params;
     try {
@@ -236,24 +265,7 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
       const p = (await leer()).find((x) => x.id === id && x.red === red);
       if (!p) return res.status(404).json({ error: "No existe." });
       if (p.publicado && !req.body?.otraVez) return res.status(409).json({ error: "Esto ya se publicó.", publicado: p.publicado });
-      trabajos.set(id, { estado: "publicando" });
-      const base = origen(req);
-      publicar(p, base)
-        .then((r) =>
-          enSerie(async () => {
-            const lista = await leer();
-            const q = lista.find((x) => x.id === id);
-            if (q) {
-              q.publicado = { url: r.url || "", id: r.id ? String(r.id) : "", fecha: new Date().toISOString(), aviso: r.aviso || "" };
-              await escribir(lista);
-            }
-            trabajos.delete(id);
-          }),
-        )
-        .catch((e) => {
-          console.error(`Publicar en ${red}:`, e.message);
-          trabajos.set(id, { estado: "error", error: e.message });
-        });
+      lanzarPublicacion(p, origen(req)).catch(() => {});
       res.status(202).json({ estado: "publicando" });
     } catch (e) {
       next(e);
@@ -267,5 +279,22 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
     res.json(p?.publicado ? { estado: "publicado", publicado: p.publicado } : { estado: "nada" });
   });
 
-  return { router, montarOauth, dirVideos, redes, leer };
+  // Para Republicar: la pieza de una red que viene de un artículo (si ya existe, la misma; si no, nueva).
+  async function piezaDeArticulo(red, articuloId, campos) {
+    return enSerie(async () => {
+      const lista = await leer();
+      let p = lista.find((x) => x.red === red && x.origen?.articuloId === articuloId);
+      if (p) {
+        if (!p.publicado) Object.assign(p, campos, { actualizado: new Date().toISOString() });
+      } else {
+        p = piezaNueva(red, { ...campos, origen: { articuloId } });
+        lista.push(p);
+      }
+      await escribir(lista);
+      return { ...p };
+    });
+  }
+  const trabajoDe = (id) => trabajos.get(id) || null;
+
+  return { router, montarOauth, dirVideos, redes, leer, estado, piezaDeArticulo, lanzarPublicacion, trabajoDe };
 }

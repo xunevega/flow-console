@@ -103,6 +103,23 @@
           <small>Recomendado: entre 3 y 5.</small>
         </section>
 
+        <!-- Después de LinkedIn, el resto de sitios (flujo de n8n «Republicar artículo») -->
+        <section class="republicar">
+          <h2>Y después, en el resto de sitios</h2>
+          <p class="nota">Al publicar en LinkedIn, Flow lo lleva también a los sitios marcados, adaptado a cada uno: el blog con el artículo entero, Pinterest e Instagram con la portada y un resumen, YouTube solo si pones vídeo, y, si la marcas, una newsletter solo con este artículo (el resumen mensual va aparte). Marca solo los que quieras.</p>
+          <div id="republicar-redes" class="republicar-redes"></div>
+          <div class="republicar-video">
+            <video id="video-articulo" controls preload="metadata" hidden></video>
+            <div class="acciones-publicar">
+              <button id="poner-video" class="boton">Añadir vídeo (opcional)</button>
+              <button id="quitar-video" class="boton" hidden>Quitar vídeo</button>
+            </div>
+            <small id="ayuda-video">Si pones vídeo, va a YouTube y como reel a Instagram.</small>
+          </div>
+          <div id="republicado" class="republicado" hidden></div>
+          <p id="flujo-n8n" class="nota flujo-n8n"></p>
+        </section>
+
         <!-- Publicar el artículo en LinkedIn con el robot del servidor -->
         <section class="publicar">
           <h2>Publicar en LinkedIn</h2>
@@ -178,6 +195,7 @@
   </dialog>
 
   <input id="archivo-portada" type="file" accept="image/*" hidden />
+  <input id="archivo-video" type="file" accept="video/mp4,video/quicktime,video/webm,video/x-m4v,.mp4,.mov,.webm,.m4v" hidden />
   <input id="archivo-imagen" type="file" accept="image/*" hidden />
   <div id="aviso" class="toast" role="status"></div>
 

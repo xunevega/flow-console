@@ -12,6 +12,7 @@ import { crearAgenda } from "./agenda/rutas.mjs";
 import { crearRedes } from "./redes/rutas.mjs";
 import { crearN8n, RUTA_N8N } from "./n8n.mjs";
 import { crearEstadisticas } from "./estadisticas/rutas.mjs";
+import { crearRepublicar, REDES_REPUBLICAR } from "./republicar.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
@@ -56,6 +57,17 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
     await fs.writeFile(tmp, JSON.stringify(lista, null, 1));
     await fs.rename(tmp, ficheroArticulos);
   }
+  const cambiarArticulo = (id, fn) =>
+    enSerie(async () => {
+      const lista = await leerArticulos();
+      const a = lista.find((x) => x.id === id);
+      if (!a) return;
+      fn(a);
+      await escribirArticulos(lista);
+    });
+
+  // Al publicar en LinkedIn, el resto de sitios (vía el flujo de n8n «Republicar artículo»).
+  const republicar = crearRepublicar({ dataDir, redes, leerArticulos, cambiarArticulo, secreto, entorno, ...(fetchImpl ? { fetchImpl } : {}) });
 
   const app = express();
   app.set("trust proxy", 1);
@@ -99,6 +111,9 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
     res.json({ ok: true });
   });
 
+  // n8n llama aquí con su token (sin sesión de Flow): crear y publicar la pieza de una red.
+  app.use("/api/republicar", republicar.paraN8n);
+
   app.post("/api/salir", (req, res) => {
     res.clearCookie("flow_sesion", { path: "/" });
     res.json({ ok: true });
@@ -129,6 +144,10 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   const agenda = crearAgenda({ dataDir, ...confAgenda });
   app.locals.agenda = agenda;
   app.use("/api/agenda", agenda.router);
+
+  // ---------- Republicar en el resto de sitios ----------
+  app.locals.republicar = republicar;
+  app.use("/api/republicar", republicar.router);
 
   // ---------- Estadísticas (cuarta pantalla) ----------
   const estadisticas = crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entorno, ...(fetchImpl ? { fetchImpl } : {}) });
@@ -174,6 +193,8 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
       if (typeof b.cuerpo === "string") a.cuerpo = b.cuerpo;
       if (Array.isArray(b.hashtags)) a.hashtags = b.hashtags.filter((h) => typeof h === "string").slice(0, 30);
       if (typeof b.portada === "string" && (b.portada === "" || b.portada.startsWith("/imagenes/"))) a.portada = b.portada;
+      if (typeof b.video === "string" && (b.video === "" || b.video.startsWith("/videos/"))) a.video = b.video;
+      if (Array.isArray(b.republicarEn)) a.republicarEn = REDES_REPUBLICAR.filter((r) => b.republicarEn.includes(r));
       a.actualizado = new Date().toISOString();
       await escribirArticulos(lista);
       res.json({ ok: true, actualizado: a.actualizado });
@@ -190,6 +211,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   );
 
   // ---------- Robot de LinkedIn ----------
+  let origenVisto = "";
   const alPublicar = (t) =>
     enSerie(async () => {
       const lista = await leerArticulos();
@@ -198,6 +220,9 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
         a.publicado = { url: t.url, fecha: new Date().toISOString() };
         await escribirArticulos(lista);
       }
+      return Boolean(a);
+    }).then((hay) => {
+      if (hay) republicar.lanzar(t.articuloId, { origen: origenVisto }).catch((e) => console.error("[republicar]", e.message));
     });
   const responderError = (res, e, status = 400) => res.status(status).json({ error: e.message });
 
@@ -242,6 +267,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
       if (!textoPlano(a.cuerpo)) return responderError(res, new Error("El artículo no tiene texto."));
       if (a.publicado && !req.body?.otraVez) return res.status(409).json({ error: "Este artículo ya se publicó.", publicado: a.publicado });
       const origen = `${req.protocol}://${req.get("host")}`;
+      origenVisto = origen;
       const trabajo = await robot.preparar({
         id: a.id,
         titulo: a.titulo.trim(),
@@ -342,5 +368,6 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   });
   app.locals.agenda.arrancarReloj();
   app.locals.estadisticas.arrancarFotos();
+  setTimeout(() => app.locals.republicar.asegurarFlujo(), 20_000); // n8n puede tardar en arrancar
   if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }
