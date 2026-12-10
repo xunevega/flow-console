@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Flow · Estadísticas</title>
+  <link rel="stylesheet" href="/estilos.css" />
+  <link rel="stylesheet" href="/estadisticas.css" />
+</head>
+<body class="est">
+  <header class="barra">
+    <strong class="marca">Flow</strong>
+    <nav class="apps" aria-label="Aplicaciones">
+      <a href="/#todas">Publicaciones</a>
+      <a href="/agenda">Agenda</a>
+      <a href="/n8n">n8n</a>
+      <a href="/estadisticas" aria-current="page">Estadísticas</a>
+    </nav>
+    <span class="hueco"></span>
+    <label class="periodo">
+      <span class="oculto">Periodo</span>
+      <select id="periodo">
+        <option value="7">Últimos 7 días</option>
+        <option value="28" selected>Últimos 28 días</option>
+        <option value="90">Últimos 90 días</option>
+        <option value="mes">Este mes</option>
+        <option value="mes-anterior">Mes anterior</option>
+      </select>
+    </label>
+    <button id="actualizar" class="boton">Actualizar</button>
+  </header>
+
+  <main id="contenido" class="est-main" aria-live="polite">
+    <p class="cargando">Pidiendo los datos a cada red…</p>
+  </main>
+
+  <script type="module" src="/estadisticas.js"></script>
+</body>
+</html>

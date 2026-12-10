@@ -244,7 +244,7 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
             const lista = await leer();
             const q = lista.find((x) => x.id === id);
             if (q) {
-              q.publicado = { url: r.url || "", fecha: new Date().toISOString(), aviso: r.aviso || "" };
+              q.publicado = { url: r.url || "", id: r.id ? String(r.id) : "", fecha: new Date().toISOString(), aviso: r.aviso || "" };
               await escribir(lista);
             }
             trabajos.delete(id);
@@ -267,5 +267,5 @@ export function crearRedes({ dataDir, dirImagenes, secreto, entorno = {}, fetchI
     res.json(p?.publicado ? { estado: "publicado", publicado: p.publicado } : { estado: "nada" });
   });
 
-  return { router, montarOauth, dirVideos };
+  return { router, montarOauth, dirVideos, redes, leer };
 }

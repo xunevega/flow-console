@@ -5,6 +5,8 @@ Una clave para entrar y, de momento, dos apps, cada una en su pantalla (se cambi
 - **Publicaciones** (`/`): todas las piezas de todas las redes (LinkedIn, Instagram, Pinterest, YouTube y blog) en
   una lista con su red, su estado y la fecha; desde ahí se crea una nueva o se entra en el editor de cada una (`#red/id`).
 - **Agenda** (`/agenda`): la agenda de acciones con flujos de n8n (ver más abajo).
+- **n8n** (`/n8n`): el n8n de verdad dentro de Flow.
+- **Estadísticas** (`/estadisticas`): cómo va cada red, la web, la Agenda y n8n en una sola pantalla (ver más abajo).
 
 ## Artículos
 
@@ -63,6 +65,32 @@ para la fecha del efecto. Código en `agenda/` (núcleo sin HTTP) y `public/agen
 
 Datos en `DATA_DIR/agenda.json` (mismo volumen que los artículos).
 
+## Estadísticas
+
+Una pantalla con un selector de periodo (7, 28 o 90 días, este mes, mes anterior) y, en cada cifra, la comparación
+con el periodo anterior de la misma duración. Código en `estadisticas/` y `public/estadisticas.*`.
+
+- **Para revisar**: avisos de control ordenados por urgencia (redes sin conectar o con error, permiso de Instagram a
+  punto de caducar, acciones atrasadas y flujos fallidos de la Agenda, fallos de n8n, ir por detrás del objetivo de
+  publicaciones, días sin publicar, borradores parados, seguidores que bajan, cifras de LinkedIn sin apuntar).
+- **Cada red**: seguidores (con su evolución: Flow guarda una foto al día en `estadisticas.json`, porque las API solo
+  dan el número de hoy), lo publicado desde Flow frente al objetivo y las cifras de la red:
+  - Instagram (API con inicio de sesión de Instagram, permiso `instagram_business_manage_insights`): visualizaciones,
+    alcance, interacciones, guardados, compartidos, clics en el enlace del perfil y cada publicación.
+  - Pinterest (API v5, solo los últimos 90 días): impresiones, interacciones, guardados, clics y cada pin de Flow.
+  - YouTube (Data API + Analytics API): visualizaciones, minutos vistos, suscriptores ganados, me gusta… y cada vídeo.
+    Las cifras del periodo necesitan el permiso `yt-analytics.readonly` (si falta, «Conectar YouTube» otra vez).
+  - Blog y web: visitas, personas, páginas vistas, rebote y tiempo (Umami; si no hay, Google Analytics), páginas más
+    vistas, de dónde llegan, visitas por día y por entrada del blog; y Google (Search Console): clics, veces que sales,
+    posición y búsquedas.
+  - LinkedIn: no da estadísticas por API a perfiles personales; se apuntan a mano una vez al mes.
+- **Ritmo de publicación**: lo publicado cada semana por red (12 semanas), con tabla.
+- **Agenda y n8n**: % hecho de lo planeado, atrasadas, próximas, flujos bien/mal/armados; y de n8n (con
+  `N8N_API_KEY`) flujos encendidos, ejecuciones, % de éxito y los flujos que más fallan.
+- **Control**: objetivos de publicaciones por semana en cada red, días máximos sin publicar y LinkedIn a mano.
+
+Las respuestas de las redes se guardan 15 minutos («Actualizar» las pide de nuevo).
+
 ## Probar en local
 
 ```bash
@@ -86,6 +114,10 @@ npm test
 | `PINTEREST_ACCESS_TOKEN`, `PINTEREST_APP_ID`, `PINTEREST_APP_SECRET`, `PINTEREST_BOARD_ID`, `PINTEREST_LINK_URL` | Pinterest. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `YOUTUBE_REFRESH_TOKEN` | YouTube. |
 | `AETERNAL_BLOG_API_TOKEN` (o `BLOG_API_TOKEN`), `AETERNAL_BLOG_API_URL`, `INDEXNOW_KEY` | Blog. |
+| `UMAMI_URL`, `UMAMI_USERNAME`, `UMAMI_PASSWORD`, `UMAMI_WEBSITE_ID` (o `UMAMI_API_KEY`) | Estadísticas: visitas a la web. |
+| `GA4_PROPERTY_ID`, `GA4_REFRESH_TOKEN` | Estadísticas: visitas por Google Analytics si no hay Umami. |
+| `SEARCH_CONSOLE_SITE_URL`, `SEARCH_CONSOLE_REFRESH_TOKEN` | Estadísticas: búsquedas en Google. |
+| `N8N_API_KEY` | Estadísticas: clave de la API de n8n (en n8n, Ajustes → n8n API). |
 | `ROBOT_CHROMIUM` | Solo en local: ruta a un Chromium si no usas el de Playwright. |
 | `ROBOT_LINKEDIN_URL` | Solo para pruebas: un LinkedIn simulado. |
 
