@@ -13,6 +13,7 @@ import { crearRedes } from "./redes/rutas.mjs";
 import { crearN8n, RUTA_N8N } from "./n8n.mjs";
 import { crearEstadisticas } from "./estadisticas/rutas.mjs";
 import { crearRepublicar, REDES_REPUBLICAR } from "./republicar.mjs";
+import { crearBoletin } from "./boletin/rutas.mjs";
 
 const aqui = path.dirname(fileURLToPath(import.meta.url));
 
@@ -127,6 +128,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   // Cada app de Flow en su pantalla: el editor en /, la agenda en /agenda.
   app.get("/agenda", (req, res) => res.sendFile(path.join(aqui, "public", "agenda.html")));
   app.get("/estadisticas", (req, res) => res.sendFile(path.join(aqui, "public", "estadisticas.html")));
+  app.get("/newsletter", (req, res) => res.sendFile(path.join(aqui, "public", "newsletter.html")));
   app.use(express.static(path.join(aqui, "public"), { index: "index.html" }));
 
   // Todo lo que sigue necesita haber entrado con la clave.
@@ -148,6 +150,11 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   // ---------- Republicar en el resto de sitios ----------
   app.locals.republicar = republicar;
   app.use("/api/republicar", republicar.router);
+
+  // ---------- Newsletter mensual (borrador en Brevo con todo lo publicado en el mes) ----------
+  const boletin = crearBoletin({ dataDir, redes, leerArticulos, entorno, ...(fetchImpl ? { fetchImpl } : {}) });
+  app.locals.boletin = boletin;
+  app.use("/api/boletin", boletin.router);
 
   // ---------- Estadísticas (cuarta pantalla) ----------
   const estadisticas = crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entorno, ...(fetchImpl ? { fetchImpl } : {}) });
@@ -368,6 +375,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   });
   app.locals.agenda.arrancarReloj();
   app.locals.estadisticas.arrancarFotos();
+  app.locals.boletin.arrancarReloj();
   setTimeout(() => app.locals.republicar.asegurarFlujo(), 20_000); // n8n puede tardar en arrancar
   if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }

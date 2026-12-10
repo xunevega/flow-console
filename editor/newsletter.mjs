@@ -89,5 +89,21 @@ export function crearNewsletter({ entorno = {}, fetchImpl = fetch }) {
       if (enviar) await brevo("POST", `/emailCampaigns/${campana.id}/sendNow`);
       return { campanaId: campana.id, enviada: enviar };
     },
+    /** Newsletter mensual: crea la campaña como borrador o, si ya existe, la actualiza. Nunca la envía. */
+    async borrador({ nombre, asunto, previa = "", html, campanaId = null }) {
+      if (!clave) throw new Error("Newsletter: falta BREVO_API_KEY en el servidor.");
+      const datos = { name: String(nombre).slice(0, 200), subject: asunto, previewText: String(previa).slice(0, 200), sender: remitente, htmlContent: html };
+      if (campanaId) {
+        try {
+          await brevo("PUT", `/emailCampaigns/${campanaId}`, datos);
+          return { campanaId, nueva: false };
+        } catch (e) {
+          // Borrada en Brevo o ya enviada: se crea otra.
+          if (![400, 404].includes(e.status)) throw e;
+        }
+      }
+      const c = await brevo("POST", "/emailCampaigns", { ...datos, recipients: { listIds: [await lista()] } });
+      return { campanaId: c.id, nueva: true };
+    },
   };
 }
