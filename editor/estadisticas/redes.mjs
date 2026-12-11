@@ -164,9 +164,11 @@ export async function youtube({ red, desde, hasta, detalle, piezasFlow = [], fet
     const q = new URLSearchParams({ ids: "channel==MINE", startDate: desde, endDate: hasta, metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,subscribersLost,likes,comments,shares" });
     x = (await get(`https://youtubeanalytics.googleapis.com/v2/reports?${q}`, "YouTube Analytics")).rows?.[0] || [];
   } catch (e) {
-    avisos.push(e.status === 403 || /scope|permission|insufficient/i.test(e.message)
-      ? "Para ver visualizaciones, minutos vistos y suscriptores ganados del periodo, vuelve a conectar YouTube (falta el permiso de YouTube Analytics)."
-      : `YouTube Analytics no ha respondido: ${e.message}`);
+    avisos.push(/has not been used|is disabled|accessNotConfigured|SERVICE_DISABLED/i.test(e.message)
+      ? "Para ver visualizaciones, minutos vistos y suscriptores ganados del periodo, activa «YouTube Analytics API» en Google Cloud (el mismo proyecto de la app de Google de Flow)."
+      : e.status === 403 || /scope|permission|insufficient/i.test(e.message)
+        ? "Para ver visualizaciones, minutos vistos y suscriptores ganados del periodo, vuelve a conectar YouTube (falta el permiso de YouTube Analytics)."
+        : `YouTube Analytics no ha respondido: ${e.message}`);
   }
   const st = canal.statistics || {};
 

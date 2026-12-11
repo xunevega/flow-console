@@ -424,7 +424,7 @@ async function pintarTodas(filtro, mio) {
       <button type="button" data-estado="publicado" class="${filtroEstado === "publicado" ? "activo" : ""}">Publicadas</button></span>
     </div>
     <div class="lista-pubs" data-lista><p class="nota">Cargando…</p></div>`;
-  pintarConexiones(mio);
+  pintarConexiones(mio, filtro);
   const listas = await Promise.all(
     REDES.map((r) =>
       api("GET", r === "linkedin" ? "/api/articulos" : `/api/redes/${r}/publicaciones`)
@@ -462,7 +462,7 @@ async function pintarTodas(filtro, mio) {
   }).join("");
 }
 
-async function pintarConexiones(mio) {
+async function pintarConexiones(mio, filtroActual = "") {
   const [e, robot] = await Promise.all([pedirEstados(), api("GET", "/api/robot").catch(() => null)]);
   if (mio !== turno) return;
   const caja = $("panel-todas").querySelector("[data-conexiones]");
@@ -470,8 +470,24 @@ async function pintarConexiones(mio) {
   const lista = { linkedin: { conectado: Boolean(robot?.conectado) }, ...(e || {}) };
   caja.innerHTML = REDES.map((r) => {
     const ok = lista[r]?.conectado;
-    return `<span class="conexion ${ok ? "ok" : "no"}" title="${escapar(lista[r]?.detalle || "")}">${ok ? "●" : "○"} ${TITULO[r]}${ok ? "" : " · sin conectar"}</span>`;
+    const texto = `${ok ? "●" : "○"} ${TITULO[r]}${ok ? "" : " · sin conectar"}`;
+    const titulo = escapar(lista[r]?.detalle || "");
+    if (!ok && (r === "pinterest" || r === "youtube") && lista[r]?.puedeConectar) {
+      return `<a class="conexion no" href="/oauth/${r}/start" title="${titulo}">${texto} · <u>Conectar</u></a>`;
+    }
+    if (!ok && r === "instagram") return `<a class="conexion no" href="#instagram" title="${titulo}">${texto} · <u>Conectar</u></a>`;
+    return `<span class="conexion ${ok ? "ok" : "no"}" title="${titulo}">${texto}</span>`;
   }).join("");
+  // Con el filtro de Instagram y sin conectar: la casilla del token aquí mismo, sin abrir ninguna pieza.
+  if (filtroActual === "instagram" && !lista.instagram?.conectado) {
+    caja.insertAdjacentHTML("afterend", `<div class="red-conexion conexion-lista" data-conexion-lista>
+      <p><b>${escapar(lista.instagram?.detalle || "Instagram no está conectado.")}</b></p>
+      <p>Pega una vez el token de tu cuenta profesional de Instagram (empieza por IGAA). Se saca en
+        <a href="https://developers.facebook.com/apps/" target="_blank" rel="noopener">developers.facebook.com</a> → tu app →
+        Instagram → «Configuración de la API con inicio de sesión de Instagram» → «Generar token». Flow lo renueva solo.</p>
+      <div class="fila"><input class="red-input" type="password" data-token-lista placeholder="Token de Instagram (IGAA…)" autocomplete="off" />
+      <button type="button" class="boton primario" data-guardar-token-lista>Conectar</button></div></div>`);
+  }
 }
 
 $("panel-todas").addEventListener("click", async (e) => {
@@ -493,6 +509,24 @@ $("panel-todas").addEventListener("click", async (e) => {
     filtroEstado = b.dataset.estado;
     irA(rutaDeHash());
   }
+  if ("guardarTokenLista" in b.dataset) {
+    const input = $("panel-todas").querySelector("[data-token-lista]");
+    b.disabled = true;
+    try {
+      await api("POST", "/api/redes/instagram/token", { token: input.value.trim() });
+      input.value = "";
+      await pedirEstados(true);
+      avisar("Instagram conectado.");
+      irA(rutaDeHash());
+    } catch (err) {
+      avisar(err.message);
+    } finally {
+      b.disabled = false;
+    }
+  }
+});
+$("panel-todas").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.closest("[data-token-lista]")) $("panel-todas").querySelector("[data-guardar-token-lista]")?.click();
 });
 
 function pedirEstados(fresco = false) {

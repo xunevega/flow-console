@@ -169,3 +169,8 @@
   .pin-imagen { max-width: 360px; width: 100%; justify-self: center; }
   .yt-der { order: -1; }
 }
+
+/* Redes sin conectar en la lista: se conectan desde ahí mismo. */
+a.conexion { text-decoration: none; }
+a.conexion:hover u { color: #0a58ca; }
+.conexion-lista { margin: 10px 0 14px; }
