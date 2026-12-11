@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Flow · Newsletter</title>
+  <link rel="stylesheet" href="/estilos.css" />
+  <link rel="stylesheet" href="/newsletter.css" />
+</head>
+<body class="nl">
+  <header class="barra">
+    <strong class="marca">Flow</strong>
+    <nav class="apps" aria-label="Aplicaciones">
+      <a href="/#todas">Publicaciones</a>
+      <a href="/agenda">Agenda</a>
+      <a href="/n8n">n8n</a>
+      <a href="/estadisticas">Estadísticas</a>
+      <a href="/newsletter" aria-current="page">Newsletter</a>
+    </nav>
+    <span class="hueco"></span>
+    <label><span class="oculto">Newsletter</span><select id="elegir" aria-label="Newsletter"></select></label>
+    <span class="nuevo-mes">
+      <label><span class="oculto">Mes</span><input id="mes" type="month" /></label>
+      <button id="generar" class="boton">Preparar</button>
+    </span>
+  </header>
+
+  <main class="nl-main">
+    <section class="nl-editor" aria-label="Editar">
+      <p id="estado" class="nl-estado" role="status"></p>
+      <div id="vacio" class="nl-vacio" hidden>
+        <h1>Newsletter de cada mes</h1>
+        <p>El día 1 de cada mes Flow junta todo lo publicado el mes anterior (artículos, blog, Pinterest, Instagram y YouTube), lo maqueta y lo deja como borrador en Brevo. Aquí eliges qué piezas van, retocas los textos y lo pasas a Brevo; el envío lo haces tú desde Brevo.</p>
+        <p>Para empezar ya, elige un mes arriba y pulsa «Preparar».</p>
+      </div>
+      <form id="form" hidden>
+        <div class="fila">
+          <label class="campo corto">Nº <input id="numero" type="number" min="1" max="9999" /></label>
+          <label class="campo">Asunto <input id="asunto" maxlength="200" /></label>
+        </div>
+        <label class="campo">Texto de vista previa (lo que se ve en la bandeja) <input id="previa" maxlength="250" /></label>
+        <label class="campo">Titular <input id="titular" maxlength="200" /></label>
+        <label class="campo">Entrada <textarea id="intro" rows="5" maxlength="4000"></textarea></label>
+
+        <h2>Piezas <span id="cuenta" class="tenue"></span></h2>
+        <p class="tenue pista">Marca las que van. La primera marcada con imagen (artículo, blog o vídeo) sale destacada; cambia el orden con las flechas.</p>
+        <ol id="piezas" class="piezas"></ol>
+
+        <label class="campo">Despedida <textarea id="despedida" rows="3" maxlength="2000"></textarea></label>
+
+        <div class="acciones">
+          <button id="brevo" type="button" class="boton primario">Pasar a Brevo como borrador</button>
+          <button id="actualizar" type="button" class="boton">Poner al día con lo publicado</button>
+          <span class="hueco"></span>
+          <button id="borrar" type="button" class="boton discreto peligro">Borrar</button>
+        </div>
+        <p id="brevo-estado" class="tenue"></p>
+      </form>
+    </section>
+    <section class="nl-vista" aria-label="Vista previa">
+      <iframe id="vista" title="Vista previa del correo" sandbox=""></iframe>
+    </section>
+  </main>
+
+  <script type="module" src="/newsletter.js"></script>
+</body>
+</html>

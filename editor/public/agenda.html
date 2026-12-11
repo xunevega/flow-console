@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex" />
+  <title>Flow · Agenda</title>
+  <link rel="stylesheet" href="/estilos.css" />
+  <link rel="stylesheet" href="/agenda.css" />
+</head>
+<body class="agenda">
+  <!-- Entrada con clave (la misma que el editor) -->
+  <main id="pantalla-entrar" class="entrar" hidden>
+    <form id="form-entrar" class="tarjeta-entrar">
+      <h1>Flow</h1>
+      <p>Escribe la clave para entrar.</p>
+      <input id="clave" type="password" autocomplete="current-password" placeholder="Clave" required autofocus />
+      <button type="submit" class="boton primario">Entrar</button>
+      <p id="error-entrar" class="error" role="alert"></p>
+    </form>
+  </main>
+
+  <div id="pantalla-agenda" class="app-agenda" hidden>
+    <header class="barra">
+      <strong class="marca">Flow</strong>
+      <nav class="apps" aria-label="Aplicaciones">
+        <a href="/#todas">Publicaciones</a>
+        <a href="/agenda" aria-current="page">Agenda</a>
+        <a href="/n8n">n8n</a>
+        <a href="/estadisticas">Estadísticas</a>
+        <a href="/newsletter">Newsletter</a>
+      </nav>
+      <span class="hueco"></span>
+      <div class="vistas" role="tablist" aria-label="Pantallas de la agenda">
+        <button role="tab" data-vista="calendario" aria-selected="true">Calendario</button>
+        <button role="tab" data-vista="flujos">Flujos</button>
+        <button role="tab" data-vista="registro">Registro <span id="cuenta-avisos" class="cuenta" hidden></span></button>
+      </div>
+      <button id="salir" class="boton discreto">Salir</button>
+    </header>
+
+    <!-- ============ Calendario ============ -->
+    <section id="vista-calendario" class="vista-cal">
+      <aside class="lateral">
+        <button id="crear" class="crear"><span>＋</span> Crear</button>
+        <div id="mini" class="mini"></div>
+        <div class="leyenda">
+          <span><i style="background:#C5221F"></i>Por hacer</span>
+          <span><i style="background:#1E8E3E"></i>Hecho</span>
+          <span><i style="background:#F29900"></i>Falló</span>
+          <span><i style="background:#9AA0A6"></i>Cancelada</span>
+        </div>
+        <label class="lectura" title="Cada acción aparece el día en que la resolviste">
+          <input type="checkbox" id="por-resuelto" /> Ver por día resuelto
+        </label>
+        <p id="estado-n8n" class="estado-n8n"></p>
+      </aside>
+
+      <div class="principal">
+        <div class="cabecera-cal">
+          <button id="hoy" class="boton">Hoy</button>
+          <button id="anterior" class="redondo" aria-label="Anterior">‹</button>
+          <button id="siguiente" class="redondo" aria-label="Siguiente">›</button>
+          <h1 id="periodo" class="periodo"></h1>
+          <span class="hueco"></span>
+          <div class="segmentado" role="group" aria-label="Vista">
+            <button data-escala="dia">Día</button>
+            <button data-escala="semana">Semana</button>
+            <button data-escala="mes">Mes</button>
+          </div>
+        </div>
+        <div id="cal" class="cal"></div>
+      </div>
+    </section>
+
+    <!-- ============ Flujos (lienzo de nodos) ============ -->
+    <section id="vista-flujos" class="vista-flujos" hidden>
+      <div class="marco-lienzo">
+      <div class="herramientas-lienzo">
+        <button id="nuevo-flujo" class="boton primario">＋ Flujo n8n</button>
+        <div class="buscador">
+          <input id="buscar-accion" placeholder="＋ Añadir acción al lienzo…" autocomplete="off" />
+          <div id="resultados-busqueda" class="resultados" hidden></div>
+        </div>
+        <span class="hueco"></span>
+        <button id="zoom-menos" class="redondo" aria-label="Alejar">−</button>
+        <button id="zoom-ajustar" class="boton">Ajustar</button>
+        <button id="zoom-mas" class="redondo" aria-label="Acercar">＋</button>
+      </div>
+      <div id="lienzo" class="lienzo">
+        <div id="mundo" class="mundo">
+          <svg id="cables" class="cables"></svg>
+          <div id="cajas"></div>
+        </div>
+        <p id="lienzo-vacio" class="lienzo-vacio" hidden>
+          Añade un flujo de n8n y las acciones que quieras unir.<br />
+          Arrastra desde el punto de la derecha de una caja hasta otra caja para unirlas.
+        </p>
+      </div>
+      </div>
+      <aside id="inspector" class="inspector" hidden></aside>
+    </section>
+
+    <!-- ============ Registro ============ -->
+    <section id="vista-registro" class="vista-registro" hidden>
+      <div id="registro" class="registro"></div>
+    </section>
+  </div>
+
+  <!-- Ficha rápida de un evento -->
+  <div id="ficha" class="ficha" hidden></div>
+
+  <!-- Editor completo de una acción -->
+  <dialog id="editor" class="editor-accion"></dialog>
+
+  <div id="aviso" class="toast" role="status"></div>
+  <script type="module" src="/agenda.js"></script>
+</body>
+</html>
