@@ -475,11 +475,12 @@ async function pintarConexiones(mio, filtroActual = "") {
     if (!ok && (r === "pinterest" || r === "youtube") && lista[r]?.puedeConectar) {
       return `<a class="conexion no" href="/oauth/${r}/start" title="${titulo}">${texto} · <u>Conectar</u></a>`;
     }
+    if (!ok && r === "instagram" && lista[r]?.robot) return `<span class="conexion no" title="${titulo}">○ Instagram · robot del Mac apagado</span>`;
     if (!ok && r === "instagram") return `<a class="conexion no" href="#instagram" title="${titulo}">${texto} · <u>Conectar</u></a>`;
     return `<span class="conexion ${ok ? "ok" : "no"}" title="${titulo}">${texto}</span>`;
   }).join("");
   // Con el filtro de Instagram y sin conectar: la casilla del token aquí mismo, sin abrir ninguna pieza.
-  if (filtroActual === "instagram" && !lista.instagram?.conectado) {
+  if (filtroActual === "instagram" && !lista.instagram?.conectado && !lista.instagram?.robot) {
     caja.insertAdjacentHTML("afterend", `<div class="red-conexion conexion-lista" data-conexion-lista>
       <p><b>${escapar(lista.instagram?.detalle || "Instagram no está conectado.")}</b></p>
       <p>Pega una vez el token de tu cuenta profesional de Instagram (empieza por IGAA). Se saca en
@@ -556,6 +557,10 @@ function pintarConexion() {
   if (e.conectado) {
     caja.innerHTML = `<span>✓ ${escapar(e.detalle || "Conectado.")}</span>`;
     if (red === "pinterest" || red === "youtube") caja.innerHTML += ` <a class="discreto" href="/oauth/${red}/start">Volver a conectar</a>`;
+  } else if (red === "instagram" && e.robot) {
+    caja.innerHTML = `<p><b>${escapar(e.detalle || "El robot del Mac no contesta.")}</b></p>
+      <p>Instagram se publica por n8n con el robot de tu Mac: tiene que estar encendido, con el robot y su túnel (ngrok) en marcha.</p>
+      <button type="button" class="boton" data-accion="recomprobar">Comprobar otra vez</button>`;
   } else if (red === "instagram") {
     caja.innerHTML = `
       <p><b>${escapar(e.detalle || "Instagram no está conectado.")}</b></p>

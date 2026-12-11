@@ -113,6 +113,11 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
     res.json({ ok: true });
   });
 
+  // El robot de Instagram del Mac recoge aquí cada publicación (con su clave, sin sesión de Flow)
+  // y descarga la foto o el vídeo exactos de /media/publications.
+  app.use("/api/internal/publication-jobs", redes.robotInstagram.api);
+  app.use("/media/publications", redes.robotInstagram.medios);
+
   // n8n llama aquí con su token (sin sesión de Flow): crear y publicar la pieza de una red.
   app.use("/api/republicar", republicar.paraN8n);
 
@@ -150,6 +155,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
 
   // ---------- Republicar en el resto de sitios ----------
   app.locals.republicar = republicar;
+  app.locals.robotInstagram = redes.robotInstagram;
   app.use("/api/republicar", republicar.router);
 
   // ---------- Newsletter mensual (borrador en Brevo con todo lo publicado en el mes) ----------
@@ -378,5 +384,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   app.locals.estadisticas.arrancarFotos();
   app.locals.boletin.arrancarReloj();
   setTimeout(() => app.locals.republicar.asegurarFlujo(), 20_000); // n8n puede tardar en arrancar
+  setTimeout(() => app.locals.robotInstagram?.asegurarFlujo()
+    .then((r) => console.log(`[instagram] flujo de n8n «Publicar en Instagram»: ${r.ok ? (r.creado ? "creado y activado" : "al día y activo") : r.motivo}`))
+    .catch((e) => console.log(`[instagram] flujo de n8n sin comprobar: ${e.message}`)), 25_000);
   if (!process.env.N8N_URL) console.log("[agenda] Sin N8N_URL: los flujos con webhook relativo fallarán y quedarán en el registro.");
 }

@@ -165,7 +165,12 @@ export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entor
     const h = hoy();
     const red = (nombre, fn) => async (rr, detalle) => fn({ red: redes.redes[nombre], desde: rr.desde, hasta: rr.hasta, detalle, piezasFlow: publicadas(nombre), hoy: h, fetchImpl });
     const fuentes = {
-      instagram: red("instagram", apis.instagram),
+      instagram: red("instagram", (o) => apis.instagram(o).catch((e) => {
+        if (redes.robotInstagram?.configurado && /no está conectado/.test(e.message)) {
+          throw Object.assign(new Error("Instagram publica con el robot del Mac (por n8n). Sin token de la API de Instagram no hay estadísticas."), { sinConectar: true });
+        }
+        throw e;
+      })),
       pinterest: red("pinterest", apis.pinterest),
       youtube: red("youtube", apis.youtube),
       web: (rr, detalle) => web.visitas({ desde: rr.desde, hasta: rr.hasta, detalle, entradas: detalle ? entradasBlog : [] }),
@@ -232,6 +237,7 @@ export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entor
     for (const red of ["instagram", "pinterest", "youtube"]) {
       const f = ext[red];
       if (f?.estado === "error") poner("alto", explicarFallo(red, f.detalle), arreglo(red));
+      else if (f?.estado === "sin_conectar" && red === "instagram" && redes.robotInstagram?.configurado) continue; // publica por el robot del Mac: sin estadísticas por API, a propósito
       else if (f?.estado === "sin_conectar") poner("medio", `${NOMBRE[red]} no está conectado: no hay estadísticas ni se puede publicar. Pulsa «Ir» para conectarlo.`, arreglo(red));
     }
     try {
