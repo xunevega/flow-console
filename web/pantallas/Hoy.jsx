@@ -94,7 +94,7 @@ export default function Hoy() {
   const nada = !datos.fallidas.length && !datos.aMano.length && !datos.salenHoy.length && !datos.borradores.length;
   return (
     <div className="hoy">
-      <h1>Hoy, {fechaDia(datos.fecha)}</h1>
+      <h1>Pendientes, {fechaDia(datos.fecha)}</h1>
       {datos.desconectados.length > 0 && (
         <div className="banda ambar">
           Sin conexión: {datos.desconectados.map((c) => c.nombre).join(", ")}. <Enlace a="/ajustes">Revisar en Ajustes</Enlace>

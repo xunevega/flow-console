@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { get, post, siCaducaLaSesion } from "./api.js";
 import { Enlace, ProveedorAvisos } from "./util.jsx";
 import Hoy from "./pantallas/Hoy.jsx";
+import InicioCalendario from "./pantallas/InicioCalendario.jsx";
 import Crear from "./pantallas/Crear.jsx";
 import Pieza from "./pantallas/Pieza.jsx";
 import Libreta from "./pantallas/Libreta.jsx";
@@ -10,7 +11,8 @@ import Resultados from "./pantallas/Resultados.jsx";
 import Ajustes from "./pantallas/Ajustes.jsx";
 
 const SECCIONES = [
-  ["/", "Hoy"],
+  ["/", "Calendario"],
+  ["/pendientes", "Pendientes"],
   ["/crear", "Crear"],
   ["/publicar", "Publicar"],
   ["/resultados", "Resultados"],
@@ -57,14 +59,15 @@ function Entrar({ alEntrar }) {
 
 function Pantalla({ ruta }) {
   let m;
-  if (ruta === "/") return <Hoy />;
+  if (ruta === "/") return <InicioCalendario />;
+  if (ruta === "/pendientes") return <Hoy />;
   if (ruta === "/crear") return <Crear />;
   if (ruta === "/crear/libreta") return <Libreta />;
   if ((m = ruta.match(/^\/crear\/pieza\/([0-9a-f-]{36})$/))) return <Pieza id={m[1]} />;
   if (ruta === "/publicar") return <Publicar />;
   if (ruta === "/resultados") return <Resultados />;
   if (ruta.startsWith("/ajustes")) return <Ajustes />;
-  return <div className="vacio">Esta página no existe. <Enlace a="/">Ir a Hoy</Enlace></div>;
+  return <div className="vacio">Esta página no existe. <Enlace a="/">Ir al calendario</Enlace></div>;
 }
 
 export default function App() {
