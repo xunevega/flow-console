@@ -84,6 +84,24 @@ test("n8n dentro de Flow: pasa por /n8n-app/ solo con la clave", async () => {
     assert.equal(falso.vistas.at(-1).url, "/rest/push?pushRef=a");
     assert.equal(falso.vistas.at(-1).upgrade, true);
 
+    // Ficheros que n8n 3.5.6 pide desde la raíz: también van a n8n, y solo con la clave.
+    r = await fetch(f.base + "/assets/index-abc.js");
+    assert.equal(r.status, 401);
+    r = await fetch(f.base + "/assets/index-abc.js", { headers: { cookie: f.cookie } });
+    assert.equal((await r.json()).url, "/assets/index-abc.js");
+    r = await fetch(f.base + "/static/prefers-color-scheme.css", { headers: { cookie: f.cookie } });
+    assert.equal((await r.json()).url, "/static/prefers-color-scheme.css");
+    // base-path.js lo contesta Flow: n8n vive en /n8n-app/.
+    const vistasAntes = falso.vistas.length;
+    r = await fetch(f.base + "/static/base-path.js", { headers: { cookie: f.cookie } });
+    assert.equal(await r.text(), "window.BASE_PATH = '/n8n-app/';\n");
+    assert.match(r.headers.get("content-type"), /javascript/);
+    assert.equal(falso.vistas.length, vistasAntes);
+    // Lo demás de Flow sigue siendo de Flow.
+    r = await fetch(f.base + "/estilos.css");
+    assert.equal(r.status, 200);
+    assert.equal(falso.vistas.length, vistasAntes);
+
     // La pantalla /n8n es la de Flow (con el menú), no n8n.
     r = await fetch(f.base + "/n8n");
     assert.match(await r.text(), /aria-current="page">n8n</);

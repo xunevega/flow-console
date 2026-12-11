@@ -86,6 +86,7 @@ export function crearApp({ clave, dataDir, robot: confRobot = {}, agenda: confAg
   const n8n = crearN8n({ destino: entorno.N8N_INTERNO, sesionValida });
   app.locals.n8n = n8n;
   app.use(RUTA_N8N, n8n.middleware);
+  app.use(n8n.raiz); // /assets/* y /static/* de la pantalla de n8n
   app.get("/n8n", (req, res) => res.sendFile(path.join(aqui, "public", "n8n.html")));
 
   // Intentos fallidos por IP: tras 5 seguidos, 1 minuto de espera.
