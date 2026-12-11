@@ -256,3 +256,10 @@ test("n8n: la clave de su API se pega en Estadísticas, se comprueba y se guarda
     cerrar();
   }
 });
+
+test("los errores de Pinterest y YouTube se explican y «Ir» lleva a volver a conectarlos", async () => {
+  const { explicarFallo } = await import("../estadisticas/rutas.mjs");
+  assert.match(explicarFallo("pinterest", "Pinterest: Authentication failed."), /caducado el permiso.*Pulsa «Ir»/);
+  assert.match(explicarFallo("youtube", "YouTube: Request had insufficient authentication scopes."), /solo sirve para subir vídeos/);
+  assert.match(explicarFallo("youtube", "YouTube: otra cosa"), /^YouTube da error al pedir sus datos: YouTube: otra cosa$/);
+});

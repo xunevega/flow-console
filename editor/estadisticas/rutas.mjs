@@ -223,13 +223,16 @@ export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entor
     };
   }
 
+  // «Ir» lleva directo a donde se arregla: Pinterest y YouTube a su «Conectar», Instagram a su casilla del token.
+  const arreglo = (red) => (red === "instagram" ? "/#instagram" : `/oauth/${red}/start`);
+
   function avisos({ flow, ag, ext, segs, li, propio, h }) {
     const out = [];
     const poner = (nivel, texto, enlace = null) => out.push({ nivel, texto, enlace });
     for (const red of ["instagram", "pinterest", "youtube"]) {
       const f = ext[red];
-      if (f?.estado === "error") poner("alto", `${NOMBRE[red]} da error al pedir sus datos: ${f.detalle}`, "/#todas");
-      else if (f?.estado === "sin_conectar") poner("medio", `${NOMBRE[red]} no está conectado: no hay estadísticas ni se puede publicar.`, "/#todas");
+      if (f?.estado === "error") poner("alto", explicarFallo(red, f.detalle), arreglo(red));
+      else if (f?.estado === "sin_conectar") poner("medio", `${NOMBRE[red]} no está conectado: no hay estadísticas ni se puede publicar. Pulsa «Ir» para conectarlo.`, arreglo(red));
     }
     try {
       const ig = JSON.parse(fs.readFileSync(path.join(dataDir, "instagram-token.json"), "utf8"));
@@ -360,3 +363,18 @@ export function crearEstadisticas({ dataDir, redes, leerArticulos, agenda, entor
 
 const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
 export const nombreMes = (mes) => `${MESES[Number(mes.slice(5, 7)) - 1]} de ${mes.slice(0, 4)}`;
+
+/** Traduce el error de la red a qué ha pasado y qué hacer. */
+export function explicarFallo(red, detalle = "") {
+  const d = String(detalle);
+  if (red === "pinterest" && /authentication failed|unauthori[sz]ed|invalid.*token|token.*(expired|caducad)/i.test(d)) {
+    return "Pinterest ha caducado el permiso que usaba Flow (sus permisos duran 30 días). Pulsa «Ir» para volver a conectarlo; después Flow lo renueva solo.";
+  }
+  if (red === "youtube" && /insufficient authentication scopes|insufficientPermissions|scope/i.test(d)) {
+    return "El permiso de YouTube que venía del Flow anterior solo sirve para subir vídeos, no para leer el canal ni sus estadísticas. Pulsa «Ir» para volver a conectarlo.";
+  }
+  if (red === "youtube" && /invalid_grant|expired or revoked/i.test(d)) {
+    return "El permiso de YouTube ha caducado o se ha quitado. Pulsa «Ir» para volver a conectarlo.";
+  }
+  return `${NOMBRE[red] || red} da error al pedir sus datos: ${d}`;
+}
