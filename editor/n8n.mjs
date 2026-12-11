@@ -2,11 +2,19 @@
 // Así n8n queda en la misma dirección que Flow (sin problemas de cookies ni de marcos) y
 // solo se llega a él después de entrar con la clave de Flow. n8n tiene además su propio usuario.
 //
-// En n8n hay que poner N8N_PATH=/n8n-app/ (para que su pantalla pida sus ficheros aquí).
 // En Flow, N8N_INTERNO = dirección interna de n8n (en Railway: http://n8n.railway.internal:5678).
+//
+// Desde n8n 3.5.6 la pantalla de n8n ya no hace caso de N8N_PATH: pide sus ficheros en la raíz
+// (/assets/... y /static/...) y cree que vive en "/". Por eso Flow:
+//   - pasa también /assets/* y /static/* a n8n (Flow no usa esas rutas para nada suyo), y
+//   - contesta él /static/base-path.js diciendo que n8n vive en /n8n-app/, para que sus
+//     direcciones internas, sus llamadas a /rest y su conexión en directo vayan por aquí.
+// Si una versión futura vuelve a respetar N8N_PATH, esto no estorba.
 import { createProxyMiddleware } from "http-proxy-middleware";
 
 export const RUTA_N8N = "/n8n-app";
+const RUTAS_RAIZ = /^\/(assets|static)\//;
+const BASE_PATH_JS = `window.BASE_PATH = '${RUTA_N8N}/';\n`;
 
 export function crearN8n({ destino, sesionValida }) {
   if (!destino) {
@@ -14,6 +22,7 @@ export function crearN8n({ destino, sesionValida }) {
       activo: false,
       middleware: (req, res) => res.status(503).type("text").send("n8n no está conectado a Flow (falta la variable N8N_INTERNO)."),
       upgrade: () => false,
+      raiz: (req, res, next) => next(),
     };
   }
 
@@ -45,6 +54,16 @@ export function crearN8n({ destino, sesionValida }) {
     return proxy(req, res, next);
   };
 
+  // Ficheros de la pantalla de n8n que piden su dirección desde la raíz (ver arriba).
+  const raiz = (req, res, next) => {
+    if (!RUTAS_RAIZ.test(req.path)) return next();
+    if (!sesionValida(req)) return res.status(401).type("text").send("Hay que entrar con la clave de Flow.");
+    if (req.path === "/static/base-path.js") {
+      return res.set("Cache-Control", "no-cache").type("text/javascript").send(BASE_PATH_JS);
+    }
+    return proxy(req, res, next);
+  };
+
   // Conexión en directo de n8n (websocket): llega fuera de Express.
   const upgrade = (req, socket, head) => {
     const url = req.url || "";
@@ -58,5 +77,5 @@ export function crearN8n({ destino, sesionValida }) {
     return true;
   };
 
-  return { activo: true, middleware, upgrade };
+  return { activo: true, middleware, upgrade, raiz };
 }
